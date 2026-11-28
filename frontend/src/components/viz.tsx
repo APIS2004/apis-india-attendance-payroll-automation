@@ -203,7 +203,7 @@ export function ColumnChart({ bars, unit = "%", label, domain = [0, 100], color 
           const v = b.value ?? domain[0];
           const top = y(v);
           return (
-            <g key={b.label} tabIndex={0} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)}
+            <g key={b.label} role="img" tabIndex={0} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)}
               onFocus={() => setHover(i)} onBlur={() => setHover(null)} aria-label={`${b.label}: ${b.value ?? "no data"}${unit}`}>
               <rect x={cx - bw / 2 - 6} y={T} width={bw + 12} height={H - B - T} fill="transparent" />
               <path d={`M${cx - bw / 2},${H - B}V${top + 4}q0,-4 4,-4h${bw - 8}q4,0 4,4V${H - B}Z`} fill={color} opacity={hover === null || hover === i ? 1 : 0.55} />
@@ -241,7 +241,7 @@ export function GroupedColumns({ labels, series, label }: {
         {labels.map((lab, i) => {
           const x0 = L + i * slot + (slot - series.length * (bw + 2)) / 2;
           return (
-            <g key={lab} tabIndex={0} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onFocus={() => setHover(i)}
+            <g key={lab} role="img" tabIndex={0} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onFocus={() => setHover(i)}
               onBlur={() => setHover(null)} aria-label={`${lab}: ${series.map((s) => `${s.name} ${s.values[i]}`).join(", ")}`}>
               <rect x={L + i * slot} y={T} width={slot} height={H - B - T} fill={hover === i ? "rgba(30,90,168,.06)" : "transparent"} />
               {series.map((s, k) => {

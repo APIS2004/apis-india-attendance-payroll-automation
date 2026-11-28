@@ -29,7 +29,7 @@ const PAGE_SIZES = [25, 50, 100, 200];
 
 function Cell({ value }: { value: string | number | boolean | null }) {
   const [open, setOpen] = useState(false);
-  if (value === null) return <span className="muted">null</span>;
+  if (value === null) return <span className="muted" title="empty (NULL)">—</span>;
   const text = String(value);
   if (text.length <= 80) return <>{text}</>;
   return (

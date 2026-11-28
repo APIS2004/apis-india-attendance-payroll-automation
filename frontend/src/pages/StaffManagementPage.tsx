@@ -8,7 +8,7 @@ import type {
   StaffDashboardResponse,
   StaffEmployeeProfile,
 } from "../api/types";
-import { Badge, Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, Toolbar } from "../components/ui";
+import { Badge, Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, Toolbar, FilterGrid } from "../components/ui";
 import { formatDate, formatDateTime } from "../format";
 
 type Tab = "directory" | "attendance" | "sync";
@@ -261,7 +261,7 @@ export function StaffManagementPage() {
     <>
       <PageHeader
         title="Staff & Employee Management"
-        subtitle="Centralized Pocket HRMS employee directory, organization KPIs, profile view, and attendance telemetry."
+        subtitle="Every employee from Pocket HRMS: directory, profiles, daily punches and synchronisation status."
         actions={
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <Badge kind="ok">Auto-sync: every 15 min</Badge>
@@ -270,12 +270,16 @@ export function StaffManagementPage() {
       />
 
       <Toolbar>
-        <Field label="Attendance from">
-          <input type="date" value={attFrom} onChange={(e) => setAttFrom(e.target.value)} />
-        </Field>
-        <Field label="To">
-          <input type="date" value={attTo} onChange={(e) => setAttTo(e.target.value)} />
-        </Field>
+        {tab === "attendance" && (
+          <>
+            <Field label="Attendance from">
+              <input type="date" value={attFrom} onChange={(e) => setAttFrom(e.target.value)} />
+            </Field>
+            <Field label="Attendance to">
+              <input type="date" value={attTo} onChange={(e) => setAttTo(e.target.value)} />
+            </Field>
+          </>
+        )}
         <div className="muted small" style={{ alignSelf: "center" }}>
           <Badge kind={data.sync.token_configured ? "ok" : "warn"}>
             {data.sync.token_configured ? "API token configured" : "API token missing"}
@@ -361,7 +365,7 @@ export function StaffManagementPage() {
           </Card>
 
           <Card title="Directory Filters">
-            <div className="filter-grid">
+            <FilterGrid active={[f.q, f.department, f.designation, f.hod, f.location].filter(Boolean).length + (f.status !== "ACTIVE" ? 1 : 0)}>
               <Field label="Search (Name / Code)">
                 <input
                   className="search"
@@ -402,7 +406,7 @@ export function StaffManagementPage() {
                   {data.facets.statuses.map((st) => <option key={st} value={st}>{st}</option>)}
                 </select>
               </Field>
-            </div>
+            </FilterGrid>
             {anyDirFilter && (
               <button type="button" className="btn btn-ghost btn-small" onClick={() => setF(DEFAULT_FILTERS)}>
                 Clear filters

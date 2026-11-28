@@ -10,7 +10,7 @@ const describe = (d: unknown): string => {
   if (!d || typeof d !== "object") return d ? String(d) : "";
   const o = d as Record<string, unknown>;
   if (typeof o.route === "string") return `${o.method} ${o.route}${o.params && Object.keys(o.params as object).length ? ` ${JSON.stringify(o.params)}` : ""} → ${o.status}`;
-  return JSON.stringify(d);
+  return Object.entries(o).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(" · ");
 };
 
 /** Administration › Audit log: who did what and when (read-only; details were redacted when written). */

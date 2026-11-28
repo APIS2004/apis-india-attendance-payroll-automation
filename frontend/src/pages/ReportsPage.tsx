@@ -3,8 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { apiUrl } from "../api/client";
 import { useApi, withQuery } from "../api/useApi";
 import type { AttendanceReport, EmployeeList, EmployeeReport, ReportDay, Tally } from "../api/types";
-import { STATUS_COLORS, STATUS_LABELS } from "../components/charts";
-import { Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, Toolbar } from "../components/ui";
+import { STATUS_COLORS, STATUS_LABELS, STATUS_TEXT } from "../components/charts";
+import { Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, Toolbar, FilterGrid } from "../components/ui";
 import { formatDate, formatHours, formatMinutes, formatTime } from "../format";
 
 const FILTER_KEYS = ["from", "to", "hod", "department", "team", "manager", "category", "status", "q"] as const;
@@ -15,7 +15,7 @@ const pctText = (v: number | null) => (v === null ? "—" : `${v}%`);
 
 function StatusPill({ status, label }: { status: string; label: string }) {
   const c = STATUS_COLORS[status] ?? "#6e6152";
-  return <span className="st" style={{ background: `${c}22`, color: c }}>{label}</span>;
+  return <span className="st" style={{ background: `${c}22`, color: STATUS_TEXT[status] ?? "#3f3a33" }}>{label}</span>;
 }
 
 function TallyKpis({ t, extra }: { t: Tally; extra?: [string, string | number][] }) {
@@ -95,7 +95,7 @@ export function ReportsPage() {
     <>
       <PageHeader title="Attendance report" subtitle="Any date range, filtered by HOD, department, team, manager or status. Share the link or download Excel." />
       <Card>
-        <div className="filter-grid">
+        <FilterGrid active={["hod", "department", "team", "manager", "category", "status", "q"].filter((k) => (filters as Record<string, string>)[k]).length}>
           <Field label="From"><input type="date" value={from} onChange={(e) => set("from", e.target.value)} /></Field>
           <Field label="To"><input type="date" value={to} onChange={(e) => set("to", e.target.value)} /></Field>
           {select("HOD", "hod")}
@@ -109,7 +109,7 @@ export function ReportsPage() {
             </select>
           </Field>
           <Field label="Search"><input placeholder="Code, name, team, manager…" value={filters.q} onChange={(e) => set("q", e.target.value)} /></Field>
-        </div>
+        </FilterGrid>
         <div className="form-actions">
           {anyFilter && <button className="btn btn-ghost btn-small" onClick={() => setParams(new URLSearchParams(filters.from ? { from, to } : {}), { replace: true })}>Clear filters</button>}
           <a className="btn btn-primary btn-small" href={apiUrl("/v1/reports/attendance/excel", filters)}>Download Excel</a>
