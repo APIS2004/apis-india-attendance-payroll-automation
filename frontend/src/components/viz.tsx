@@ -18,10 +18,10 @@ function useWidth<T extends HTMLElement>(fallback: number): [RefObject<T | null>
 }
 
 /** Round axis steps (1, 2, 5, 10, 20, 25, 50 ...) so ticks read 70 / 80 / 90 / 100. */
-function niceTicks(lo: number, hi: number, count = 4): number[] {
+function niceTicks(lo: number, hi: number, count = 4, integer = false): number[] {
   const raw = Math.max(1, (hi - lo) / count);
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+  const step = (integer ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10]).map((m) => m * mag).find((s) => s >= raw && (!integer || Number.isInteger(s))) ?? Math.ceil(raw);
   const out = [];
   for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Math.round(v * 100) / 100);
   return out;
@@ -43,6 +43,8 @@ const fmtShort = (iso: string) => {
   const d = new Date(`${iso}T00:00:00`);
   return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
 };
+/** "Sep 2026" for a month (first day ISO date or YYYY-MM). */
+export const fmtMonth = (iso: string) => new Date(`${iso.slice(0, 7)}-01T00:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
 const fmtLong = (iso: string) => {
   const d = new Date(`${iso}T00:00:00`);
   return d.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
@@ -78,10 +80,11 @@ export interface ForecastPoint { date: string; value: number; low: number; high:
  * Line over time with a crosshair tooltip (snaps to the nearest day), optional projection (dashed line + 80% band,
  * visibly separated from history) and click / Enter to open a day. Arrow keys move the crosshair.
  */
-export function TrendChart({ points, forecast = [], unit = "%", label, onSelect, height = 260, domain }: {
+export function TrendChart({ points, forecast = [], unit = "%", label, onSelect, height = 260, domain, monthly = false }: {
   points: TrendPoint[]; forecast?: ForecastPoint[]; unit?: string; label: string; onSelect?: (date: string) => void;
-  height?: number; domain?: [number, number];
+  height?: number; domain?: [number, number]; monthly?: boolean;
 }) {
+  const tickLabel = (iso: string) => (monthly ? fmtMonth(iso) : fmtShort(iso));
   const [box, W] = useWidth<HTMLDivElement>(960);
   const H = height, L = 44, R = 56, T = 16, B = 30;
   const all = [...points.map((p) => p.date), ...forecast.map((f) => f.date)];
@@ -93,7 +96,7 @@ export function TrendChart({ points, forecast = [], unit = "%", label, onSelect,
   const y = (v: number) => T + (H - T - B) * (1 - (v - lo) / Math.max(1, hi - lo));
   const [hover, setHover] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
-  const ticks = useMemo(() => niceTicks(lo, hi), [lo, hi]);
+  const ticks = useMemo(() => niceTicks(lo, hi, 4, unit !== "%"), [lo, hi, unit]);
   const xTicks = useMemo(() => {
     const n = Math.min(Math.max(2, Math.floor((W - L - R) / 90)), all.length);
     if (n <= 1) return all.map((_, i) => i);
@@ -147,7 +150,7 @@ export function TrendChart({ points, forecast = [], unit = "%", label, onSelect,
           </g>
         ))}
         <line x1={L} x2={W - R} y1={H - B} y2={H - B} stroke={AXIS} strokeWidth={1} />
-        {xTicks.map((i) => <text key={i} x={x(i)} y={H - 10} textAnchor="middle" className="viz-tick">{fmtShort(all[i])}</text>)}
+        {xTicks.map((i) => <text key={i} x={x(i)} y={H - 10} textAnchor="middle" className="viz-tick">{tickLabel(all[i])}</text>)}
         {fc.length > 0 && (
           <>
             <line x1={x(points.length - 0.5)} x2={x(points.length - 0.5)} y1={T} y2={H - B} stroke={AXIS} strokeDasharray="3 4" />
@@ -174,7 +177,7 @@ export function TrendChart({ points, forecast = [], unit = "%", label, onSelect,
           <strong>{hp.value === null ? "no data" : `${hp.value}${unit}`}</strong>
           <span>{label}{hp.kind === "forecast" ? " - projection" : ""}</span>
           {hp.kind === "forecast" && <span className="muted">80% range {hp.low}–{hp.high}{unit}</span>}
-          <span className="muted">{fmtLong(hp.date)}</span>
+          <span className="muted">{monthly ? fmtMonth(hp.date) : fmtLong(hp.date)}</span>
           {hp.kind === "actual" && onSelect && <span className="muted">Click to open the day</span>}
         </div>
       )}
@@ -222,7 +225,7 @@ export function GroupedColumns({ labels, series, label }: {
   const [box, W] = useWidth<HTMLDivElement>(960);
   const H = 240, L = 36, B = 28, T = 16;
   const max = Math.max(1, ...series.flatMap((s) => s.values));
-  const top = Math.ceil(max / 5) * 5 || 5;
+  const top = Math.ceil(max / 4) * 4 || 4;                 // halves stay whole numbers (0 / 2 / 4)
   const y = (v: number) => T + (H - T - B) * (1 - v / top);
   const slot = (W - L - 8) / Math.max(1, labels.length);
   const bw = Math.max(4, Math.min(22, (slot - 10) / series.length - 2));

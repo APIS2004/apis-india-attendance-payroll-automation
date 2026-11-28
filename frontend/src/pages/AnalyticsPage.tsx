@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApi, withQuery } from "../api/useApi";
 import { DataTable, ErrorNotice, Loading, Notice, PageHeader } from "../components/ui";
-import { ChartFrame, ColumnChart, GroupedColumns, Heatmap, SERIES, StatTile, TrendChart } from "../components/viz";
+import { ChartFrame, ColumnChart, GroupedColumns, Heatmap, SERIES, StatTile, TrendChart, fmtMonth } from "../components/viz";
 import { formatDate } from "../format";
 import { DrillPanel, type Drill } from "./CommandCentrePage";
 
@@ -174,15 +174,15 @@ export function AnalyticsPage() {
           <div className="grid-2">
             <ChartFrame title="Joiners and leavers by month" subtitle="From Pocket HRMS joining / last working dates"
               table={<DataTable rows={[...wf.data.months].reverse()} rowKey={(m) => m.month} pageSize={0} exportName="joiners_leavers" columns={[
-                { header: "Month", render: (m) => m.month }, { header: "Joiners", render: (m) => m.joiners, value: (m) => m.joiners },
+                { header: "Month", render: (m) => fmtMonth(m.month), value: (m) => m.month }, { header: "Joiners", render: (m) => m.joiners, value: (m) => m.joiners },
                 { header: "Leavers", render: (m) => m.leavers, value: (m) => m.leavers }, { header: "Headcount (month end)", render: (m) => m.headcount, value: (m) => m.headcount }]} />}>
-              <GroupedColumns label="Joiners and leavers by month" labels={wf.data.months.map((m) => m.month.slice(2))}
+              <GroupedColumns label="Joiners and leavers by month" labels={wf.data.months.map((m) => fmtMonth(m.month))}
                 series={[{ name: "Joiners", values: wf.data.months.map((m) => m.joiners) }, { name: "Leavers", values: wf.data.months.map((m) => m.leavers) }]} />
             </ChartFrame>
             <ChartFrame title="Headcount at month end" subtitle="Employees with a known joining date"
               table={<DataTable rows={[...wf.data.months].reverse()} rowKey={(m) => m.month} pageSize={0} columns={[
-                { header: "Month", render: (m) => m.month }, { header: "Headcount", render: (m) => m.headcount, value: (m) => m.headcount }]} />}>
-              <TrendChart label="Headcount" unit="" points={wf.data.months.map((m) => ({ date: `${m.month}-01`, value: m.headcount }))} height={220} />
+                { header: "Month", render: (m) => fmtMonth(m.month), value: (m) => m.month }, { header: "Headcount", render: (m) => m.headcount, value: (m) => m.headcount }]} />}>
+              <TrendChart label="Headcount" unit="" points={wf.data.months.map((m) => ({ date: `${m.month}-01`, value: m.headcount }))} height={220} monthly />
             </ChartFrame>
           </div>
           <ChartFrame title="Active workforce by category" subtitle="Pocket HRMS category"
