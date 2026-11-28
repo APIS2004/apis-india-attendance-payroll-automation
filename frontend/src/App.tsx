@@ -15,6 +15,7 @@ import { HomePage } from "./pages/HomePage";
 import { InsightsPage } from "./pages/InsightsPage";
 import { LoginPage, UnavailablePage } from "./pages/LoginPage";
 import { PayrollPage } from "./pages/PayrollPage";
+import { ExpensesPage, PayrollSalaryPage, TimesheetsPage } from "./pages/PocketReportsPages";
 import { SalesAutomationPage, SalesEmailLogPage, SalesEmployeePage, SalesReportPage } from "./sales/more";
 import { SalesCalibrationPage, SalesCasesPage, SalesMapPage } from "./sales/geo";
 import { SalesPhotosPage } from "./sales/photos";
@@ -45,6 +46,9 @@ const SCREENS: Record<string, ComponentType> = {
   database: DatabasePage,
   "staff-management": StaffManagementPage,
   payroll: PayrollPage,
+  "payroll-salary": PayrollSalaryPage,
+  timesheets: TimesheetsPage,
+  expenses: ExpensesPage,
   "sync-centre": SyncCentrePage,
   users: UsersPage,
   "audit-log": AuditLogPage,

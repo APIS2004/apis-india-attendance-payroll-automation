@@ -18,6 +18,7 @@ class Perm(StrEnum):
     MANAGE_SETTINGS = "MANAGE_SETTINGS"
     MANAGE_EMPLOYEES = "MANAGE_EMPLOYEES"
     ADMIN_USERS = "ADMIN_USERS"
+    VIEW_PAYROLL = "VIEW_PAYROLL"          # P12: salary figures and expense claims from Pocket HRMS (Admin by default)
 
 
 @dataclass(frozen=True)

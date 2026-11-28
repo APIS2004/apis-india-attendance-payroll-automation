@@ -49,13 +49,18 @@ The full catalogue has 28 endpoints. It changes or adds these facts:
   The client already treats a 500 as "server error or rejected token" and never retries a 401.
 - **Lookups:** `GetCategories` and `GetComboValues` return dropdown IDs and names. They are probe only.
 
-**Not used, by decision.** The application and the probe never call these endpoints; the probe refuses them by name:
+**Used since P12** (details: `docs/pocket-hrms-integration/P12_CATALOGUE_FEATURES.md`): Get Employee Data
+(`GetEmployeeMasterSP`, reporting manager), Get Categories and Get Combo Values (official lists), `ModifiedDate` in the
+client, Get Latest Salary (`VIEW_PAYROLL` only), Get Timesheet Report / Get Projects / Get Clients (live), and Get Expense
+Report (live, `VIEW_PAYROLL` only). `POCKET_HRMS_ENVIRONMENT=staging` points every call at the staging server.
+
+**Not used, by decision.** The application and the probe never call these endpoints; the client refuses them by name
+before any request is made:
 
 | Endpoint | Why it is never called |
 |---|---|
 | `GetESSPassword` | Returns an employee's self-service password. |
 | `GetEmployeeLending` | Returns bank account, PAN, address, mobile number and six salary slips. |
-| `GetLastMonthSalary` | Returns salary figures. Module 4 may need it later, only with HR's approval and a data-protection review. |
 | `EmployeeCreation`, `UpdateMultipleEmployeeFields`, `UploadEmployeeDocument`, `saveMonthlyInput`, `SaveSeparation` | They write to Pocket HRMS. This application is read-only (decision D1). |
 
 Timesheets, projects, clients and expense reports are outside the attendance programme and are not used.

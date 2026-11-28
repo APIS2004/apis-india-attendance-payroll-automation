@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useApi } from "../api/useApi";
+import { useAuth } from "../auth/AuthContext";
 import { Badge, ErrorNotice, Loading, Notice, PageHeader } from "../components/ui";
 
 interface Readiness {
@@ -25,6 +26,7 @@ const PLANNED = ["Payroll dashboard", "Payroll month selection", "Attendance-bas
 
 export function PayrollPage() {
   const { data, error, loading } = useApi<Readiness>("/v1/command-centre");
+  const { hasPermission } = useAuth();
   return (
     <>
       <PageHeader title="Payroll management" subtitle="Module 4 · pending configuration" />
@@ -32,6 +34,10 @@ export function PayrollPage() {
         Payroll processing is <strong>not active</strong>. No salary, statutory deduction or payslip is calculated, and none will be shown,
         until APIS provides and approves the salary structures, statutory rules and payroll policy.
       </Notice>
+      {hasPermission("VIEW_PAYROLL") && (
+        <Notice kind="ok">Pocket HRMS's own processed figures (net pay, gross, deductions) are available read-only on{" "}
+          <Link to="/payroll/salary">Latest salary (Pocket HRMS)</Link>.</Notice>
+      )}
       {loading && <Loading lines={3} />}
       {error && <ErrorNotice error={error} />}
       {data && (

@@ -1,8 +1,8 @@
 # Database schema
 
 Generated from the SQLAlchemy models (`database/models/`) on 2026-11-28 — it reflects the code, not a guess. One SQLite database
-(WAL mode); schema changes only through Alembic migrations (`database/migrations/versions/`, 23 migrations, latest `0023_pocket_day_status_holidays`).
-All migrations added in this programme (0021, 0022, 0023) are additive. The Database page lists 38 tables: these 37 plus `alembic_version` (migration bookkeeping). Every table below lives in the application schema.
+(WAL mode); schema changes only through Alembic migrations (`database/migrations/versions/`, 24 migrations, latest `0024_pocket_master_extras_salary`).
+All migrations added in this programme (0021–0024) are additive. The Database page lists 41 tables: these 40 plus `alembic_version` (migration bookkeeping). Every table below lives in the application schema.
 
 Identity rule everywhere: the employee code, trimmed and upper-cased. Pocket HRMS (`pocket_employee`) is the authoritative
 employee master; `employee` (Module 1 routing master) and `sales_employee` (Module 2 staff list) hold only routing data that
@@ -67,6 +67,21 @@ Changes go to `pocket_change` (entity `DAY_STATUS`). Indexes: `ix_pocket_day_sta
 
 Holiday calendar from Pocket HRMS Get Holidays: `year`, `location`, `holiday_date` (unique with location), `name`,
 `is_optional`, `missing_since` (no longer returned; never deleted), `synced_at`. Index: `ix_pocket_holiday_year`.
+
+### `pocket_reporting_line` (P12)
+
+Reporting manager from the Pocket HRMS employee master. Columns: `employee_code` (PK), `manager_raw`, `manager_code`,
+`manager_name`, `synced_at`.
+
+### `pocket_lookup` (P12)
+
+Official category and dropdown lists. Columns: `field`, `item_id`, `name` (unique with field), `missing_since`, `synced_at`.
+
+### `pocket_salary` (P12, VIEW_PAYROLL)
+
+Latest processed salary per employee and fetch month. Columns: `employee_code`, `fetch_month` (YYYY-MM; unique with
+code), `net_pay`, `gross`, `total_deductions`, `has_payroll`, `fetched_at`, `fetched_by`. It holds no bank, identity or
+payslip data.
 
 ### `pocket_employee`
 

@@ -641,6 +641,30 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pocket_salary(args: argparse.Namespace) -> int:
+    """Latest processed salary from Pocket HRMS (P12, Module 4 groundwork): one call per active employee (or --code).
+    Run monthly after payroll is processed. Prints counts only - never amounts. Exit 0 ok, 1 failed, 2 no token, 4 locked."""
+    from daily.jobs import JobLocked, job_lock
+    from database.connection import session_scope
+    from integrations.pockethrms.auth import AuthenticationManager
+    from integrations.pockethrms.autosync import LOCK_NAME
+    from integrations.pockethrms.mastersync import refresh_salaries
+
+    if not AuthenticationManager().is_configured:
+        print("POCKET_HRMS_AUTH_TOKEN is not configured.")
+        return 2
+    settings = get_settings()
+    try:
+        with job_lock(settings, LOCK_NAME), session_scope(_engine()) as s:
+            out = refresh_salaries(s, f"cli:{getpass.getuser()}", [c.upper() for c in args.code] or None)
+    except JobLocked as exc:
+        print(exc)
+        return 4
+    print(f"Pocket HRMS latest salary | {out.status} | employees {out.records_fetched} | saved {out.records_inserted + out.records_updated}"
+          f" | failed {out.partial_skipped}" + (f" | {out.error_kind}" if out.error_kind else ""))
+    return 0 if out.status == "SUCCESS" else 1
+
+
 def cmd_pocket_sync(args: argparse.Namespace) -> int:
     """Scheduled Pocket HRMS sync (Task Scheduler, every 15 min): attendance 07:00-22:00 IST, employee master hourly.
     Exit 0 = ok, 1 = a part failed, 2 = token not configured, 4 = another sync is running."""
@@ -653,10 +677,10 @@ def cmd_pocket_sync(args: argparse.Namespace) -> int:
     except JobLocked as exc:
         print(exc)
         return 4
-    print(f"Pocket HRMS sync | employees: {r['employees']} | attendance: {r['attendance']}")
+    print("Pocket HRMS sync | " + " | ".join(f"{k.replace('_', ' ')}: {v}" for k, v in r.items()))
     if "not_configured" in r.values():
         return 2
-    return 1 if "FAILED" in r.values() else 0
+    return 1 if "FAILED" in (r.get("employees"), r.get("attendance")) else 0   # optional P11/P12 parts only warn
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -669,6 +693,10 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--employees", action="store_true", help="sync the employee master now, even if synced recently")
     ps.add_argument("--attendance", action="store_true", help="sync attendance now, even outside 07:00-22:00 IST")
     ps.set_defaults(func=cmd_pocket_sync)
+
+    psal = sub.add_parser("pocket-salary", help="fetch the latest processed salary from Pocket HRMS (monthly; counts only printed)")
+    psal.add_argument("--code", action="append", default=[], help="only this employee code (repeatable)")
+    psal.set_defaults(func=cmd_pocket_salary)
 
     cu = sub.add_parser("create-user", help="create a local user")
     cu.add_argument("--username", required=True)

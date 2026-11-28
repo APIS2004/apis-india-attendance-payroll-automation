@@ -286,3 +286,42 @@ def staff_punch_status(code: str, _: Principal = Depends(require(Perm.VIEW_INSIG
         return {"code": code, "available": False, "reason": f"Pocket HRMS did not answer ({exc.kind})."}
     return {"code": code, "available": True, "punched_in": punched_in,
             "checked_at": datetime.now(_IST).isoformat(timespec="seconds")}
+
+
+@router.post("/sync/reporting-lines")
+def staff_sync_reporting_lines(principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+                               settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
+    from integrations.pockethrms.mastersync import sync_reporting_lines
+
+    with _exclusive(settings):
+        outcome = sync_reporting_lines(db, principal.username)
+    record_activity(db, "POCKET_SYNC_REPORTING_LINES", outcome.status, username=principal.username)
+    return outcome.to_dict()
+
+
+@router.post("/sync/lookups")
+def staff_sync_lookups(principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+                       settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
+    from integrations.pockethrms.mastersync import sync_lookups
+
+    with _exclusive(settings):
+        outcome = sync_lookups(db, principal.username)
+    record_activity(db, "POCKET_SYNC_LOOKUPS", outcome.status, username=principal.username)
+    return outcome.to_dict()
+
+
+@router.get("/lookups")
+def staff_lookups(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """Pocket HRMS official lists (Get Categories, Get Combo Values), grouped by field, plus the local routing-master
+    values that are not on them (data-quality items, never changed automatically)."""
+    from integrations.pockethrms.mastersync import lookup_gaps
+    from sqlalchemy import select as _select
+
+    from database.models.staff import PocketLookup
+
+    rows = list(db.scalars(_select(PocketLookup).order_by(PocketLookup.field, PocketLookup.name)))
+    fields: dict[str, list] = {}
+    for r in rows:
+        fields.setdefault(r.field, []).append({"id": r.item_id, "name": r.name,
+                                               "missing_since": r.missing_since.isoformat() if r.missing_since else None})
+    return {"synced": bool(rows), "fields": fields, "gaps": lookup_gaps(db)}

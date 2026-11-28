@@ -49,9 +49,12 @@ ENDPOINTS = {"employee": "GetEmployeeMasterfiltered", "attendance": "GetAttendan
              "punch-status": "GetPunchStatus", "leave": "GetLeaveData", "employee-sp": "GetEmployeeMasterSP",
              "employee-config": "GetEmployeeConfig",
              # vendor catalogue v1.4 - read-only lookups
-             "employee-filtered-v2": "GetEmployeeMasterFiltered", "categories": "GetCategories", "combo-values": "GetComboValues"}
+             "employee-filtered-v2": "GetEmployeeMasterFiltered", "categories": "GetCategories", "combo-values": "GetComboValues",
+             # P12 - used by the application; structure only (amounts are never printed)
+             "salary": "GetLastMonthSalary", "timesheets": "GetManagerTimesheetReport", "projects": "GetProjectMasterDetails",
+             "clients": "GetClientDetails", "expenses": "ExpenseHRReports"}
 # Never called by this tool or the application: they return secrets or bank / salary data, or they write to Pocket HRMS.
-BLOCKED = frozenset({"GetESSPassword", "GetEmployeeLending", "GetLastMonthSalary", "EmployeeCreation",
+BLOCKED = frozenset({"GetESSPassword", "GetEmployeeLending", "EmployeeCreation",
                      "UpdateMultipleEmployeeFields", "UploadEmployeeDocument", "saveMonthlyInput", "SaveSeparation"})
 VALUE_FIELDS = {"status", "applytype", "plannedshift", "plannedshifttime", "location", "isoptional", "daytype", "type"}
 STATUS_WORDS = {"approved", "pending", "applied", "rejected", "cancelled", "canceled", "withdrawn", "partially approved"}

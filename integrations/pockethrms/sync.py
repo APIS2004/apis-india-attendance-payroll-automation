@@ -478,7 +478,7 @@ def _routing_managers_by_code(session: Session) -> dict[str, str]:
     return {c.upper(): rm for c, rm in rows if rm}
 
 
-POCKET_RM, ROUTING_RM = "pocket_hrms", "local_routing_master"
+POCKET_MASTER_RM, POCKET_RM, ROUTING_RM = "pocket_hrms_master", "pocket_hrms", "local_routing_master"
 
 
 def _pocket_managers_by_code(session: Session, days: int = 45) -> dict[str, str]:
@@ -494,10 +494,15 @@ def _pocket_managers_by_code(session: Session, days: int = 45) -> dict[str, str]
 
 
 def _managers(session: Session) -> tuple[dict[str, str], dict[str, str]]:
-    """(code -> reporting manager, code -> source): Pocket HRMS first, then the Module 1 routing master."""
+    """(code -> reporting manager, code -> source): the Pocket HRMS employee master (P12), then Pocket HRMS day status
+    (P11), then the Module 1 routing master."""
+    from database.models.staff import PocketReportingLine
+
+    master = {c: (f"{n} ({mc})" if mc and n and n != mc else n or mc) for c, n, mc in session.execute(
+        select(PocketReportingLine.employee_code, PocketReportingLine.manager_name, PocketReportingLine.manager_code)) if n or mc}
     pocket, routing = _pocket_managers_by_code(session), _routing_managers_by_code(session)
-    names = {**routing, **pocket}
-    return names, {c: POCKET_RM if c in pocket else ROUTING_RM for c in names}
+    names = {**routing, **pocket, **master}
+    return names, {c: POCKET_MASTER_RM if c in master else POCKET_RM if c in pocket else ROUTING_RM for c in names}
 
 
 def _routing_hods_by_code(session: Session) -> dict[str, str]:

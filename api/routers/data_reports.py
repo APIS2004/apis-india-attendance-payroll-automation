@@ -106,6 +106,10 @@ def data_quality_report(fmt: str = Query("json", alias="format", pattern="^(json
             for i in rec[section]["items"]:
                 items.append({"area": label, "source": "Attendance Summary + Pocket HRMS", "code": i["code"], "kind": i["kind"],
                               "detail": i["explanation"], "date": rec["date"]})
+    from integrations.pockethrms.mastersync import lookup_gaps
+    for g in lookup_gaps(db):                     # P12: values not on Pocket HRMS's official lists
+        items.append({"area": "Local values vs Pocket HRMS lists", "source": g["source"], "code": None,
+                      "kind": f"NOT_ON_POCKET_LIST_{g['field']}", "detail": g["detail"], "date": None})
     by_area: dict[str, int] = {}
     for i in items:
         by_area[i["area"]] = by_area.get(i["area"], 0) + 1

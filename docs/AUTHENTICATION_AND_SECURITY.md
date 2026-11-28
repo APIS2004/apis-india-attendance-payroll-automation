@@ -20,9 +20,11 @@ Full assessment and finding history: `docs/repository-intelligence/SECURITY_ASSE
 
 | Role (shown as) | Permissions |
 |---|---|
-| Administrator (`ADMIN`) | everything: users, audit log, settings, sync control, uploads, emails |
+| Administrator (`ADMIN`) | everything: users, audit log, settings, sync control, uploads, emails, and **`VIEW_PAYROLL`** (P12: Pocket HRMS latest salary and expense claims) |
 | HR Operator (`HR`) | view, upload files and send emails, maintain employee masters |
 | Management / HOD (`VIEWER`) | dashboards, reports and exports, read-only |
+
+`VIEW_PAYROLL` belongs to ADMIN only by default. Giving it to HR is HR's decision (`config/security.yaml`, then `main.py init-db`).
 
 Every route checks its permission on the server (`api/deps.py: require`); the menu only hides what the server refuses.
 **Open:** a Management / HOD user still sees all departments (data scoping needs a decision on how users map to HODs).

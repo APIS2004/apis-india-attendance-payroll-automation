@@ -20,7 +20,7 @@ FastAPI app  (api/)  ── security middleware: Host check, CSRF, audit of Modu
    ├─ api/routers/admin.py, data_reports.py   audit log, sync and data-quality reports
    └─ security/  monitoring/  core/
    ▼
-SQLite (WAL)  data\database\attendance.db  — 37 tables (docs/DATABASE_SCHEMA.md)
+SQLite (WAL)  data\database\attendance.db  — 40 tables (docs/DATABASE_SCHEMA.md)
 
 Windows Task Scheduler (separate processes, cross-process file locks)
    main.py pocket-sync (15 min) · run-daily · sales-run-daily · monthly · sales-monthly · backup · monitor · GitHub auto-sync
