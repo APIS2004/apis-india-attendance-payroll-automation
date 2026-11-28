@@ -7,7 +7,7 @@ param(
 . "$PSScriptRoot\common.ps1"
 
 $env:PATH = "C:\Program Files\nodejs;C:\Program Files\Git\cmd;C:\Program Files\GitHub CLI;$env:PATH"
-$Npm = if (Test-Path "C:\Program Files\nodejs\npm.cmd") { "C:\Program Files\nodejs\npm.cmd" } else { "npm" }
+$Npm = if (Test-Path "C:\Program Files\nodejs\npm.ps1") { "C:\Program Files\nodejs\npm.ps1" } else { "npm" }
 
 $LockDir = "C:\APIS_Attendance_Automation\data\files\locks"
 $LockFile = Join-Path $LockDir "github_sync.lock"
@@ -66,10 +66,21 @@ try {
     $frontendChanged = $changed | Where-Object { $_ -like "frontend/*" -and $_ -notlike "frontend/dist/*" }
     if ($Force -or $frontendChanged) {
         Write-SyncLog "Building frontend..."
-        cmd.exe /c "`"$Npm`" --prefix frontend install --no-audit --no-fund >> `"$log`" 2>&1 && `"$Npm`" --prefix frontend run build >> `"$log`" 2>&1"
-        if ($LASTEXITCODE -ne 0) {
-            Write-SyncLog "ERROR: frontend build failed (exit $LASTEXITCODE)"
-            exit 4
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & $Npm --prefix frontend install --no-audit --no-fund 2>&1 | Out-File -Append -Encoding utf8 $log
+            if ($LASTEXITCODE -ne 0) {
+                Write-SyncLog "ERROR: frontend npm install failed (exit $LASTEXITCODE)"
+                exit 4
+            }
+            & $Npm --prefix frontend run build 2>&1 | Out-File -Append -Encoding utf8 $log
+            if ($LASTEXITCODE -ne 0) {
+                Write-SyncLog "ERROR: frontend build failed (exit $LASTEXITCODE)"
+                exit 4
+            }
+        } finally {
+            $ErrorActionPreference = $prevEap
         }
     }
 
