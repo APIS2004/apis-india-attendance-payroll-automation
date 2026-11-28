@@ -45,7 +45,27 @@ With one shared account, a GitHub "required reviewer" cannot be enforced (BRANCH
 
 When individual accounts / a paid plan exist, add a GitHub Environment `production` with required reviewers on the tag workflow for a native approval record.
 
-## 4. Changes required (none made yet — each needs approval)
+## 4. Implementation status (approved 2026-11-28; delivered in the PR from `claude/festive-brown-eg2gn9`)
+
+| Item | Status |
+|---|---|
+| CI workflow, PR template | **done** in the repo |
+| `develop` branch | **created** on GitHub |
+| Branch protection on `main`/`develop` | **not done — needs the repository owner in GitHub Settings** (no API access from Claude; plan-dependent) |
+| `/api/health` 503 when not ready + `version` | **done** (app) |
+| Host allow-list (SEC-01) | **done**: enforced in no-login mode; in sign-in mode once `API_ALLOWED_HOSTS` is set |
+| Hardened `sync_from_github.ps1` (CI gate, windows, job locks, backup, docs-only no-restart, port-based restart check, JSON health + version, rollback, `deployments.jsonl`) | **done in the repo — not yet running on the server** (see §4.1) |
+| `register_github_sync.ps1 -User` (service account, runs without sign-in) | **done in the repo**; needs to be run on the server |
+| `main.py monitor`, `run_monitor.ps1`, `register_monitor.ps1` | **done**; registration on the server pending |
+| Staging: `setup_staging.ps1`, `.env.staging.example` | **done**; one-time run on the server pending |
+| Release tags `v*` / `-Mode tag` | available; the server stays in `commit` mode (deploys CI-green `main`) until you switch |
+
+### 4.1 What happens when the PR is merged (verified from the scripts)
+1. Within 5 minutes the **currently running (old) sync script** deploys the merge: pull, `check`, `init-db` (no new migrations), restart. One short restart — merge outside 08:45–11:15 IST.
+2. From then on the **new script** runs. For every later change it requires all GitHub checks of the commit to be green, read with **GitHub CLI on the server**. If `gh` is not signed in there with read access, deployments **pause** (logged once as `CI unavailable`, exit 7) — production keeps running the last good version. Fix: `gh auth login` as the account running the task, with a fine-grained token (this repo, Contents: read, Actions: read). Emergency override: add `-SkipCiCheck` to the task's arguments (documented in the runbook).
+3. Code deploys now take a database backup first and do not run in the job windows; docs-only changes no longer restart the app.
+
+## 4a. Original change list (for reference)
 
 ### Phase A — GitHub only (no server or production impact)
 1. Create `develop` from `main`.

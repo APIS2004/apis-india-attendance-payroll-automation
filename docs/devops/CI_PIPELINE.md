@@ -1,6 +1,8 @@
 # CI Pipeline — proposed GitHub Actions design
 
-**Status: proposal only.** No workflow file has been committed. The YAML below is the draft to add as `.github/workflows/ci.yml` once approved (phase A).
+**Status: implemented** in `.github/workflows/ci.yml` (approved 2026-11-28). The authoritative definition is that file; the YAML below was the reviewed draft. Differences from the draft: actions are pinned to commit SHAs; bandit is **blocking** at medium+ (baseline was clean after one fix); `npm audit` covers dev dependencies too; a step parses every `deploy/scripts/*.ps1` with Windows PowerShell 5.1; weekly scheduled re-scan.
+
+Day-one scanner baseline (run locally 2026-11-28): `pip-audit -r requirements.txt --strict` → no known vulnerabilities; `npm audit` → 0 vulnerabilities; `bandit -ll` → 0 after replacing one literal in the new monitor; **gitleaks not run locally** (running a downloaded binary was not permitted here) — its first result will come from CI.
 
 ## 1. Design principles
 

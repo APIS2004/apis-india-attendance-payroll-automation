@@ -7,11 +7,15 @@
 | App logs | `logs/app.log` (JSON, rotating 10 MB × 10, secret-redaction filter); web stdout/stderr monthly logs from `start_web.ps1` |
 | Job status | `job_run` / `sales_job_run` tables, Automation screens, alert emails on FAILED/PARTIAL, exit codes in `<job>_YYYY-MM.log` |
 | Deploy status | `github_sync_YYYY-MM.log` |
-| Liveness | `GET /api/health` — **returns 200 even when not ready** (body `status`) |
+| Liveness | `GET /api/health` — 200 `{"status":"ok"}`; **503** `not_ready` since 2026-11-28 (before: 200 in both cases); `version` = deployed commit |
 | Security events | `audit.user_activity_log` (Module 1 only): LOGIN FAILED/DENIED, settings changes, sends |
 | Email delivery | `email_log`, `mail_item` / `sales_mail_item` statuses |
 
 Missing (`NOT FOUND`): external availability check, response-time metrics, resource monitoring, alerting on auth failures, backup-age alert, disk-space alert, Module 2 audit.
+
+## 1a. Implemented (2026-11-28)
+
+`main.py monitor` (`monitoring/ops.py`, tests in `tests/integration/test_monitoring.py`) checks: web app (`/api/health` body must be `ok`, response time), database reachable + schema at head, last successful backup < 26 h and its file present, data-drive free space, latest job runs of both modules in 26 h (FAILED / PARTIAL / stuck RUNNING), failed sign-ins in 24 h, ERROR lines in `app.log` in 24 h, last deployment record. `--alert` sends through the existing job-alert email, at most once per distinct problem set per 6 h, plus one "all OK again" message. Schedule with `register_monitor.ps1` (every 15 min). Request-timing middleware and an operations page are **not** implemented (optional).
 
 ## 2. Target monitoring (minimal, Windows-native, no new services)
 

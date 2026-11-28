@@ -1,6 +1,12 @@
 # Task Scheduler: "APIS Attendance Web" (always-on FastAPI + built React UI; host/port come from .env).
 # Uses pythonw.exe (windowless) so console close / Ctrl+C signals cannot kill the server.
+param([string]$AppDir)                 # another checkout (staging); default: APIS_APP_ROOT or C:\APIS_Attendance_Automation\app
+if ($AppDir) { $env:APIS_APP_ROOT = $AppDir }
 . "$PSScriptRoot\common.ps1"
+if ($AppDir -and (Test-Path (Join-Path $AppRoot ".env"))) {   # staging: its logs go where its own .env says, never into production's
+    $line = Get-Content (Join-Path $AppRoot ".env") | Where-Object { $_ -match '^\s*APP_LOG_DIR\s*=\s*\S' } | Select-Object -First 1
+    if ($line) { $LogDir = ($line -split "=", 2)[1].Trim().Trim('"') }
+}
 
 $PythonW = Join-Path $AppRoot ".venv\Scripts\pythonw.exe"
 if (-not (Test-Path $PythonW)) { $PythonW = $Python }
