@@ -22,6 +22,21 @@ const PATHS: Record<string, string> = {
   arrow: "M5 12h14M13 6l6 6-6 6",
   map: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14",
   flag: "M5 21V4h11l-1.5 4L16 12H5",
+  "command-centre": "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
+  payroll: "M3 7h18v12H3zM3 11h18M7 15h3",
+  "sync-centre": "M20 11a8 8 0 00-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0014.3 4.9L20 16M20 20v-4h-4",
+  users: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6zM12 11a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM8 16c.8-1.8 2.2-2.7 4-2.7s3.2.9 4 2.7",
+  camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 100-7 3.5 3.5 0 000 7z",
+  check: "M4 12l5 5L20 6",
+  alert: "M12 3l10 18H2zM12 10v5M12 18h.01",
+};
+
+/** Menu icon of a page: Field Sales pages reuse the matching Module 1 icon. */
+export const PAGE_ICON: Record<string, string> = {
+  sales: "field", "sales-upload": "upload", "sales-day": "insights", "sales-mail": "mail", "sales-cases": "flag",
+  "sales-calibration": "check", "sales-photos": "camera", "sales-map": "map", "sales-staff": "employees", "sales-routing": "mail",
+  "sales-automation": "automation", "sales-report": "reports", "sales-employee": "employee-report", "sales-emails": "emails",
+  "sales-settings": "settings",
 };
 
 export function Icon({ name, className }: { name: string; className?: string }) {

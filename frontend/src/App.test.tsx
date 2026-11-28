@@ -87,36 +87,157 @@ const api = (me: Me, extra: Handler = () => json(404, { detail: "nope" })): Hand
   return extra(url, init);
 };
 
-test("opens on the module chooser; Field Sales has its own menu and a way back", async () => {
-  mockFetch(api(OPERATOR, (url) => {
-    if (url.endsWith("/v1/sales/days")) return json(200, []);
-    if (url.endsWith("/v1/sales/staff")) return json(200, { summary: { total: 0, active: 0, left: 0, with_email: {}, no_route: 0, hods: [], zonal: [] }, staff: [] });
-    return json(404, { detail: "nope" });
-  }));
+const CC_NAV = [
+  { section: "Overview", title: "Command Centre", slug: "command-centre", implemented: true, phase: null },
+  { section: "Attendance Automation", title: "Insights", slug: "insights", implemented: true, phase: null },
+  { section: "Sales Attendance", title: "Overview", slug: "sales", implemented: true, phase: null, path: "/sales" },
+  { section: "Sales Attendance", title: "Upload centre", slug: "sales-upload", implemented: true, phase: null, path: "/sales/upload" },
+  { section: "Sales Attendance", title: "Day map", slug: "sales-map", implemented: true, phase: null, path: "/sales/map", hidden: true },
+  { section: "Staff & Attendance", title: "Staff directory", slug: "staff-management", implemented: true, phase: null },
+  { section: "Payroll Management", title: "Payroll", slug: "payroll", implemented: false, phase: null },
+  { section: "Data Synchronization", title: "Sync centre", slug: "sync-centre", implemented: true, phase: null },
+  { section: "Settings", title: "Users", slug: "users", implemented: true, phase: null },
+];
+const CC_ME: Me = { ...OPERATOR, navigation: CC_NAV };
+
+const CC = {
+  generated_at: "2026-11-14T04:00:00Z",
+  workforce: { synced: true, last_synced: "2026-11-14T03:00:00Z", total: 4, active: 3, inactive: 1, missing_from_pocket: 0,
+    by_category: [{ name: "Head Office", count: 2 }], by_department: [{ name: "IT", count: 2 }, { name: "Sales", count: 1 }],
+    by_location: [{ name: "HO Delhi", count: 2 }], by_hod: [{ name: "Amit Anand", count: 2 }] },
+  attendance: { source: "Module 1", date: "2026-11-13", employees: 9, tracked: 8, attendance_pct: 68.8, present: 3, absent: 1, half_day: 1,
+    leave: 1, on_duty: 1, wfh: 0, missing_punch: 1, late: 1, left_early: 1,
+    by_hod: [{ name: "Ravi Kumar", employees: 2, attendance_pct: 50 }], trend: [{ date: "2026-11-13", attendance_pct: 68.8 }] },
+  punches: { source: "Pocket HRMS", date: "2026-11-13", records: 3, both_punches: 1, single_punch: 1, no_punch: 1, unmatched: 1 },
+  sales: { source: "Bizom", sales_workforce_pocket: 1, latest: { date: "2026-11-13", people: 9, attendance_pct: 70, present: 6, absent: 1,
+    needs_checking: 2, complete: false, missing_reports: ["4218", "6472"],
+    files: [{ report_id: "20447", name: "Attendance", uploaded: true }, { report_id: "4218", name: "Attendance & EOD", uploaded: false },
+            { report_id: "6472", name: "Call Variance", uploaded: false }] } },
+  sync: { token_configured: true, apis: {
+    employees: { label: "Employee Master API", status: "SUCCESS", next_due: "2026-11-14T04:00:00Z", last_success: { finished_at: "2026-11-14T03:00:00Z", fetched: 4 } },
+    attendance: { label: "Attendance API", status: "FAILED", next_due: null, last_success: null } } },
+  data_health: { conflicts: { DUPLICATE_CODE: 1 }, conflicts_total: 1 },
+  modules: [
+    { module: "M1", name: "Attendance Automation", status: "ok", detail: "Latest day 2026-11-13", link: "/home" },
+    { module: "M2", name: "Sales Attendance", status: "warn", detail: "missing report(s) 4218, 6472", link: "/sales" },
+    { module: "M3", name: "Staff & Attendance", status: "fail", detail: "Last sync failed: attendance", link: "/sync-centre" },
+    { module: "M4", name: "Payroll Management", status: "pending", detail: "Pending configuration", link: "/payroll" },
+  ],
+  attention: [
+    { key: "bizom_incomplete", title: "Bizom reports missing", count: 2, severity: "fail", source: "Module 2 - Bizom",
+      rule: "All three reports are required: missing 4218, 6472", date: "2026-11-13", link: "/sales/upload" },
+    { key: "conflict_duplicate_code", title: "Duplicate employee codes in Pocket HRMS", count: 1, severity: "fail",
+      source: "Workforce data check", rule: "Compared by employee code", date: null, link: "/command-centre?conflict=DUPLICATE_CODE" },
+  ],
+};
+
+test("one Command Centre shell: opens on the Command Centre, all modules in one menu, no module chooser", async () => {
+  mockFetch(api(CC_ME, (url) => (url.endsWith("/v1/command-centre") ? json(200, CC) : json(404, { detail: "nope" }))));
   renderApp();
-  expect(await screen.findByRole("heading", { name: "Head Office Attendance" })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Field Sales Attendance" })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("link", { name: /Open Field Sales/ }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Field Sales attendance" })).toBeInTheDocument();
-  expect(await screen.findByText(/staff list is empty/)).toBeInTheDocument();
-  for (const page of ["Upload", "Day insights", "Approve emails", "Attendance report", "Employee report", "Email log", "Staff list", "Automation", "Settings"]) {
-    expect(screen.getByRole("link", { name: page })).toHaveAttribute("href", expect.stringContaining("/sales"));
+  expect(await screen.findByRole("heading", { level: 1, name: "Command Centre" })).toBeInTheDocument();
+  const nav = screen.getByRole("complementary", { name: "Main navigation" });
+  for (const [name, href] of [["Command Centre", "/command-centre"], ["Insights", "/insights"], ["Overview", "/sales"],
+    ["Upload centre", "/sales/upload"], ["Staff directory", "/staff-management"], ["Sync centre", "/sync-centre"], ["Users", "/users"]]) {
+    expect(within(nav).getByRole("link", { name })).toHaveAttribute("href", href);
   }
-  expect(screen.getAllByRole("link").every((a) => /\/(sales|modules)/.test(a.getAttribute("href") ?? ""))).toBe(true);  // Module 1's menu is not shown
-  await userEvent.click(screen.getByRole("link", { name: /Switch module/ }));
-  expect(await screen.findByRole("link", { name: /Open Head Office/ })).toBeInTheDocument();
+  expect(within(nav).getByRole("link", { name: /Payroll/ })).toHaveTextContent("Soon");
+  expect(within(nav).queryByRole("link", { name: "Day map" })).not.toBeInTheDocument();          // hidden detail page
+  expect(within(nav).getByText("M1")).toBeInTheDocument();
+  expect(within(nav).getByText("M4")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Switch module/ })).not.toBeInTheDocument();
 });
 
-test("Head Office (module 1) opens on Insights with KPIs, highlights and downloads", async () => {
+test("Command Centre: module health, sourced attention items and drill-down to the people behind a number", async () => {
+  const seen: string[] = [];
+  mockFetch(api(CC_ME, (url) => {
+    seen.push(url);
+    if (url.endsWith("/v1/command-centre")) return json(200, CC);
+    if (url.includes("/v1/command-centre/attendance")) return json(200, { source: "Module 1", date: "2026-11-13", total: 1,
+      rows: [{ code: "E5", name: "Bimal Synth", department: "Production", hod: "Ravi Kumar", status: "ABSENT", in: null, out: null }] });
+    if (url.includes("/v1/command-centre/conflicts")) return json(200, { source: "Workforce data check", total: 1,
+      rows: [{ code: "SL00157", kind: "DUPLICATE_CODE", detail: "Returned twice", sources: ["POCKET_HRMS"] }] });
+    return json(404, { detail: "nope" });
+  }));
+  renderApp("/command-centre");
+  expect(await screen.findByText("Bizom reports missing")).toBeInTheDocument();
+  expect(screen.getByText(/All three reports are required/)).toBeInTheDocument();
+  expect(screen.getAllByText("Pending configuration").length).toBeGreaterThan(0);
+  expect(screen.getByText("Action needed")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^Absent/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Absent" });
+  expect(await within(dialog).findByText("Bimal Synth")).toBeInTheDocument();
+  expect(seen.some((u) => u.includes("/v1/command-centre/attendance?date=2026-11-13&status=ABSENT"))).toBe(true);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await userEvent.click(screen.getByRole("button", { name: "View" }));
+  expect(await screen.findByText("Returned twice")).toBeInTheDocument();
+});
+
+test("Head Office insights keep their KPIs, highlights and downloads inside the shell", async () => {
   mockFetch(api(OPERATOR));
-  renderApp();
-  await userEvent.click(await screen.findByRole("link", { name: /Open Head Office/ }));
+  renderApp("/insights");
   expect(await screen.findByText("Attendance 68.8% of 8 tracked employees.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /Switch module/ })).toHaveAttribute("href", "/modules");
   expect(screen.getAllByText("68.8%").length).toBeGreaterThan(0);
   expect(screen.getByRole("link", { name: "Excel" })).toHaveAttribute("href", "/api/v1/days/2026-11-13/excel?scope=ALL");
   expect(screen.getByRole("link", { name: "HTML dashboard" })).toHaveAttribute("href", "/api/v1/days/2026-11-13/dashboard?scope=ALL");
   expect(screen.queryByRole("button", { name: /Sign (in|out)/ })).not.toBeInTheDocument();
+});
+
+test("first sign-in with the bootstrap account shows only the change-password screen", async () => {
+  const forced: Me = { ...CC_ME, username: "root", navigation: [], auth_mode: "local", must_change_password: true };
+  let body = "";
+  mockFetch((url, init) => {
+    if (url.endsWith("/auth/me")) return json(200, forced);
+    if (url.endsWith("/auth/change-password")) { body = String(init?.body); return json(200, { ...CC_ME, auth_mode: "local", must_change_password: false }); }
+    if (url.endsWith("/v1/command-centre")) return json(200, CC);
+    return json(404, { detail: "nope" });
+  });
+  renderApp("/command-centre");
+  expect(await screen.findByText(/first sign-in with the temporary bootstrap account/)).toBeInTheDocument();
+  expect(screen.queryByRole("complementary", { name: "Main navigation" })).not.toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText("Current password"), "root");
+  await userEvent.type(screen.getByLabelText("New password"), "Strong-Passw0rd-2026!");
+  await userEvent.type(screen.getByLabelText("Repeat new password"), "Other-Passw0rd-2026!");
+  await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+  expect(await screen.findByText("The two new passwords are not the same.")).toBeInTheDocument();
+  await userEvent.clear(screen.getByLabelText("Repeat new password"));
+  await userEvent.type(screen.getByLabelText("Repeat new password"), "Strong-Passw0rd-2026!");
+  await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Command Centre" })).toBeInTheDocument();
+  expect(JSON.parse(body)).toEqual({ current_password: "root", new_password: "Strong-Passw0rd-2026!" });
+});
+
+test("payroll shows pending configuration and data readiness - never salary figures", async () => {
+  mockFetch(api(CC_ME, (url) => (url.endsWith("/v1/command-centre") ? json(200, CC) : json(404, { detail: "nope" }))));
+  renderApp("/payroll");
+  expect(await screen.findByText(/Payroll processing is/)).toHaveTextContent("not active");
+  expect(await screen.findByText("Employee master")).toBeInTheDocument();
+  expect(screen.getAllByText("Awaiting APIS").length).toBe(3);
+  expect(document.body.textContent).not.toMatch(/₹|net salary|payslip generated/i);
+});
+
+test("sync centre shows each API, the last error and runs a manual sync", async () => {
+  const posted: string[] = [];
+  const centre = { token_configured: true, schedule: "every 15 min (Task Scheduler)", apis: {
+    employees: { label: "Employee Master API", status: "SUCCESS", next_due: "2026-11-14T04:00:00Z", last_run: null,
+      last_success: { id: 1, status: "SUCCESS", started_at: "2026-11-14T03:00:00Z", finished_at: "2026-11-14T03:00:05Z", seconds: 5, fetched: 2469,
+        inserted: 0, updated: 3, unchanged: 2465, rejected: 1, unmatched: 0, error_kind: null, error: null, triggered_by: "scheduler",
+        target_from: null, target_to: null, details: { duplicate_codes: ["SL00157"] } } },
+    attendance: { label: "Attendance API", status: "FAILED", next_due: null, last_success: null,
+      last_run: { id: 2, status: "FAILED", started_at: "2026-11-14T03:15:00Z", finished_at: "2026-11-14T03:15:02Z", seconds: 2, fetched: 0, inserted: 0,
+        updated: 0, unchanged: 0, rejected: 0, unmatched: 0, error_kind: "TIMEOUT", error: "Pocket HRMS did not answer", triggered_by: "scheduler",
+        target_from: "2026-11-13", target_to: "2026-11-14", details: null } } },
+    history: [] };
+  mockFetch(api(CC_ME, (url, init) => {
+    if (url.endsWith("/v1/sync-centre")) return json(200, centre);
+    if (url.endsWith("/v1/staff/sync") && init?.method === "POST") { posted.push(url); return json(200, { status: "SUCCESS" }); }
+    return json(404, { detail: "nope" });
+  }));
+  renderApp("/sync-centre");
+  expect(await screen.findByText("TIMEOUT: Pocket HRMS did not answer")).toBeInTheDocument();
+  expect(screen.getByText(/Duplicate codes kept as one record/)).toHaveTextContent("SL00157");
+  expect(screen.getByText("2469")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
 });
 
 test("employee table filters by status chip and search", async () => {
@@ -241,7 +362,7 @@ test("sign-in mode shows the login screen, and a failed login keeps the message"
   mockFetch((url) => (url.endsWith("/auth/login") ? json(401, { detail: "Invalid username or password, or the account is locked." })
     : json(401, { detail: "Not authenticated" })));
   renderApp();
-  await userEvent.type(await screen.findByLabelText("Username"), "x");
+  await userEvent.type(await screen.findByLabelText("User ID"), "x");
   await userEvent.type(screen.getByLabelText("Password"), "y");
   await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Invalid username or password");

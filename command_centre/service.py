@@ -1,0 +1,251 @@
+"""The Command Centre summary - every number is read from stored, validated data; nothing is estimated or invented.
+
+Sections and their sources:
+  workforce      Pocket HRMS employee master (pocket_employee) via the same rules as workforce/
+  attendance     Module 1's latest processed day (day_upload.insights): statuses decided by the approved counting rules
+  punches        Pocket HRMS Attendance API (pocket_attendance): punch telemetry only - the API has no present/absent verdict
+  sales          Module 2's latest Bizom day (sales_day_upload) and the Sales category in Pocket HRMS
+  data_health    Pocket HRMS sync runs, workforce conflicts, Bizom completeness
+  modules        status of each module
+  attention      actionable items; each has source, rule, date and a drill-down link
+Read-only: nothing is written.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from core.timeutils import ensure_utc, now_utc
+from database.models.daily import DayUpload, JobRun, MailItem
+from database.models.sales import SalesDayUpload, SalesJobRun, SalesMailItem
+from database.models.staff import PocketAttendance, PocketEmployee, PocketSyncRun
+import workforce
+
+M1_SOURCE = "Module 1 - Pocket HRMS Attendance Summary file, approved counting rules"
+PUNCH_SOURCE = "Pocket HRMS Attendance API (punches only, no present/absent verdict)"
+SALES_SOURCE = "Module 2 - Bizom reports 20447 / 4218 / 6472"
+BIZOM_REPORTS = (("20447", "attendance_file", "Attendance"), ("4218", "eod_file", "Attendance & EOD"), ("6472", "calls_file", "Call Variance"))
+SYNC_EVERY_MINUTES = 15
+TREND_DAYS = 14
+
+
+def _iso(v) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return ensure_utc(v).isoformat()
+    return v.isoformat()
+
+
+def _top(counter: Counter, n: int = 12) -> list[dict]:
+    return [{"name": k, "count": v} for k, v in counter.most_common(n)]
+
+
+def workforce_summary(s: Session) -> dict:
+    rows = list(s.scalars(select(PocketEmployee)))
+    active = [e for e in rows if e.is_active and e.missing_since is None]
+    last = s.scalar(select(PocketSyncRun.finished_at).where(PocketSyncRun.sync_type == "EMPLOYEES", PocketSyncRun.status == "SUCCESS")
+                    .order_by(PocketSyncRun.id.desc()))
+    return {"source": "Pocket HRMS Employee Master", "synced": bool(rows), "last_synced": _iso(last),
+            "total": len(rows), "active": len(active), "inactive": len(rows) - len(active),
+            "missing_from_pocket": sum(1 for e in rows if e.missing_since is not None),
+            "by_category": _top(Counter(e.category or "Not set" for e in active), 20),
+            "by_department": _top(Counter(e.department or "Not set" for e in active)),
+            "by_location": _top(Counter(e.location or "Not set" for e in active)),
+            "by_hod": _top(Counter(e.hod_name or "Not set" for e in active)),
+            "by_status": _top(Counter(e.emp_status for e in rows), 20)}
+
+
+def m1_attendance(s: Session) -> dict | None:
+    up = s.scalar(select(DayUpload).where(DayUpload.is_current.is_(True)).order_by(DayUpload.report_date.desc()))
+    if up is None:
+        return None
+    ins = json.loads(up.insights)
+    sm = ins["scopes"]["ALL"]["summary"]
+    c = sm["counts"]
+    trend = []
+    for d in s.scalars(select(DayUpload).where(DayUpload.is_current.is_(True)).order_by(DayUpload.report_date.desc()).limit(TREND_DAYS)):
+        t = json.loads(d.insights)["scopes"]["ALL"]["summary"]
+        trend.append({"date": d.report_date.isoformat(), "attendance_pct": t["attendance_pct"], "absent": t["counts"].get("ABSENT", 0)})
+    return {"source": M1_SOURCE, "date": up.report_date.isoformat(), "employees": sm["employees"], "tracked": sm["tracked"],
+            "attendance_pct": sm["attendance_pct"], "present": c.get("PRESENT", 0), "absent": c.get("ABSENT", 0),
+            "half_day": c.get("HALF_DAY", 0), "leave": c.get("LEAVE", 0), "on_duty": c.get("ON_DUTY", 0), "wfh": c.get("WFH", 0),
+            "missing_punch": c.get("MISSING_PUNCH", 0), "late": sm["late"], "left_early": sm["left_early"],
+            "week_off": c.get("WEEK_OFF", 0), "holiday": c.get("HOLIDAY", 0), "not_tracked": c.get("NOT_TRACKED", 0),
+            "permission_file": bool(up.permission_path), "onduty_file": bool(up.onduty_path),
+            "by_hod": sorted(({"name": h["name"], "employees": h["employees"], "attendance_pct": h["attendance_pct"]}
+                              for h in ins.get("hods", [])), key=lambda h: (h["attendance_pct"] is None, h["attendance_pct"] or 0)),
+            "trend": list(reversed(trend))}
+
+
+def punch_summary(s: Session) -> dict | None:
+    day = s.scalar(select(func.max(PocketAttendance.attendance_date)))
+    if day is None:
+        return None
+    states = Counter(st for (st,) in s.execute(select(PocketAttendance.punch_state).where(PocketAttendance.attendance_date == day)))
+    unmatched = s.scalar(select(func.count()).select_from(PocketAttendance).where(PocketAttendance.attendance_date == day,
+                                                                                    PocketAttendance.is_matched.is_(False))) or 0
+    return {"source": PUNCH_SOURCE, "date": day.isoformat(), "records": sum(states.values()), "both_punches": states.get("PUNCHED", 0),
+            "single_punch": states.get("SINGLE_PUNCH_OUT_MISSING", 0) + states.get("SINGLE_PUNCH_IN_MISSING", 0),
+            "no_punch": states.get("NO_PUNCH", 0), "unmatched": unmatched}
+
+
+def sales_summary(s: Session) -> dict:
+    workforce_n = sum(1 for p in workforce.people(s, category="Sales") if p.is_active)
+    up = s.scalar(select(SalesDayUpload).where(SalesDayUpload.is_current.is_(True)).order_by(SalesDayUpload.report_date.desc()))
+    out: dict = {"source": SALES_SOURCE, "sales_workforce_pocket": workforce_n, "latest": None}
+    if up is None:
+        return out
+    sm = json.loads(up.summary)
+    c = sm.get("counts", {})
+    files = [{"report_id": rid, "name": label, "uploaded": bool(getattr(up, col))} for rid, col, label in BIZOM_REPORTS]
+    out["latest"] = {"date": up.report_date.isoformat(), "people": up.people, "attendance_pct": sm.get("attendance_pct"),
+                     "present": c.get("PRESENT", 0) + c.get("LATE", 0), "late": c.get("LATE", 0), "half_day": c.get("HALF_DAY", 0),
+                     "absent": c.get("ABSENT", 0), "leave": c.get("LEAVE", 0), "week_off": c.get("WEEK_OFF", 0),
+                     "needs_checking": sm.get("people_flagged", 0), "files": files, "complete": all(f["uploaded"] for f in files),
+                     "missing_reports": [f["report_id"] for f in files if not f["uploaded"]]}
+    return out
+
+
+def _run_dict(r: PocketSyncRun | None) -> dict | None:
+    if r is None:
+        return None
+    secs = (ensure_utc(r.finished_at) - ensure_utc(r.started_at)).total_seconds() if r.finished_at and r.started_at else None
+    return {"id": r.id, "status": r.status, "started_at": _iso(r.started_at), "finished_at": _iso(r.finished_at),
+            "seconds": round(secs, 1) if secs is not None else None, "fetched": r.records_fetched, "inserted": r.records_inserted,
+            "updated": r.records_updated, "unchanged": r.records_unchanged,
+            "rejected": r.partial_skipped + r.duplicates_skipped, "unmatched": r.unmatched_count,
+            "error_kind": r.error_kind, "error": r.error_message, "triggered_by": r.triggered_by,
+            "target_from": _iso(r.target_from), "target_to": _iso(r.target_to),
+            "details": json.loads(r.details) if r.details else None}
+
+
+def sync_status(s: Session, token_configured: bool) -> dict:
+    from integrations.pockethrms.autosync import EMPLOYEES_EVERY_MINUTES
+
+    out: dict = {"token_configured": token_configured, "schedule": f"every {SYNC_EVERY_MINUTES} min (Task Scheduler)", "apis": {}}
+    for t, label, every in (("EMPLOYEES", "Employee Master API", EMPLOYEES_EVERY_MINUTES), ("ATTENDANCE", "Attendance API", SYNC_EVERY_MINUTES)):
+        last = s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t).order_by(PocketSyncRun.id.desc()))
+        ok = s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t, PocketSyncRun.status == "SUCCESS")
+                      .order_by(PocketSyncRun.id.desc()))
+        base = ensure_utc(ok.finished_at) if ok and ok.finished_at else None
+        out["apis"][t.lower()] = {"label": label, "last_run": _run_dict(last), "last_success": _run_dict(ok),
+                                  "next_due": _iso(base + timedelta(minutes=every)) if base else None,
+                                  "status": "NOT_SET_UP" if not token_configured and last is None else
+                                            (last.status if last else "NEVER_RUN")}
+    return out
+
+
+def sync_history(s: Session, limit: int = 50) -> list[dict]:
+    return [_run_dict(r) for r in s.scalars(select(PocketSyncRun).order_by(PocketSyncRun.id.desc()).limit(limit))]
+
+
+def module_health(s: Session, m1: dict | None, sales: dict, sync: dict) -> list[dict]:
+    daily = s.scalar(select(JobRun).where(JobRun.job == "DAILY").order_by(JobRun.id.desc()))
+    pending_m1 = failed_m1 = 0
+    if m1:
+        st = Counter(x for (x,) in s.execute(select(MailItem.status).where(MailItem.report_date == date.fromisoformat(m1["date"]),
+                                                                            ~MailItem.recipient_key.like("MONTHLY:%"))))
+        pending_m1, failed_m1 = st.get("PENDING", 0), st.get("FAILED", 0)
+    m1_status = "fail" if (daily and daily.status == "FAILED") or failed_m1 else "warn" if pending_m1 or m1 is None else "ok"
+    m1_detail = (f"Latest day {m1['date']}; daily job {daily.status.lower() if daily else 'not run yet'}; "
+                 f"{pending_m1} email(s) waiting, {failed_m1} failed") if m1 else "No day processed yet"
+    sl = sales.get("latest")
+    sjob = s.scalar(select(SalesJobRun).where(SalesJobRun.job == "DAILY").order_by(SalesJobRun.id.desc()))
+    s_failed = 0
+    if sl:
+        s_failed = s.scalar(select(func.count()).select_from(SalesMailItem).where(
+            SalesMailItem.report_date == date.fromisoformat(sl["date"]), SalesMailItem.status == "FAILED")) or 0
+    m2_status = "fail" if s_failed or (sjob and sjob.status == "FAILED") else "warn" if (sl is None or not sl["complete"]) else "ok"
+    m2_detail = (f"Latest day {sl['date']}; " + ("all three Bizom reports uploaded" if sl["complete"] else
+                 "missing report(s) " + ", ".join(sl["missing_reports"])) + (f"; {s_failed} email(s) failed" if s_failed else "")) if sl \
+        else "No Bizom day uploaded yet"
+    apis = sync["apis"]
+    states = {k: v["status"] for k, v in apis.items()}
+    if not sync["token_configured"]:
+        m3_status, m3_detail = "warn", "Pocket HRMS token not configured on this server"
+    elif "FAILED" in states.values():
+        m3_status, m3_detail = "fail", "Last sync failed: " + ", ".join(k for k, v in states.items() if v == "FAILED")
+    elif "NEVER_RUN" in states.values():
+        m3_status, m3_detail = "warn", "Not synchronised yet"
+    else:
+        m3_status, m3_detail = "ok", "Employee master and attendance synchronised"
+    return [
+        {"module": "M1", "name": "Attendance Automation", "status": m1_status, "detail": m1_detail, "link": "/home"},
+        {"module": "M2", "name": "Sales Attendance", "status": m2_status, "detail": m2_detail, "link": "/sales"},
+        {"module": "M3", "name": "Staff & Attendance", "status": m3_status, "detail": m3_detail, "link": "/sync-centre"},
+        {"module": "M4", "name": "Payroll Management", "status": "pending", "detail": "Pending configuration: payroll rules and data not yet approved",
+         "link": "/payroll"},
+    ]
+
+
+def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sync: dict, conflicts: Counter) -> list[dict]:
+    """What needs HR now. Deterministic rules only; each item says where the number comes from and why it is shown."""
+    items: list[dict] = []
+
+    def add(key, title, count, severity, source, rule, day, link):
+        if count:
+            items.append({"key": key, "title": title, "count": count, "severity": severity, "source": source, "rule": rule,
+                          "date": day, "link": link})
+
+    if m1:
+        add("m1_absent", "Absent employees", m1["absent"], "warn", M1_SOURCE,
+            "No punch with a shift assigned, no leave, permission or on-duty (Module 1 counting rules)", m1["date"],
+            f"/insights?date={m1['date']}&status=ABSENT")
+        add("m1_missing_punch", "Missing punches to regularise", m1["missing_punch"], "warn", M1_SOURCE,
+            "Exactly one punch recorded", m1["date"], f"/insights?date={m1['date']}&status=MISSING_PUNCH")
+        add("m1_late", "Late arrivals", m1["late"], "info", M1_SOURCE, "First punch after the latest allowed punch-in (Settings)",
+            m1["date"], f"/insights?date={m1['date']}&flag=LATE")
+        if not m1["permission_file"]:
+            add("m1_permission", "Permission Report not uploaded", 1, "warn", M1_SOURCE,
+                "Without it late arrivals cannot be excused", m1["date"], "/upload")
+    if punches:
+        add("pocket_single_punch", "Single punches in Pocket HRMS", punches["single_punch"], "info", PUNCH_SOURCE,
+            "In or out punch shown as unswiped / missing", punches["date"], f"/staff-management?view=attendance&date={punches['date']}")
+        add("pocket_unmatched", "Attendance without an employee record", punches["unmatched"], "fail", PUNCH_SOURCE,
+            "Employee code not in the Pocket HRMS employee master", punches["date"], "/sync-centre")
+    sl = sales.get("latest")
+    if sl:
+        add("bizom_incomplete", "Bizom reports missing", len(sl["missing_reports"]), "fail", SALES_SOURCE,
+            "All three reports (20447, 4218, 6472) are required for a complete day: missing " + ", ".join(sl["missing_reports"]),
+            sl["date"], "/sales/upload")
+        add("sales_needs_checking", "Sales days that need checking", sl["needs_checking"], "info", SALES_SOURCE,
+            "At least one warning sign with its evidence (Module 2 rules)", sl["date"], f"/sales/cases")
+        add("sales_absent", "Sales employees absent", sl["absent"], "warn", SALES_SOURCE,
+            "Not marked in Bizom, or marked absent without a leave reason", sl["date"], f"/sales/day?date={sl['date']}")
+    labels = {"NOT_IN_POCKET": "Employees in a local master but not in Pocket HRMS", "STATUS": "Status differs from Pocket HRMS",
+              "NAME": "Name differs from Pocket HRMS", "DEPARTMENT": "Department differs from Pocket HRMS",
+              "DUPLICATE_CODE": "Duplicate employee codes in Pocket HRMS", "MISSING_FROM_POCKET": "No longer returned by Pocket HRMS"}
+    for kind, n in conflicts.items():
+        add(f"conflict_{kind.lower()}", labels.get(kind, kind), n, "fail" if kind in ("DUPLICATE_CODE", "STATUS") else "warn",
+            "Workforce data check (Pocket HRMS vs local masters)", "Compared by employee code", None, f"/command-centre?conflict={kind}")
+    for key, api in sync["apis"].items():
+        if api["status"] == "FAILED":
+            run = api["last_run"] or {}
+            add(f"sync_{key}", f"{api['label']} sync failed", 1, "fail", "Pocket HRMS sync log", run.get("error_kind") or "error",
+                (run.get("started_at") or "")[:10] or None, "/sync-centre")
+    order = {"fail": 0, "warn": 1, "info": 2}
+    return sorted(items, key=lambda i: (order[i["severity"]], -i["count"]))
+
+
+def summary(s: Session, token_configured: bool) -> dict:
+    m1 = m1_attendance(s)
+    punches = punch_summary(s)
+    sales = sales_summary(s)
+    sync = sync_status(s, token_configured)
+    conflicts = Counter(c.kind for c in workforce.conflicts(s))
+    return {"generated_at": now_utc().isoformat(), "product": "APIS HR Command Centre", "workforce": workforce_summary(s),
+            "attendance": m1, "punches": punches, "sales": sales, "sync": sync,
+            "data_health": {"conflicts": dict(conflicts), "conflicts_total": sum(conflicts.values()),
+                            "bizom_complete": (sales.get("latest") or {}).get("complete")},
+            "modules": module_health(s, m1, sales, sync), "attention": attention(s, m1, punches, sales, sync, conflicts)}
+
+
+def conflict_list(s: Session, kind: str | None = None) -> list[dict]:
+    return [{"code": c.code, "kind": c.kind, "detail": c.detail, "sources": list(c.sources)}
+            for c in workforce.conflicts(s) if kind is None or c.kind == kind]

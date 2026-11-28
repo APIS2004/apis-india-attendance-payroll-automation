@@ -1,0 +1,95 @@
+import { api } from "../api/client";
+import { useAction, useApi } from "../api/useApi";
+import { useAuth } from "../auth/AuthContext";
+import { ActionMessages, Badge, DataTable, ErrorNotice, Loading, Notice, PageHeader, type BadgeKind } from "../components/ui";
+import { when } from "./CommandCentrePage";
+
+interface Run {
+  id: number; status: string; started_at: string | null; finished_at: string | null; seconds: number | null; fetched: number; inserted: number;
+  updated: number; unchanged: number; rejected: number; unmatched: number; error_kind: string | null; error: string | null; triggered_by: string;
+  target_from: string | null; target_to: string | null; details: { warning?: string; duplicate_codes?: string[]; newly_missing?: number } | null;
+}
+interface ApiState { label: string; status: string; next_due: string | null; last_run: Run | null; last_success: Run | null }
+interface SyncCentre { token_configured: boolean; schedule: string; apis: Record<string, ApiState>; history: (Run & { sync_type?: string })[] }
+
+const KIND: Record<string, BadgeKind> = { SUCCESS: "ok", FAILED: "fail", RUNNING: "info", NEVER_RUN: "warn", NOT_SET_UP: "warn" };
+
+function ApiCard({ api: a }: { api: ApiState }) {
+  const run = a.last_run;
+  const ok = a.last_success;
+  return (
+    <section className="panel" aria-label={a.label}>
+      <div className="panel-head"><h2>{a.label}</h2><Badge kind={KIND[a.status] ?? "info"}>{a.status.replace(/_/g, " ").toLowerCase()}</Badge></div>
+      <dl className="facts">
+        <div><dt>Last successful</dt><dd>{when(ok?.finished_at)}</dd></div>
+        <div><dt>Next due</dt><dd>{a.next_due ? when(a.next_due) : "after the first successful sync"}</dd></div>
+        <div><dt>Received</dt><dd className="num">{ok ? ok.fetched : "—"}</dd></div>
+        <div><dt>Inserted / updated / unchanged</dt><dd className="num">{ok ? `${ok.inserted} / ${ok.updated} / ${ok.unchanged}` : "—"}</dd></div>
+        <div><dt>Rejected (duplicates, incomplete)</dt><dd className="num">{ok ? ok.rejected : "—"}</dd></div>
+        {ok && ok.unmatched > 0 && <div><dt>Unmatched</dt><dd className="num">{ok.unmatched}</dd></div>}
+        <div><dt>Duration</dt><dd>{ok?.seconds !== null && ok?.seconds !== undefined ? `${ok.seconds} s` : "—"}</dd></div>
+        <div><dt>Last error</dt><dd>{run && run.status === "FAILED" ? `${run.error_kind ?? "error"}: ${run.error ?? ""}` : "none"}</dd></div>
+      </dl>
+      {ok?.details?.warning && <Notice kind="warn">{ok.details.warning}</Notice>}
+      {!!ok?.details?.duplicate_codes?.length && (
+        <Notice kind="warn">Duplicate codes kept as one record, for HR to confirm: {ok.details.duplicate_codes.join(", ")}</Notice>
+      )}
+    </section>
+  );
+}
+
+export function SyncCentrePage() {
+  const { data, error, loading, reload } = useApi<SyncCentre>("/v1/sync-centre");
+  const { hasPermission } = useAuth();
+  const { busy, error: actError, message, run } = useAction();
+  const canSync = hasPermission("MANAGE_EMPLOYEES");
+
+  async function syncNow(what: "employees" | "attendance" | "all") {
+    const path = what === "all" ? "/v1/staff/sync" : `/v1/staff/sync/${what}`;
+    const res = await run(() => api.post<{ status: string }>(path, {}),
+      (r) => (r.status === "SUCCESS" ? "Synchronisation completed." : "Synchronisation finished with errors - see the log below."));
+    if (res) reload();
+  }
+
+  return (
+    <>
+      <PageHeader title="Data synchronisation centre"
+        subtitle={data ? `Pocket HRMS · automatic ${data.schedule}; the employee master about hourly, attendance 07:00–22:00 IST` : "Pocket HRMS"}
+        actions={canSync && data?.token_configured ? (
+          <>
+            <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void syncNow("employees")}>Sync employees</button>
+            <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void syncNow("attendance")}>Sync attendance</button>
+            <button type="button" className="btn btn-primary btn-small" disabled={busy} onClick={() => void syncNow("all")}>{busy ? "Synchronising…" : "Sync now"}</button>
+          </>
+        ) : undefined} />
+      <ActionMessages error={actError} message={message} />
+      {loading && !data && <Loading lines={5} />}
+      {error && <ErrorNotice error={error} />}
+      {data && !data.token_configured && (
+        <Notice kind="warn">The Pocket HRMS token is not configured on this server (POCKET_HRMS_AUTH_TOKEN in the server's .env). Nothing is synchronised.</Notice>
+      )}
+      {data && (
+        <>
+          <div className="cc-grid">{Object.entries(data.apis).map(([k, a]) => <ApiCard key={k} api={a} />)}</div>
+          <section className="panel" aria-labelledby="hist-h">
+            <div className="panel-head"><h2 id="hist-h">Synchronisation history</h2><span className="muted small">last {data.history.length} runs · kept 30 days</span></div>
+            <DataTable rows={data.history} rowKey={(r) => String(r.id)} pageSize={20} exportName="pocket-hrms-sync-history"
+              empty="No synchronisation has run yet."
+              columns={[
+                { header: "Started", render: (r) => when(r.started_at), value: (r) => r.started_at ?? "" },
+                { header: "Type", render: (r) => (r.target_from ? `Attendance ${r.target_from}${r.target_to && r.target_to !== r.target_from ? ` – ${r.target_to}` : ""}` : "Employee master") },
+                { header: "Status", render: (r) => <Badge kind={KIND[r.status] ?? "info"}>{r.status.toLowerCase()}</Badge>, value: (r) => r.status },
+                { header: "Received", render: (r) => r.fetched, value: (r) => r.fetched },
+                { header: "New", render: (r) => r.inserted, value: (r) => r.inserted },
+                { header: "Updated", render: (r) => r.updated, value: (r) => r.updated },
+                { header: "Rejected", render: (r) => r.rejected, value: (r) => r.rejected },
+                { header: "Seconds", render: (r) => r.seconds ?? "—", value: (r) => r.seconds ?? 0 },
+                { header: "By", render: (r) => r.triggered_by },
+                { header: "Error", render: (r) => (r.error_kind ? `${r.error_kind}${r.error ? `: ${r.error}` : ""}` : "") },
+              ]} />
+          </section>
+        </>
+      )}
+    </>
+  );
+}

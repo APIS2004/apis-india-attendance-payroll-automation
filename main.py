@@ -55,7 +55,13 @@ def cmd_init_db(_: argparse.Namespace) -> int:
     upgrade_to_head(engine)
     with session_scope(engine) as session:
         counts = SecurityRepository(session).sync_roles_and_permissions(settings.security)
+    with session_scope(engine) as session:
+        from security.bootstrap import ensure_bootstrap_admin
+        created = ensure_bootstrap_admin(session)
     print(f"Database ready. Access roles synced: {counts}")
+    if created:
+        print(f"First Administrator '{created}' created from APP_BOOTSTRAP_PASSWORD; the password must be changed at first "
+              "sign-in. Remove APP_BOOTSTRAP_PASSWORD from .env afterwards.")
     return 0
 
 

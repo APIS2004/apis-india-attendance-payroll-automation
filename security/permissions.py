@@ -30,3 +30,4 @@ class Principal:
     roles: frozenset[str] = field(default_factory=frozenset)
     permissions: frozenset[str] = field(default_factory=frozenset)
     departments: frozenset[str] = field(default_factory=frozenset)
+    must_change_password: bool = False      # only sign-in, /auth/me and /auth/change-password work until it is changed

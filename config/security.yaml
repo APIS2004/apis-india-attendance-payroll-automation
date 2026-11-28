@@ -9,11 +9,11 @@ permissions:
 
 roles:
   ADMIN:
-    description: Everything, including settings.
+    description: Administrator - everything, including users, synchronisation control and settings.
     permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_SETTINGS, MANAGE_EMPLOYEES, ADMIN_USERS]
   HR:
-    description: Upload files, see insights, send reports, maintain employees.
+    description: HR Operator - attendance operations, Bizom uploads, reports, emails and employee maintenance.
     permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_EMPLOYEES]
   VIEWER:
-    description: See insights only.
+    description: Management / HOD - dashboards, reports and exports, read-only.
     permissions: [VIEW_INSIGHTS]

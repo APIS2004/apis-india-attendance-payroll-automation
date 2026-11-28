@@ -1,9 +1,11 @@
 import type { ComponentType } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
-import { Layout } from "./components/Layout";
+import { Layout, pagePath } from "./components/Layout";
 import { Loading, Notice, PageHeader } from "./components/ui";
+import { AccountPage, ChangePasswordScreen } from "./pages/AccountPage";
 import { AutomationPage } from "./pages/AutomationPage";
+import { CommandCentrePage } from "./pages/CommandCentrePage";
 import { DatabasePage } from "./pages/DatabasePage";
 import { EmailsPage } from "./pages/EmailsPage";
 import { MailPage } from "./pages/MailPage";
@@ -12,8 +14,7 @@ import { EmployeeReportPage, ReportsPage } from "./pages/ReportsPage";
 import { HomePage } from "./pages/HomePage";
 import { InsightsPage } from "./pages/InsightsPage";
 import { LoginPage, UnavailablePage } from "./pages/LoginPage";
-import { ModulesPage } from "./pages/ModulesPage";
-import { SalesLayout } from "./sales/SalesLayout";
+import { PayrollPage } from "./pages/PayrollPage";
 import { SalesAutomationPage, SalesEmailLogPage, SalesEmployeePage, SalesReportPage } from "./sales/more";
 import { SalesCalibrationPage, SalesCasesPage, SalesMapPage } from "./sales/geo";
 import { SalesPhotosPage } from "./sales/photos";
@@ -21,22 +22,43 @@ import { SalesDayPage, SalesMailPage, SalesOverview, SalesSettingsPage, SalesSta
 import { SalesRoutingPage } from "./sales/routing";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StaffManagementPage } from "./pages/StaffManagementPage";
+import { SyncCentrePage } from "./pages/SyncCentrePage";
 import { UploadPage } from "./pages/UploadPage";
+import { UsersPage } from "./pages/UsersPage";
 
 // Routes exist only for screens the API lists for this user; the API checks permissions on every call.
 const SCREENS: Record<string, ComponentType> = {
+  "command-centre": CommandCentrePage,
   home: HomePage,
   upload: UploadPage,
   insights: InsightsPage,
   mail: MailPage,
   emails: EmailsPage,
   employees: EmployeesPage,
-  "staff-management": StaffManagementPage,
   automation: AutomationPage,
   reports: ReportsPage,
   "employee-report": EmployeeReportPage,
   settings: SettingsPage,
   database: DatabasePage,
+  "staff-management": StaffManagementPage,
+  payroll: PayrollPage,
+  "sync-centre": SyncCentrePage,
+  users: UsersPage,
+  sales: SalesOverview,
+  "sales-upload": SalesUpload,
+  "sales-day": SalesDayPage,
+  "sales-mail": SalesMailPage,
+  "sales-cases": SalesCasesPage,
+  "sales-calibration": SalesCalibrationPage,
+  "sales-photos": SalesPhotosPage,
+  "sales-map": SalesMapPage,
+  "sales-report": SalesReportPage,
+  "sales-employee": SalesEmployeePage,
+  "sales-emails": SalesEmailLogPage,
+  "sales-automation": SalesAutomationPage,
+  "sales-staff": SalesStaffPage,
+  "sales-routing": SalesRoutingPage,
+  "sales-settings": SalesSettingsPage,
 };
 
 function NotFoundPage() {
@@ -62,38 +84,21 @@ export function App() {
     if (needsSignIn) return <LoginPage />;
     return <UnavailablePage message={unavailable ?? "The service is not reachable."} />;
   }
+  if (me.must_change_password) return <ChangePasswordScreen />;   // bootstrap / reset: nothing else until changed
 
-  const home = ["home", "insights"].find((s) => me.navigation.some((p) => p.slug === s)) ?? me.navigation[0]?.slug;
+  const start = me.navigation.find((p) => p.slug === "command-centre") ?? me.navigation.find((p) => !p.hidden);
+  const startPath = start ? pagePath(start) : "/account";
 
-  // After sign-in: choose a module. Module 1 (Head Office, Pocket HRMS) = the screens below in <Layout>, unchanged;
-  // Module 2 (Field Sales, Bizom) lives under /sales.
   return (
     <Routes>
-      <Route index element={<Navigate to="/modules" replace />} />
-      <Route path="modules" element={<ModulesPage headOfficeHome={home} />} />
-      <Route path="sales" element={<SalesLayout />}>
-        <Route index element={<SalesOverview />} />
-        <Route path="upload" element={<SalesUpload />} />
-        <Route path="day" element={<SalesDayPage />} />
-        <Route path="mail" element={<SalesMailPage />} />
-        <Route path="cases" element={<SalesCasesPage />} />
-        <Route path="calibration" element={<SalesCalibrationPage />} />
-        <Route path="photos" element={<SalesPhotosPage />} />
-        <Route path="map" element={<SalesMapPage />} />
-        <Route path="report" element={<SalesReportPage />} />
-        <Route path="employee" element={<SalesEmployeePage />} />
-        <Route path="emails" element={<SalesEmailLogPage />} />
-        <Route path="automation" element={<SalesAutomationPage />} />
-        <Route path="staff" element={<SalesStaffPage />} />
-        <Route path="routing" element={<SalesRoutingPage />} />
-        <Route path="settings" element={<SalesSettingsPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
+      <Route index element={<Navigate to={startPath} replace />} />
+      <Route path="modules" element={<Navigate to={startPath} replace />} />
       <Route element={<Layout />}>
         {me.navigation.map((page) => {
           const Screen = SCREENS[page.slug];
-          return Screen ? <Route key={page.slug} path={page.slug} element={<Screen />} /> : null;
+          return Screen ? <Route key={page.slug} path={pagePath(page)} element={<Screen />} /> : null;
         })}
+        {me.auth_mode === "local" && <Route path="account" element={<AccountPage />} />}
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

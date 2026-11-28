@@ -18,6 +18,13 @@ class NavPage(BaseModel):
     slug: str
     implemented: bool
     phase: int | None
+    path: str | None = None          # route in the web app (default /<slug>)
+    hidden: bool = False             # routable but not shown in the menu (e.g. a detail page)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
 
 
 class Me(BaseModel):
@@ -32,6 +39,8 @@ class Me(BaseModel):
     app_name: str
     idle_timeout_minutes: int
     auth_mode: str
+    must_change_password: bool = False
+    role_labels: list[str] = []
 
 
 class Kpi(BaseModel):

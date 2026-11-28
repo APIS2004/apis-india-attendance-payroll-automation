@@ -8,7 +8,7 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from api.sessions import issue_token, read_token, set_session_cookie
+from api.sessions import issue_token, read_session, set_session_cookie
 from core.config import Settings
 from database.connection import session_scope
 from database.repositories.security_repository import SecurityRepository
@@ -29,7 +29,8 @@ def get_db(engine: Engine = Depends(get_engine)) -> Iterator[Session]:
         yield session
 
 
-LOCAL_OPERATOR_ID = 0   # synthetic id for auth.mode 'none' (no app_user row)
+LOCAL_OPERATOR_ID = 0
+PASSWORD_CHANGE_REQUIRED = "Password change required before using the application."   # synthetic id for auth.mode 'none' (no app_user row)
 
 
 def default_principal(settings: Settings, db: Session) -> Principal:
@@ -58,12 +59,17 @@ def current_principal(
 
     token = request.cookies.get(settings.api.cookie_name)
     secret: str = request.app.state.session_secret
-    user_id = read_token(token, secret) if token else None
-    principal = SecurityRepository(db).load_principal(user_id) if user_id is not None else None
+    claims = read_session(token, secret) if token else None
+    repo = SecurityRepository(db)
+    user = repo.get_user(claims[0]) if claims else None
+    if user is None or claims[1] != user.session_version:          # revoked by sign-out, password change or an admin
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    principal = repo.load_principal(user.user_id)
     if principal is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     # Sliding idle timeout.
-    set_session_cookie(response, settings, issue_token(principal.user_id, secret, settings.session.idle_timeout_minutes))
+    set_session_cookie(response, settings, issue_token(principal.user_id, secret, settings.session.idle_timeout_minutes,
+                                                       user.session_version))
     return principal
 
 
@@ -71,6 +77,8 @@ def require(perm: Perm) -> Callable[..., Principal]:
     """Route dependency: authenticated AND holding `perm` (AuthorizationError -> 403)."""
 
     def _guard(principal: Principal = Depends(current_principal)) -> Principal:
+        if principal.must_change_password:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, PASSWORD_CHANGE_REQUIRED)
         require_permission(principal, perm)
         return principal
 

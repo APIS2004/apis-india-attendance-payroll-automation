@@ -36,7 +36,7 @@ jobs:
       - name: Dependency consistency
         run: python -m pip check
       - name: Source validation (every module compiles)
-        run: python -m compileall -q api core daily database ingestion integrations monitoring sales security tools workforce demo main.py
+        run: python -m compileall -q api core daily database ingestion integrations monitoring sales security tools workforce command_centre demo main.py
       - name: Deployment scripts parse (Windows PowerShell 5.1, as on the server)
         shell: powershell
         run: |
@@ -114,7 +114,7 @@ jobs:
       - name: Python dependency vulnerabilities
         run: pip-audit -r requirements.txt --strict
       - name: Python static analysis (medium and high severity fail the build)
-        run: bandit -q -r api core daily database ingestion integrations monitoring sales security tools workforce demo main.py -ll
+        run: bandit -q -r api core daily database ingestion integrations monitoring sales security tools workforce command_centre demo main.py -ll
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: "22"
