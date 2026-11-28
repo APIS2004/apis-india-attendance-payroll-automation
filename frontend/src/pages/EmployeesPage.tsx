@@ -4,7 +4,7 @@ import { useAction, useApi } from "../api/useApi";
 import type { Employee, EmployeeChange, EmployeeList, ImportResult } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Link } from "react-router-dom";
-import { ActionMessages, Card, DataTable, ErrorNotice, Field, Loading, Notice, PageHeader, Toolbar } from "../components/ui";
+import { ActionMessages, Card, DataTable, ErrorNotice, Field, Loading, Notice, PageHeader, Toolbar, FilterGrid } from "../components/ui";
 import { formatDate, formatDateTime } from "../format";
 
 type StatusFilter = "ACTIVE" | "LEFT" | "ALL";
@@ -293,7 +293,7 @@ export function EmployeesPage() {
       </div>
 
       <Card>
-        <div className="filter-grid">
+        <FilterGrid active={Object.entries(f).filter(([k, v]) => v && !(k === "status" && v === "ACTIVE")).length}>
           <Field label="Search"><input className="search" placeholder="Code, name, team, manager…" value={f.q} onChange={(e) => set({ q: e.target.value })} /></Field>
           <FilterSelect label="HOD" value={f.hod} options={opts("hod", hodOf)} onChange={(v) => set({ hod: v, team: "" })} />
           <FilterSelect label="Department" value={f.department} options={opts("department", (e) => e.department)} onChange={(v) => set({ department: v })} />
@@ -306,7 +306,7 @@ export function EmployeesPage() {
               <option value="ALL">All ({summary.total})</option>
             </select>
           </Field>
-        </div>
+        </FilterGrid>
         {anyFilter && <button className="btn btn-ghost btn-small" onClick={() => { setF(NO_FILTERS); setLimit(PAGE); }}>Clear all filters</button>}
       </Card>
 

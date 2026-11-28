@@ -151,6 +151,7 @@ export function SalesUpload() {
   const { busy, error, message, run } = useAction();
   const navigate = useNavigate();
   const files = SALES_BOXES.filter((b) => picked[b.kind]);
+  const [drag, setDrag] = useState<string | null>(null);
   const [check, setCheck] = useState<UploadCheck | null>(null);
   const checker = useAction();
   useEffect(() => setCheck(null), [picked]);
@@ -182,13 +183,17 @@ export function SalesUpload() {
             {SALES_BOXES.map((b) => {
               const f = picked[b.kind];
               return (
-                <label key={b.kind} className={`fs-box${f ? " on" : ""}`}>
-                  <span className="fs-id">{b.id}</span>
-                  <strong>{b.title}</strong>
-                  <span className={`badge ${b.required ? "badge-fail" : "badge-info"}`}>{b.required ? "required" : "optional"}</span>
+                <label key={b.kind} className={`fs-box${f ? " on" : ""}${drag === b.kind ? " drag" : ""}`}
+                  onDragOver={(e) => { e.preventDefault(); setDrag(b.kind); }} onDragLeave={() => setDrag(null)}
+                  onDrop={(e) => { e.preventDefault(); setDrag(null); const file = e.dataTransfer.files?.[0]; if (file) setPicked((p) => ({ ...p, [b.kind]: file })); }}>
+                  <span className="fs-head"><span className="fs-id">{b.id}</span><strong>{b.title}</strong></span>
                   <span className="muted small">{b.what}</span>
-                  <input type="file" accept=".csv,.xlsx" onChange={(e) => setPicked((p) => ({ ...p, [b.kind]: e.target.files?.[0] ?? null }))} />
-                  {f ? <span className="fs-file">✓ {f.name}</span> : <span className="muted small">Choose the {b.id} file (.csv)</span>}
+                  <input className="fs-input" type="file" accept=".csv,.xlsx" aria-label={`${b.id} ${b.title}`}
+                    onChange={(e) => setPicked((p) => ({ ...p, [b.kind]: e.target.files?.[0] ?? null }))} />
+                  <span className="fs-pick">
+                    <span className="btn btn-ghost btn-small" aria-hidden="true">{f ? "Change file" : "Choose or drop file"}</span>
+                    {f ? <span className="fs-file">✓ {f.name}</span> : <span className="muted small">.csv or .xlsx · required</span>}
+                  </span>
                 </label>
               );
             })}
@@ -315,7 +320,7 @@ export function SalesDayPage() {
           )}
           {(s.data.not_in_staff_list.length > 0 || !s.files.eod || !s.files.calls) && (
             <Notice kind="warn">
-              {s.data.not_in_staff_list.length > 0 && <>{s.data.not_in_staff_list.length} people marked attendance but are not on the staff list (in the HR email). </>}
+              {s.data.not_in_staff_list.length > 0 && <>{s.data.not_in_staff_list.length} {s.data.not_in_staff_list.length === 1 ? "person" : "people"} marked attendance but {s.data.not_in_staff_list.length === 1 ? "is" : "are"} not on the staff list (in the HR email). </>}
               {!s.files.eod && <>No EOD report: day-end checks skipped. </>}
               {!s.files.calls && <>No Call Variance report: outlet-visit checks skipped.</>}
             </Notice>
@@ -408,6 +413,12 @@ export function SalesDayPage() {
 }
 
 // ---------------------------------------------------------------- Approve emails
+/** Same plain-English email statuses as Module 1 (Approve emails). */
+const SALES_MAIL_STATUS: Record<string, string> = {
+  PENDING: "Waiting for approval", HELD: "Held", SAVED: "Saved (test mode)", SENT: "Sent", TEST_SENT: "Sent to testers", FAILED: "Failed",
+  DUPLICATE: "Already sent", SUPERSEDED: "Replaced",
+};
+
 export function SalesMailPage() {
   const days = useApi<SalesDayRow[]>("/v1/sales/days");
   const [date, setDate] = useDayParam(days.data);
@@ -454,7 +465,7 @@ export function SalesMailPage() {
               { header: "People", render: (i) => i.counts.people ?? "" },
               { header: "Absent", render: (i) => i.counts.absent ?? "" },
               { header: "To check", render: (i) => i.counts.flagged ?? "" },
-              { header: "Status", render: (i) => <><span className={`badge badge-${i.status === "FAILED" ? "fail" : i.status === "HELD" ? "warn" : ["SENT", "SAVED", "TEST_SENT"].includes(i.status) ? "ok" : "info"}`}>{i.status.replace("_", " ")}</span>
+              { header: "Status", render: (i) => <><span className={`badge badge-${i.status === "FAILED" ? "fail" : i.status === "HELD" ? "warn" : ["SENT", "SAVED", "TEST_SENT"].includes(i.status) ? "ok" : "info"}`}>{SALES_MAIL_STATUS[i.status] ?? i.status}</span>
                 {i.note && <div className="muted small">{i.note}</div>}</>, value: (i) => i.status },
               { header: "", sortable: false, render: (i) => <span className="row-actions">
                 <button type="button" className="btn btn-ghost btn-small" onClick={() => setPreview(preview === i.id ? null : i.id)}>Preview</button>

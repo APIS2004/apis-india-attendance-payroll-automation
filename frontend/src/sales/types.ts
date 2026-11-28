@@ -88,7 +88,8 @@ export interface SalesEmailSettings {
 }
 
 export const STATUS_COLOR: Record<SalesStatus, string> = {
-  PRESENT: "#16a34a", LATE: "#d97706", HALF_DAY: "#f59e0b", LEAVE: "#64748b", WEEK_OFF: "#94a3b8", ABSENT: "#dc2626",
+  // text on white: every colour >= 4.5:1 (WCAG AA)
+  PRESENT: "#15803d", LATE: "#b45309", HALF_DAY: "#a16207", LEAVE: "#475569", WEEK_OFF: "#64748b", ABSENT: "#b91c1c",
 };
 
 export interface SalesWarnCount { code: string; label: string; level: "high" | "medium" | "low"; days: number }

@@ -38,7 +38,7 @@ test("Pocket HRMS match explains when matching was skipped", () => {
 test("upload warns that a day with fewer than three reports is saved as incomplete", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }));
   wrap(<SalesUpload />);
-  expect(screen.getAllByText("required")).toHaveLength(3);
+  expect(screen.getAllByText(/required/)).toHaveLength(3);                                  // every box says it is required
   const inputs = document.querySelectorAll<HTMLInputElement>('input[type="file"]');
   await userEvent.upload(inputs[0], new File(["a"], "Attendancereport.csv", { type: "text/csv" }));
   expect(screen.getByText(/Missing 4218, 6472: the day will be saved as incomplete/)).toBeInTheDocument();

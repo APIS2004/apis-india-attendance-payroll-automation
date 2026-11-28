@@ -292,7 +292,15 @@ export function HistoryImportCard() {
       <form onSubmit={submit} className="sales-upload">
         <p className="muted">Bizom's multi-day <b>AttendanceReport</b> export (Emp Id, For Date, Attendance Time, IMEI, Location). It teaches the app each
           person's usual start point and adds the phone used, for the "same phone as another person" check. The phone number (IMEI) is stored only as a scrambled code.</p>
-        <Field label="AttendanceReport (.csv)"><input type="file" accept=".csv,.xlsx" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>
+        <label className={`fs-box fs-box-single${file ? " on" : ""}`}>
+          <span className="fs-head"><span className="fs-id">History</span><strong>AttendanceReport (multi-day)</strong></span>
+          <input className="fs-input" type="file" accept=".csv,.xlsx" aria-label="Bizom AttendanceReport history file"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <span className="fs-pick">
+            <span className="btn btn-ghost btn-small" aria-hidden="true">{file ? "Change file" : "Choose file"}</span>
+            {file ? <span className="fs-file">✓ {file.name}</span> : <span className="muted small">.csv or .xlsx</span>}
+          </span>
+        </label>
         <ActionMessages error={error} message={message} />
         <button type="submit" className="btn btn-primary btn-auto" disabled={busy || !file}>{busy ? "Importing…" : "Import history"}</button>
       </form>

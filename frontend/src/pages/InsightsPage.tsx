@@ -5,7 +5,7 @@ import { useApi } from "../api/useApi";
 import type { BreakdownRow, DayDetail, DayListItem, EmployeeRow, Highlight, Insights } from "../api/types";
 import { scopeLabel } from "../api/types";
 import { Link } from "react-router-dom";
-import { HBars, STATUS_COLORS, STATUS_LABELS } from "../components/charts";
+import { HBars, STATUS_COLORS, STATUS_LABELS, STATUS_TEXT } from "../components/charts";
 import { Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, StatusBadge, Toolbar } from "../components/ui";
 import { formatDate, formatHours, formatMinutes, formatTime } from "../format";
 import { ReconciliationCard } from "./ReconciliationCard";
@@ -43,7 +43,7 @@ function breakdownOf(ins: Insights, scope: string): { by: string; rows: Breakdow
     leave: c.counts.LEAVE + c.counts.HALF_DAY, not_tracked: c.counts.NOT_TRACKED })) };
 }
 
-const pctColor = (v: number) => (v < 75 ? "#dc2626" : v < 90 ? "#f59e0b" : "#16a34a");
+const pctColor = (v: number) => (v < 75 ? "#b91c1c" : v < 90 ? "#b45309" : "#15803d");   // AA contrast
 
 function matches(r: EmployeeRow, f: string): boolean {
   if (f === "ALL") return true;
@@ -227,7 +227,7 @@ export function InsightsPage() {
                 { header: "Team", render: (r: EmployeeRow) => r.team ?? "" },
                 { header: "Manager", render: (r: EmployeeRow) => r.manager ?? "" },
               ] : [{ header: "Category", render: (r: EmployeeRow) => r.category }]),
-              { header: "Status", render: (r) => <span className="st" style={{ background: `${STATUS_COLORS[r.status]}22`, color: STATUS_COLORS[r.status] }}>{r.status_label}</span> },
+              { header: "Status", render: (r) => <span className="st" style={{ background: `${STATUS_COLORS[r.status]}22`, color: STATUS_TEXT[r.status] }}>{r.status_label}</span> },
               ...(pk ? [{ header: "Last 30 days", value: (r: EmployeeRow) => p30(r)?.pct30 ?? -1, render: (r: EmployeeRow) => {
                 const h = p30(r);
                 return h ? <button type="button" className="link-btn" onClick={() => setPerson(r)} title="Open this person's last 30 report days">

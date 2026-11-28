@@ -33,7 +33,7 @@ function greeting(): string {
 function Ring({ value }: { value: number | null }) {
   const v = value ?? 0;
   const r = 54, c = 2 * Math.PI * r;
-  const color = v >= 90 ? "var(--ok-fg)" : v >= 75 ? "var(--gold-600)" : "var(--fail-fg)";
+  const color = v >= 90 ? "var(--ok-fg)" : v >= 75 ? "var(--warn-fg)" : "var(--fail-fg)";     // status colours, not the brand gold
   return (
     <div className="ring" aria-label={`Attendance ${value ?? "-"} percent`}>
       <svg viewBox="0 0 132 132" aria-hidden="true">
@@ -68,10 +68,10 @@ function Spark({ points }: { points: { date: string; attendance_pct: number | nu
   const line = vals.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   return (
     <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label="Attendance trend">
-      <path d={`${line} L${x(vals.length - 1)},${h} L${x(0)},${h} Z`} fill="rgba(245,184,0,.14)" />
-      <path d={line} fill="none" stroke="var(--navy)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      <path d={`${line} L${x(vals.length - 1)},${h} L${x(0)},${h} Z`} fill="rgba(37,125,224,.12)" />
+      <path d={line} fill="none" stroke="#257de0" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       {vals.map((v, i) => (
-        <circle key={points[i].date} cx={x(i)} cy={y(v)} r="2.6" fill={i === vals.length - 1 ? "var(--gold-600)" : "var(--navy)"}>
+        <circle key={points[i].date} cx={x(i)} cy={y(v)} r="2.6" fill={i === vals.length - 1 ? "var(--navy)" : "#257de0"}>
           <title>{`${formatDate(points[i].date)}: ${v}%`}</title>
         </circle>
       ))}

@@ -214,8 +214,7 @@ export function AutomationPage() {
           { header: "Status", render: (r) => <span className={`badge badge-${KIND[r.status] ?? "info"}`}>{r.status.toLowerCase()}</span> },
           { header: "Took", render: (r) => (r.seconds !== null ? `${r.seconds}s` : "") },
           { header: "Details", render: (r) => <span className="small">{r.error ?? details(r)}</span> },
-        ]} />
-        {d.runs.length === 0 && <p className="muted small">No jobs have run yet.</p>}
+        ]} empty="No jobs have run yet." />
       </Card>
     </>
   );

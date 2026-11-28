@@ -13,6 +13,12 @@ export const STATUS_COLORS: Record<string, string> = {
   NOT_TRACKED: "#cbd5e1",
 };
 
+/** Text colour for a status shown on its own light tint (WCAG AA >= 4.5:1). The bright STATUS_COLORS stay for marks. */
+export const STATUS_TEXT: Record<string, string> = {
+  PRESENT: "#166534", MISSING_PUNCH: "#5b21b6", ON_DUTY: "#115e59", WFH: "#3730a3", WEEK_OFF: "#475569", HOLIDAY: "#92400e",
+  HALF_DAY: "#92400e", LEAVE: "#334155", ABSENT: "#991b1b", NOT_TRACKED: "#475569",
+};
+
 export const STATUS_LABELS: Record<string, string> = {
   PRESENT: "Present",
   MISSING_PUNCH: "Missing punch",

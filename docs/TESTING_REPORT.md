@@ -91,3 +91,14 @@ on the server.
 | UAT walkthrough (`tools/uat/`) | 18 / 18 passed after the change (journey 6 now uses Quick search) |
 | Responsive audit | every menu page (34) at 390 px and 768 px: no horizontal page overflow |
 | Defect found by the UAT and fixed | Quick search offered inactive employees but the Staff directory opened filtered to active ones (empty list); it now opens with all statuses |
+
+## 8. Phase P10 (final UI polish) — 2026-11-28
+
+| Check | Result |
+|---|---|
+| Page audit, 34 pages × desktop / phone (`tools/uat/page_audit.js`) | axe WCAG 2.1 AA violations 297 → **0**; console / API errors 0; overflow 0; broken text 0 |
+| Frontend `vitest` | 44 passed (2 new: filter panel, notice body); typecheck and build OK |
+| Backend `pytest tests` | 323 passed, 1 failed (the Windows-only backup / restore test) — no backend change in P10 |
+| UAT walkthrough | 18 / 18 passed |
+
+Details: `docs/audit/P10_UI_AUDIT.md`.

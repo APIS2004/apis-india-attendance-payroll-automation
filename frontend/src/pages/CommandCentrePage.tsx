@@ -142,7 +142,6 @@ export function CommandCentrePage() {
       ? { by: Math.round(((cur[k] as number) - (prev[k] as number)) * 10) / 10, vs: fmtDate(prev.date), goodWhen, unit } : undefined;
   const att = (status: string, flag?: string) => withQuery("/v1/command-centre/attendance", { date: a?.date, status, flag });
   const wf = (params: Record<string, string>) => withQuery("/v1/command-centre/workforce", params);
-  const syncFailed = Object.values(sync.apis).some((x) => x.status === "FAILED");
 
   return (
     <div className="command-centre">
@@ -160,27 +159,34 @@ export function CommandCentrePage() {
         ))}
       </section>
 
-      <section aria-label="Key figures" className="metrics">
-        <Metric label="Total employees" value={w.synced ? w.total : "—"} hint={w.synced ? "Pocket HRMS master" : "Not synchronised yet"}
-          onOpen={w.synced ? () => open("All employees", wf({ state: "all" })) : undefined} />
-        <Metric label="Active" value={w.synced ? w.active : "—"} tone="ok" onOpen={w.synced ? () => open("Active employees", wf({ state: "active" })) : undefined} />
-        <Metric label="Inactive" value={w.synced ? w.inactive : "—"} onOpen={w.synced ? () => open("Inactive employees", wf({ state: "inactive" })) : undefined} />
-        <Metric label="Attendance" value={a?.attendance_pct === null || a?.attendance_pct === undefined ? "—" : `${a.attendance_pct}%`}
-          delta={dl("attendance_pct", "up", " pts")} hint={a ? `${fmtDate(a.date)} · vs previous processed day` : "No day processed"}
-          onOpen={a ? () => navigate("/analytics") : undefined} />
-        <Metric label="Present" value={a ? a.present + a.on_duty + a.wfh : "—"} tone="ok" delta={dl("present", "up")}
-          hint={a ? `${fmtDate(a.date)} · incl. on duty / WFH` : "No day processed"} onOpen={a ? () => open("Present", att("PRESENT")) : undefined} />
-        <Metric label="Absent" value={a?.absent} tone={a?.absent ? "fail" : undefined} hint={a ? fmtDate(a.date) : undefined} delta={dl("absent", "down")}
-          onOpen={a ? () => open("Absent", att("ABSENT")) : undefined} />
-        <Metric label="Half day" value={a?.half_day} onOpen={a ? () => open("Half day", att("HALF_DAY")) : undefined} />
-        <Metric label="Missing punch" value={a?.missing_punch} tone={a?.missing_punch ? "warn" : undefined} delta={dl("missing_punch", "down")}
-          onOpen={a ? () => open("Missing punch", att("MISSING_PUNCH")) : undefined} />
-        <Metric label="Late arrivals" value={a?.late} tone={a?.late ? "warn" : undefined} delta={dl("late", "down")} onOpen={a ? () => open("Late arrivals", att("", "LATE")) : undefined} />
-        <Metric label="Sales workforce" value={w.synced ? sales.sales_workforce_pocket : "—"} hint="Active, Pocket HRMS category Sales"
-          onOpen={w.synced ? () => open("Sales workforce", wf({ category: "Sales" })) : undefined} />
-        <Metric label="Data sync" value={!sync.token_configured ? "Not set up" : syncFailed ? "Failed" : "OK"} tone={syncFailed ? "fail" : sync.token_configured ? "ok" : "warn"}
-          hint={`Master ${when(sync.apis.employees?.last_success?.finished_at)}`} />
-      </section>
+      <div className="metric-groups">
+        <section aria-labelledby="kf-wf" className="metric-group">
+          <h2 id="kf-wf" className="metric-group-title">Workforce <span className="muted small">Pocket HRMS{w.synced ? "" : " · not synchronised yet"}</span></h2>
+          <div className="metrics metrics-4">
+            <Metric label="Total employees" value={w.synced ? w.total : "—"} hint="Pocket HRMS master"
+              onOpen={w.synced ? () => open("All employees", wf({ state: "all" })) : undefined} />
+            <Metric label="Active" value={w.synced ? w.active : "—"} tone="ok" onOpen={w.synced ? () => open("Active employees", wf({ state: "active" })) : undefined} />
+            <Metric label="Inactive" value={w.synced ? w.inactive : "—"} onOpen={w.synced ? () => open("Inactive employees", wf({ state: "inactive" })) : undefined} />
+            <Metric label="Sales workforce" value={w.synced ? sales.sales_workforce_pocket : "—"} hint="Active, category Sales"
+              onOpen={w.synced ? () => open("Sales workforce", wf({ category: "Sales" })) : undefined} />
+          </div>
+        </section>
+        <section aria-labelledby="kf-att" className="metric-group">
+          <h2 id="kf-att" className="metric-group-title">Head Office attendance <span className="muted small">{a ? `${fmtDate(a.date)} · change vs previous processed day` : "no day processed yet"}</span></h2>
+          <div className="metrics metrics-6">
+            <Metric label="Attendance" value={a?.attendance_pct === null || a?.attendance_pct === undefined ? "—" : `${a.attendance_pct}%`}
+              delta={dl("attendance_pct", "up", " pts")} hint="Trend and projection" onOpen={a ? () => navigate("/analytics") : undefined} />
+            <Metric label="Present" value={a ? a.present + a.on_duty + a.wfh : "—"} tone="ok" delta={dl("present", "up")}
+              hint="incl. on duty / WFH" onOpen={a ? () => open("Present", att("PRESENT")) : undefined} />
+            <Metric label="Absent" value={a?.absent} tone={a?.absent ? "fail" : undefined} delta={dl("absent", "down")}
+              onOpen={a ? () => open("Absent", att("ABSENT")) : undefined} />
+            <Metric label="Half day" value={a?.half_day} onOpen={a ? () => open("Half day", att("HALF_DAY")) : undefined} />
+            <Metric label="Missing punch" value={a?.missing_punch} tone={a?.missing_punch ? "warn" : undefined} delta={dl("missing_punch", "down")}
+              onOpen={a ? () => open("Missing punch", att("MISSING_PUNCH")) : undefined} />
+            <Metric label="Late arrivals" value={a?.late} tone={a?.late ? "warn" : undefined} delta={dl("late", "down")} onOpen={a ? () => open("Late arrivals", att("", "LATE")) : undefined} />
+          </div>
+        </section>
+      </div>
 
       <div className="cc-grid">
         <section className="panel cc-attention" aria-labelledby="att-h">
