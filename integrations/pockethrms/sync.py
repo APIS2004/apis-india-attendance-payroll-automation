@@ -478,7 +478,13 @@ def _routing_managers_by_code(session: Session) -> dict[str, str]:
     return {c.upper(): rm for c, rm in rows if rm}
 
 
-def _employee_to_dict(emp: PocketEmployee, routing_managers: dict[str, str]) -> dict[str, Any]:
+def _routing_hods_by_code(session: Session) -> dict[str, str]:
+    """HOD from the Module 1 routing master (local routing metadata - never written into the Pocket HRMS record)."""
+    rows = session.execute(select(RoutingEmployee.code, RoutingEmployee.hod_name)).all()
+    return {c.upper(): h for c, h in rows if h}
+
+
+def _employee_to_dict(emp: PocketEmployee, routing_managers: dict[str, str], routing_hods: dict[str, str] | None = None) -> dict[str, Any]:
     return {
         "code": emp.code,
         "name": emp.name,
@@ -493,6 +499,7 @@ def _employee_to_dict(emp: PocketEmployee, routing_managers: dict[str, str]) -> 
         "state": emp.state,
         "cost_centre": emp.cost_centre,
         "hod_name": emp.hod_name,
+        "routing_hod": (routing_hods or {}).get(emp.code),           # Module 1 routing master, shown with its source
         "reporting_manager": routing_managers.get(emp.code),
         "emp_status": emp.emp_status,
         "is_active": emp.is_active,
@@ -600,7 +607,8 @@ def get_dashboard_and_directory(
     total_pages = max(1, (total_filtered + page_size - 1) // page_size)
     page = max(1, min(page, total_pages))
     start = (page - 1) * page_size
-    items = [_employee_to_dict(e, routing_managers) for e in filtered[start : start + page_size]]
+    routing_hods = _routing_hods_by_code(session)
+    items = [_employee_to_dict(e, routing_managers, routing_hods) for e in filtered[start : start + page_size]]
 
     return {
         "kpis": kpis,

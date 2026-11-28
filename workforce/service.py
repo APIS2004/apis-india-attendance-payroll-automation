@@ -175,6 +175,9 @@ def conflicts(session: Session) -> list[Conflict]:
                 continue
             if _norm_text(e.name) and _norm_text(e.name) != _norm_text(p.name):
                 out.append(Conflict(c, "NAME", f"Name differs: local '{e.name}', Pocket HRMS '{p.name}'.", (src, POCKET)))
+            if src == M1_ROUTING and e.hod_name and _norm_text(e.hod_name) != _norm_text(p.hod_name):
+                out.append(Conflict(c, "HOD", (f"HOD differs: routing master '{e.hod_name}', Pocket HRMS '{p.hod_name}'." if p.hod_name
+                                               else f"HOD missing in Pocket HRMS; routing master says '{e.hod_name}'."), (src, POCKET)))
             if src == M1_ROUTING and e.department and p.department and _norm_text(e.department) != _norm_text(p.department):
                 out.append(Conflict(c, "DEPARTMENT", f"Department differs: local '{e.department}', Pocket HRMS '{p.department}'.",
                                     (src, POCKET)))
