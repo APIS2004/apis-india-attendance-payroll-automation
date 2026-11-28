@@ -1,0 +1,45 @@
+# Data synchronisation (Pocket HRMS → application)
+
+## Method: scheduled polling, because no CDC is supported
+
+`docs/pocket-hrms-integration/CDC_INVESTIGATION.md`: no webhooks, change events, delta tokens, pagination or "modified
+since" filter were found. The fallback in the brief is used: **automatic synchronisation every 15 minutes**, optimised.
+
+| | Employee master | Attendance |
+|---|---|---|
+| When | when the last successful master sync is ≥ 55 min old (≈ hourly) | every 15-minute run, 07:00–22:00 IST |
+| What | full list (no narrowing parameter exists) | yesterday + today only (`FromDate` / `ToDate`) |
+| Change detection | content hash per employee: unchanged rows are not rewritten; new / changed / missing / returned recorded in `pocket_change` | per code + date upsert; changed punches recorded in `pocket_change` |
+| API calls / day | ≈ 24 | ≈ 60 (≈ 110 in total, vs ≈ 1,440 with the earlier 2-minute loop) |
+
+Job: `main.py pocket-sync` (`integrations/pockethrms/autosync.py`), registered by `deploy/scripts/register_pocket_sync.ps1`
+(every 15 minutes, least-privilege account). The web application does **not** run a sync thread, so the interactive app is
+never blocked by a sync.
+
+## Reliability
+
+- **One sync at a time:** cross-process lock `pocket_sync`, shared by the scheduled job and "Sync now" (409 while busy).
+- **Idempotent upserts** keyed by code (and date); re-running a sync changes nothing that did not change.
+- **A failed request never deletes or invalidates stored records.** Employees no longer returned get `missing_since`;
+  nothing is deleted. A partial response (< 50 % of known) marks nobody missing.
+- **Statuses:** SUCCESS, PARTIAL, FAILED, with error kinds `AUTH_FAILED`, `TIMEOUT`, `NETWORK_ERROR`, `SERVER_ERROR`,
+  `INVALID_RESPONSE`, `EMPTY_RESPONSE` (`pocket_sync_run.error_kind`).
+- **Retries:** timeouts, network errors, 429 / 5xx (see `POCKET_HRMS_API_INTEGRATION.md`).
+- **Run log** kept 30 days; change history kept.
+- **Monitoring:** `main.py monitor` alerts on stale data (no successful sync in the expected time), a rejected token and
+  partial responses.
+
+## Where it is visible
+
+Sync Centre (per-API status, last / next / last attempt, counts, duration, last error, history, Sync now), Reports → Data
+sync & quality (sync report, Excel), Command Centre system health and HR attention.
+
+## Reconciliation
+
+Module 1 days are checked against the API (identity and punches, `daily/reconcile.py`); Bizom people are matched to the
+master (`sales/pocket_match.py`); local routing masters are compared with Pocket HRMS (`workforce.conflicts()`). All are
+listed in the data-quality report.
+
+## Measured cost (P7c)
+
+See `docs/quality/PERFORMANCE.md` for 2,500 employees × 31 days.

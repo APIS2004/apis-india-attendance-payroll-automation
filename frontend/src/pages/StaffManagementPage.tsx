@@ -545,6 +545,12 @@ export function StaffManagementPage() {
                 />
               </div>
 
+              {att.data.records_truncated && (
+                <Notice kind="info">
+                  Showing the first {att.data.records.length.toLocaleString("en-IN")} of {att.data.summary.total_records.toLocaleString("en-IN")} records
+                  (the counts above include all of them). Narrow the date range or the filters to see the rest.
+                </Notice>
+              )}
               {att.data.unmatched_records.length > 0 && (
                 <Notice kind="warn">
                   {att.data.unmatched_records.length} attendance record(s) have an EmployeeCode not found in Pocket HRMS Employee Master:{" "}

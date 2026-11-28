@@ -607,6 +607,7 @@ export interface StaffAttendanceOverviewResponse {
   };
   records: StaffAttendanceRow[];
   unmatched_records: StaffAttendanceRow[];
+  records_truncated?: boolean;
   missing_employees: {
     code: string;
     name: string;

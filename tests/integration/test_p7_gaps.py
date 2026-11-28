@@ -125,3 +125,19 @@ def test_bizom_check_before_processing_saves_nothing(settings, staffed, tmp_path
         assert api.post("/api/v1/sales/upload", headers=H, files=three).status_code == 200
         again = api.post("/api/v1/sales/upload/check", headers=H, files=three).json()
         assert again["already_uploaded"]["complete"] is True
+
+
+def test_staff_attendance_list_is_capped_but_counts_are_complete(settings, staffed, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    att = [{"EmployeeCode": c, "EmployeeName": "x", "Date": "13/11/2026", "InTime": "09:00", "OutTime": "18:00", "EarlyTime": "-",
+            "LateTime": "-", "TotalWorkingHrs": "-", "OTHours": "-", "NormalWorkingHours": "-", "NormalWorkingHoursWOHO": "-"}
+           for c in ("E1", "E2", "E3")]
+    with session_scope(staffed) as s:
+        sync_employees(s, "t", client=_client(EMP))
+        sync_attendance(s, date(2026, 11, 13), date(2026, 11, 13), "t", client=_client(EMP, att))
+    with _app(settings, staffed) as c:
+        p = {"from_date": "2026-11-13", "to_date": "2026-11-13"}
+        full = c.get("/api/v1/staff/attendance", params=p).json()
+        cut = c.get("/api/v1/staff/attendance", params={**p, "limit": 2}).json()
+    assert full["records_truncated"] is False and len(full["records"]) == 3
+    assert cut["records_truncated"] is True and len(cut["records"]) == 2 and cut["summary"]["total_records"] == 3

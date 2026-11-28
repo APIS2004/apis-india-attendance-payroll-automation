@@ -1,10 +1,33 @@
-# APIS Daily Attendance
+# APIS HR Command Centre
 
-A small automation tool for APIS India Limited:
+**Workforce Intelligence | Attendance Operations | HR Analytics** — the internal HR platform of APIS India Limited.
+
+| Module | What it does |
+|---|---|
+| Overview — Command Centre | live KPIs, HR attention list (each item with source, rule, date and drill-down), data health, HOD / location / reporting-manager attendance |
+| M1 Attendance Automation | Head Office attendance from the Pocket HRMS file exports → statuses → reports → emails per team lead / HOD (details below) |
+| M2 Sales Attendance | Bizom reports **20447 / 4218 / 6472** → field-sales attendance, warning signs with evidence, emails; incomplete days send nothing; every person matched to Pocket HRMS |
+| M3 Staff & Attendance | central employee and attendance data from the **Pocket HRMS API** (synchronised every 15 minutes) |
+| M4 Payroll | pending configuration — no payroll calculations until APIS approves the rules |
+| Data synchronisation · Reports · Administration · Settings | Sync Centre, reports and exports, users and audit log, rules and recipients |
+
+Documentation: [System architecture](docs/SYSTEM_ARCHITECTURE.md) · [Modules](docs/MODULE_DOCUMENTATION.md) ·
+[Database schema](docs/DATABASE_SCHEMA.md) · [Pocket HRMS API](docs/POCKET_HRMS_API_INTEGRATION.md) ·
+[Bizom report mapping](docs/BIZOM_REPORT_MAPPING.md) · [Data synchronisation](docs/DATA_SYNCHRONIZATION.md) ·
+[Authentication & security](docs/AUTHENTICATION_AND_SECURITY.md) · [Testing report](docs/TESTING_REPORT.md) ·
+[Deployment](docs/DEPLOYMENT_GUIDE.md) · [Backup & rollback](docs/BACKUP_AND_ROLLBACK.md) · [Operations](docs/OPERATIONS_GUIDE.md) ·
+[Feature inventory](docs/architecture/FEATURE_INVENTORY.md)
+
+Secrets (`POCKET_HRMS_AUTH_TOKEN`, `APP_SECRET_KEY`, Gmail, optional `APP_BOOTSTRAP_PASSWORD`) live only in the server's
+`.env` — never in Git or the frontend.
+
+---
+
+## Module 1 — Attendance Automation (original guide)
 
 **Upload one day's attendance (Pocket HRMS "Attendance Summary" + "Permission Report") → the app works out who reports to whom → each team lead and HOD gets ONE email with their own team's attendance (counts first, then only the people needing attention; their full list attached), the Director gets the company summary, and HR gets the records that could not be routed.**
 
-**Pocket HRMS is the only source** (Bizom is no longer used). Datasets, joined on **EMP_CODE** (never on names):
+Module 1 uses only Pocket HRMS exports (field sales are Module 2). Datasets, joined on **EMP_CODE** (never on names):
 
 | Dataset | What it gives |
 |---|---|
@@ -27,7 +50,7 @@ npm --prefix frontend run build
 
 After updating to a new version, run `main.py init-db` again (it applies database changes and access rights).
 
-The app opens with no login page (this PC only). Screens:
+Production runs in sign-in mode (`AUTH_MODE=local`; first Administrator from `APP_BOOTSTRAP_PASSWORD`, password change forced). `AUTH_MODE=none` opens without a login page for this PC only. Module 1 screens:
 
 | Screen | What it does |
 |---|---|

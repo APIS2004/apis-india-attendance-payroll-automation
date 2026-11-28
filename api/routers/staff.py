@@ -120,14 +120,17 @@ def staff_attendance_overview(
     department: str = Query(default=""),
     location: str = Query(default=""),
     punch_state: str = Query(default=""),
+    limit: int = Query(default=5000, ge=1, le=20000),
     _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
     db: Session = Depends(get_db),
 ) -> dict:
+    """`limit` caps the records returned (P7c: a whole month for 2,500 employees was a 38 MB response); the summary
+    counts always cover every record, and `records_truncated` says when the list was cut."""
     end_d = to_date or _default_att_date()
     start_d = from_date or end_d
     if end_d < start_d:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "to_date must not be before from_date.")
-    return get_attendance_overview(
+    out = get_attendance_overview(
         db,
         from_date=start_d,
         to_date=end_d,
@@ -136,6 +139,9 @@ def staff_attendance_overview(
         location=location,
         punch_state=punch_state,
     )
+    out["records_truncated"] = len(out["records"]) > limit
+    out["records"] = out["records"][:limit]
+    return out
 
 
 @router.get("/sync/status")
