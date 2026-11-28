@@ -9,6 +9,7 @@
     python main.py restore [--yes]       Put the newest (or --file) backup back as the database
     python main.py upload FILE           Process one day's file and email the reports
     python main.py serve                 Start the app (UI + API)
+    python main.py monitor [--alert]     Operational checks (exit 0 ok / 1 warn / 2 fail)
 """
 
 from __future__ import annotations
@@ -583,6 +584,26 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_monitor(args: argparse.Namespace) -> int:
+    """Operational checks (web app, database, backup age, disk, jobs, sign-ins, log errors, last deployment).
+    Exit 0 = all OK, 1 = warnings, 2 = failures. --alert emails HR-IT (deduplicated)."""
+    import json
+
+    from monitoring.health import Status
+    from monitoring.ops import as_dicts, run
+
+    results = run(get_settings(), _engine(), web=not args.no_web, alert=args.alert, web_url=args.url)
+    if args.json:
+        print(json.dumps(as_dicts(results)))
+    else:
+        width = max(len(r.name) for r in results)
+        for r in results:
+            print(f"[{r.status:<4}] {r.name:<{width}}  {r.detail}")
+    if any(r.status is Status.FAIL for r in results):
+        return 2
+    return 1 if any(r.status is Status.WARN for r in results) else 0
+
+
 def cmd_demo(args: argparse.Namespace) -> int:
     from demo.builder import DEMO_DB, build
 
@@ -695,6 +716,13 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--interval", type=int, default=30, help="seconds between checks (default 30)")
     w.add_argument("--once", action="store_true", help="check once and exit (for Task Scheduler)")
     w.set_defaults(func=cmd_watch)
+
+    mon = sub.add_parser("monitor", help="operational checks: web, database, backup age, disk, jobs, sign-ins, errors, deployment")
+    mon.add_argument("--alert", action="store_true", help="email HR-IT when something is not OK (deduplicated)")
+    mon.add_argument("--no-web", action="store_true", help="skip the HTTP check of the running web app")
+    mon.add_argument("--url", help="health URL to check (default: http://<api.host>:<api.port>/api/health)")
+    mon.add_argument("--json", action="store_true", help="print the results as JSON")
+    mon.set_defaults(func=cmd_monitor)
 
     demo = sub.add_parser("demo", help="build a SYNTHETIC demo database in storage/demo (never touches real data)")
     demo.add_argument("--days", type=int, default=10)

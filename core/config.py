@@ -175,6 +175,18 @@ class ApiSection(_Strict):
     frame_ancestors: tuple[str, ...] = ("'self'",)
     serve_frontend: bool = True
     secret_key: SecretStr | None = None            # only from env APP_SECRET_KEY
+    # Host names the app answers to (Host header, port ignored). Empty: no check in sign-in mode; in no-login mode only
+    # loopback names are ever accepted (DNS-rebinding protection). Override: API_ALLOWED_HOSTS (comma-separated).
+    allowed_hosts: tuple[str, ...] = ()
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _plain_hosts(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        out = tuple(h.strip().lower() for h in v if h.strip())
+        for h in out:
+            if any(c in h for c in "/*@ "):
+                raise ValueError(f"allowed_hosts entries must be plain host names (no scheme, path or wildcard): {h!r}")
+        return out
 
     @field_validator("cors_origins")
     @classmethod
@@ -339,6 +351,8 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
         api_cfg["host"] = env["API_HOST"]
     if env.get("API_PORT"):
         api_cfg["port"] = env["API_PORT"]
+    if env.get("API_ALLOWED_HOSTS"):
+        api_cfg["allowed_hosts"] = [h for h in env["API_ALLOWED_HOSTS"].split(",") if h.strip()]
     if env.get("API_COOKIE_SECURE"):
         api_cfg["cookie_secure"] = env["API_COOKIE_SECURE"].strip().lower() in {"1", "yes", "true"}
     auth_cfg = dict(raw.get("auth", {}))

@@ -123,3 +123,10 @@ def test_production_env_template_loads(isolated_env, monkeypatch, tmp_path):
     monkeypatch.setenv("APP_SECRET_KEY", "k" * 48)
     s = load_settings()
     assert s.environment == "production" and s.database.production and s.api.cookie_secure and s.auth.mode == "local"
+
+
+def test_allowed_hosts_from_env_and_validation(isolated_env):
+    s = load_settings(env={**isolated_env, "API_ALLOWED_HOSTS": " Attendance.APIS.local , hr.example "})
+    assert s.api.allowed_hosts == ("attendance.apis.local", "hr.example")
+    with pytest.raises(ConfigurationError):
+        load_settings(env={**isolated_env, "API_ALLOWED_HOSTS": "https://attendance.apis.local/"})

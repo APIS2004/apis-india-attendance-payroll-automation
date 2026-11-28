@@ -77,18 +77,24 @@ npm --prefix frontend run typecheck                  # tsc -b
 
 Linux/macOS equivalent: `python -m pytest`, `npm --prefix frontend test`.
 
-## 5. Actual execution results in this session (2026-11-28)
+## 5. Actual execution results (2026-11-28, authorised full run)
 
-Environment: cloud Linux container, Python **3.13.18** (repo requires 3.12; `/usr/bin/python3.12` exists but has no packages), Node 22.23.5 / npm 10.9.9. **No `.venv` and no `frontend/node_modules`.** Per the engagement rules (no installing dependencies) nothing was installed.
+Environment: Linux container, throwaway virtualenv outside the repo with `pip install -r requirements.txt` on **Python 3.12.3** (project pins 3.12.10 on Windows 11), `npm ci` in `frontend/` from the lockfile (Node 22.23.5). Run with `-p no:cacheprovider` and `PYTHONDONTWRITEBYTECODE=1`; no repository files changed.
 
 | Command | Result |
 |---|---|
-| `python3 -m pytest -p no:cacheprovider -q tests/unit` | **6 collection errors**: `ModuleNotFoundError: sqlalchemy` (also missing: fastapi, alembic, bcrypt, httpx, opencv, scikit-learn, scipy) |
-| `python3 -m pytest -p no:cacheprovider -q tests/unit/test_config.py tests/unit/test_logging.py` | **16 passed** in 0.15 s (only files whose imports are satisfied by pre-installed packages; run on 3.13, not the pinned 3.12) |
-| Integration / security tests | **NOT RUN** — require SQLAlchemy/FastAPI |
-| Frontend tests | **NOT RUN** — `node_modules` absent; `npm install` prohibited |
+| `python -m pytest -q` | **217 passed, 1 failed**, 9 warnings, 60.8 s |
+| `npm test` (vitest) | **24 passed** (4 files), 2.8 s |
+| `npm run typecheck` (`tsc -b`) | **clean** (no errors) |
+| `vite build` (to a scratch folder) | succeeds; warning: a chunk > 500 kB (no code splitting) |
 
-So: **16 of ~241 tests executed, 16 passed, 0 failed.** The state of the remaining tests is `NOT VERIFIED`. To run the full suite here, a throwaway virtualenv with `requirements.txt` and `npm ci` in `frontend/` would be needed — this requires your explicit authorisation.
+**The one failure — `tests/unit/test_health_and_cli.py::test_cli_backup_and_restore`:** it expects `main.py restore --yes` to refuse (exit 4) while another connection holds the database open. `main.py _in_use()` detects "in use" by trying to **rename** the DB file, which Windows refuses for an open file but **Linux/macOS allow**. So on Linux the guard does not fire and the restore went ahead over an open database. This is a platform-specific test failure, not a regression on the supported Windows target. It does mean that `restore` gives **no in-use protection** if the app is ever run on Linux.
+
+Warnings (not failures):
+- `api/routers/database.py:128` uses the deprecated `HTTP_422_UNPROCESSABLE_ENTITY` (Starlette suggests `HTTP_422_UNPROCESSABLE_CONTENT`, used elsewhere).
+- openpyxl "Unknown extension / Conditional Formatting extension is not supported" when reading the test Bizom `.xlsx` files — harmless.
+
+Coverage % was not measured (`pytest-cov` is not a dependency).
 
 ## 6. Recommendations (no action taken)
 

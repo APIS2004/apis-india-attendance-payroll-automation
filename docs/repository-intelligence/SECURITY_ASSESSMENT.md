@@ -30,7 +30,7 @@ Severity reflects impact **in this application's actual context**: a single-comp
 
 ## 2. Findings
 
-### SEC-01 — HIGH — No Host-header validation; no-login mode exposed to DNS rebinding
+### SEC-01 — HIGH — No Host-header validation; no-login mode exposed to DNS rebinding — **MITIGATED 2026-11-28** (no-login mode accepts loopback Host names only; sign-in mode via `API_ALLOWED_HOSTS`)
 - **Evidence:** `api/main.py` adds no `TrustedHostMiddleware` or Host check (verified: no `Host`/`TrustedHost` reference). In `auth.mode=none` (the default in `config/settings.yaml`, used by `start.bat`) every request is an ADMIN principal (`api/deps.default_principal`). The CSRF header defends against cross-origin requests, but after DNS rebinding the attacker's page is *same-origin* from the browser's view and may set custom headers.
 - **Scenario (`INFERRED` exploit path, not tested):** HR user on the PC running `start.bat` visits a malicious page; it rebinds its hostname to `127.0.0.1:8001`, reads `/api/v1/days/*`, `/api/v1/db/tables/*/csv` (entire database incl. employee, GPS, email data) and can trigger sends.
 - **Remediation:** validate `Host` against an allow-list (`127.0.0.1`, `localhost`, configured public host) — e.g. Starlette `TrustedHostMiddleware`; consider requiring local sign-in even on a single PC.
