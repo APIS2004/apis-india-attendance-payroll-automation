@@ -24,6 +24,14 @@ Both screens now read the configured value (`GET /api/v1/sales/retention`); noth
 | Selfie images | only links + fingerprints | — | — | — | — |
 | Uploaded Bizom files | read in memory; only the file **name** is stored. Inbox files are deleted after a complete day | — | — | — | — |
 
+## Pocket HRMS salary and reports (P12)
+
+| Data | Kept | Who sees it | Deletion |
+|---|---|---|---|
+| Latest processed salary: net, gross and total deductions per employee and fetch month (`pocket_salary`) | Until HR decides a period; **needs HR approval** | VIEW_PAYROLL only (Admin by default). Every view and refresh is audited. | Not deleted automatically. |
+| Timesheets, projects, clients, expense claims | **Not stored.** Fetched live on each request. | Timesheets: VIEW_INSIGHTS. Expenses: VIEW_PAYROLL. | — |
+| Bank account, PAN, address, mobile, payslips, self-service passwords | **Never fetched.** The client refuses these endpoints. | — | — |
+
 ## Other modules
 
 | Data | Kept | Deletion |

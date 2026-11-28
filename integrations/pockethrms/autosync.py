@@ -5,7 +5,9 @@ minutes) - never inside the web app:
   * attendance (yesterday + today) on every run between 07:00 and 22:00 IST;
   * the employee master when the last successful master sync is older than EMPLOYEES_EVERY_MINUTES (hourly);
   * day status (Get Attendance: status, shift, applications) for yesterday + today, with the punches (phase P11);
-  * the holiday calendar of the current year once a day (HOLIDAYS_EVERY_MINUTES).
+  * the holiday calendar of the current year once a day (HOLIDAYS_EVERY_MINUTES);
+  * reporting lines (Get Employee Data) with each employee-master run, and the official category / dropdown lists once a
+    day (phase P12). Salaries are never fetched by this job (on request only, VIEW_PAYROLL).
 One cross-process lock ("pocket_sync", shared with HR's "Sync now" buttons) guarantees two syncs never overlap.
 Failures are recorded in pocket_sync_run and picked up by `main.py monitor --alert`.
 """
@@ -23,6 +25,7 @@ from database.connection import session_scope
 from database.models.staff import PocketSyncRun
 from integrations.pockethrms.auth import AuthenticationManager
 from integrations.pockethrms.daysync import sync_day_status, sync_holidays
+from integrations.pockethrms.mastersync import sync_lookups, sync_reporting_lines
 from integrations.pockethrms.sync import sync_attendance, sync_employees
 
 log = logging.getLogger(__name__)
@@ -57,8 +60,9 @@ def run_scheduled(settings: Settings, engine, *, now: datetime | None = None, fo
         due = force_employees or last is None or now - last >= timedelta(minutes=EMPLOYEES_EVERY_MINUTES)
         if due:
             out["employees"] = _guarded(engine, lambda s: sync_employees(s, actor=actor).status, "employee master")
+            out["reporting_lines"] = _guarded(engine, lambda s: sync_reporting_lines(s, actor).status, "reporting lines")
         else:
-            out["employees"] = "skipped (synced recently)"
+            out["employees"] = out["reporting_lines"] = "skipped (synced recently)"
         if force_attendance or ATTENDANCE_HOURS_IST[0] <= local.hour < ATTENDANCE_HOURS_IST[1]:
             today = local.date()
             out["attendance"] = _guarded(engine, lambda s: sync_attendance(s, today - timedelta(days=1), today, actor=actor).status,
@@ -73,6 +77,12 @@ def run_scheduled(settings: Settings, engine, *, now: datetime | None = None, fo
             out["holidays"] = _guarded(engine, lambda s: sync_holidays(s, local.year, actor=actor).status, "holidays")
         else:
             out["holidays"] = "skipped (synced today)"
+        with session_scope(engine) as s:
+            last_lk = last_success(s, "LOOKUPS")
+        if force_employees or last_lk is None or now - last_lk >= timedelta(minutes=HOLIDAYS_EVERY_MINUTES):
+            out["lookups"] = _guarded(engine, lambda s: sync_lookups(s, actor).status, "lookups")
+        else:
+            out["lookups"] = "skipped (synced today)"
     log.info("pocket hrms scheduled sync", extra=out)
     return out
 

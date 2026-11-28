@@ -178,7 +178,9 @@ def sync_status(s: Session, token_configured: bool) -> dict:
     out: dict = {"token_configured": token_configured, "schedule": f"every {SYNC_EVERY_MINUTES} min (Task Scheduler)", "apis": {}}
     for t, label, every in (("EMPLOYEES", "Employee Master API", EMPLOYEES_EVERY_MINUTES), ("ATTENDANCE", "Attendance API", SYNC_EVERY_MINUTES),
                             ("DAY_STATUS", "Get Attendance API (day status)", SYNC_EVERY_MINUTES),
-                            ("HOLIDAYS", "Get Holidays API", HOLIDAYS_EVERY_MINUTES)):
+                            ("HOLIDAYS", "Get Holidays API", HOLIDAYS_EVERY_MINUTES),
+                            ("REPORTING_LINES", "Get Employee Data API (reporting manager)", EMPLOYEES_EVERY_MINUTES),
+                            ("LOOKUPS", "Categories & dropdown lists", HOLIDAYS_EVERY_MINUTES)):
         last = s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t).order_by(PocketSyncRun.id.desc()))
         ok = s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t, PocketSyncRun.status == "SUCCESS")
                       .order_by(PocketSyncRun.id.desc()))

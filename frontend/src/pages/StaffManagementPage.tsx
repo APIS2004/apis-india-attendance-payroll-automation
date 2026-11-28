@@ -147,7 +147,10 @@ function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) 
                   <span className="muted"> (from local HR routing master)</span>
                 )}
                 {profile.data.reporting_structure.reporting_manager_source === "pocket_hrms" && (
-                  <span className="muted"> (Pocket HRMS)</span>
+                  <span className="muted"> (Pocket HRMS day status)</span>
+                )}
+                {profile.data.reporting_structure.reporting_manager_source === "pocket_hrms_master" && (
+                  <span className="muted"> (Pocket HRMS employee master)</span>
                 )}
               </p>
               {!profile.data.reporting_structure.reporting_manager && (

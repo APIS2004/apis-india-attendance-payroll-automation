@@ -178,6 +178,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
         app.include_router(router, prefix=API_PREFIX)
     from api.routers import holidays as holidays_router          # HR's yearly holiday list (PDF), both modules
     app.include_router(holidays_router.router, prefix=API_PREFIX)
+    from api.routers import pocket_reports as pocket_reports_router  # P12: salary, timesheets, projects, expenses
+    app.include_router(pocket_reports_router.router, prefix=API_PREFIX)
     from api.routers import feedback as feedback_router          # signed 'Was this right?' links from the emails (outside /api)
     app.include_router(feedback_router.router)
 

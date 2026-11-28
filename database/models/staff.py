@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.timeutils import now_utc
@@ -194,3 +194,59 @@ class PocketHoliday(Base):
     is_optional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     missing_since: Mapped[date | None] = mapped_column(Date)
     synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+
+
+class PocketReportingLine(Base):
+    """Reporting manager from the Pocket HRMS employee master (phase P12: Get Employee Data, field POCKETREPORTINGMANAGER
+    by default). One row per employee code; the value is kept as Pocket HRMS returns it, resolved to a name when it is
+    an employee code."""
+
+    __tablename__ = "pocket_reporting_line"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    employee_code: Mapped[str] = mapped_column(String(50), primary_key=True)
+    manager_raw: Mapped[str | None] = mapped_column(String(200))
+    manager_code: Mapped[str | None] = mapped_column(String(50))
+    manager_name: Mapped[str | None] = mapped_column(String(200))
+    synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+
+
+class PocketLookup(Base):
+    """Official lists from Pocket HRMS (phase P12): CATEGORY from Get Categories and every dropdown field (DEPARTMENT,
+    DESIGNATION, LOCATION, ...) from Get Combo Values. A value no longer returned keeps its row with missing_since."""
+
+    __tablename__ = "pocket_lookup"
+    __table_args__ = (
+        UniqueConstraint("field", "name", name="uq_pocket_lookup_field_name"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    field: Mapped[str] = mapped_column(String(60), nullable=False)
+    item_id: Mapped[str | None] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    missing_since: Mapped[date | None] = mapped_column(Date)
+    synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+
+
+class PocketSalary(Base):
+    """Latest processed salary per employee from Pocket HRMS Get Latest Salary (phase P12, Module 4 groundwork): net pay,
+    gross and total deductions only - never bank, identity or slip details. One row per employee and fetch month, so a
+    month's figures are not overwritten by the next. Visible only with VIEW_PAYROLL."""
+
+    __tablename__ = "pocket_salary"
+    __table_args__ = (
+        UniqueConstraint("employee_code", "fetch_month", name="uq_pocket_salary_code_month"),
+        Index("ix_pocket_salary_month", "fetch_month"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    employee_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    fetch_month: Mapped[str] = mapped_column(String(7), nullable=False)          # YYYY-MM when fetched
+    net_pay: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    gross: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    total_deductions: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    has_payroll: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    fetched_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+    fetched_by: Mapped[str] = mapped_column(String(100), nullable=False)

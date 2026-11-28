@@ -8,17 +8,19 @@ interface Run {
   id: number; status: string; started_at: string | null; finished_at: string | null; seconds: number | null; fetched: number; inserted: number;
   updated: number; unchanged: number; rejected: number; unmatched: number; error_kind: string | null; error: string | null; triggered_by: string;
   target_from: string | null; target_to: string | null; sync_type?: string;
-  details: { warning?: string; duplicate_codes?: string[]; newly_missing?: number; free_text_remarks_dropped?: number; no_longer_returned?: number } | null;
+  details: { warning?: string; duplicate_codes?: string[]; newly_missing?: number; free_text_remarks_dropped?: number; no_longer_returned?: number;
+    field?: string; with_manager?: number; fields?: string[] } | null;
 }
 interface ApiState { label: string; core?: boolean; status: string; next_due: string | null; last_run: Run | null; last_success: Run | null }
 interface SyncCentre { token_configured: boolean; schedule: string; apis: Record<string, ApiState>; history: (Run & { sync_type?: string })[] }
 
-const TYPE_LABEL: Record<string, string> = { EMPLOYEES: "Employee master", ATTENDANCE: "Attendance", DAY_STATUS: "Day status", HOLIDAYS: "Holidays" };
+const TYPE_LABEL: Record<string, string> = { EMPLOYEES: "Employee master", ATTENDANCE: "Attendance", DAY_STATUS: "Day status", HOLIDAYS: "Holidays",
+  REPORTING_LINES: "Reporting managers", LOOKUPS: "Categories & lists", SALARY: "Latest salary" };
 
 function runType(r: Run): string {
   const t = r.sync_type ?? (r.target_from ? "ATTENDANCE" : "EMPLOYEES");
   if (t === "HOLIDAYS") return `Holidays ${r.target_from?.slice(0, 4) ?? ""}`;
-  if (t === "EMPLOYEES") return "Employee master";
+  if (t === "EMPLOYEES" || t === "REPORTING_LINES" || t === "LOOKUPS" || t === "SALARY") return TYPE_LABEL[t];
   return `${TYPE_LABEL[t] ?? t} ${r.target_from ?? ""}${r.target_to && r.target_to !== r.target_from ? ` – ${r.target_to}` : ""}`;
 }
 
@@ -44,6 +46,8 @@ function ApiCard({ api: a }: { api: ApiState }) {
       {a.core === false && a.status === "NEVER_RUN" && (
         <Notice kind="info">Added in P11 from the Pocket HRMS API reference. Runs with the scheduled sync; nothing in Module 1 depends on it yet.</Notice>
       )}
+      {ok?.details?.field && <p className="muted small">Field {ok.details.field}: {ok.details.with_manager ?? 0} employee(s) have a manager.</p>}
+      {!!ok?.details?.fields?.length && <p className="muted small">Lists: {ok.details.fields.join(", ")}</p>}
       {!!ok?.details?.free_text_remarks_dropped && (
         <Notice kind="info">{ok.details.free_text_remarks_dropped} remark(s) were free text, not an application status, and were not stored.</Notice>
       )}
@@ -60,7 +64,7 @@ export function SyncCentrePage() {
   const { busy, error: actError, message, run } = useAction();
   const canSync = hasPermission("MANAGE_EMPLOYEES");
 
-  async function syncNow(what: "employees" | "attendance" | "day-status" | "holidays" | "all") {
+  async function syncNow(what: "employees" | "attendance" | "day-status" | "holidays" | "reporting-lines" | "lookups" | "all") {
     const path = what === "all" ? "/v1/staff/sync" : `/v1/staff/sync/${what}`;
     const res = await run(() => api.post<{ status: string }>(path, {}),
       (r) => (r.status === "SUCCESS" ? "Synchronisation completed." : "Synchronisation finished with errors - see the log below."));
@@ -77,6 +81,8 @@ export function SyncCentrePage() {
             <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void syncNow("attendance")}>Sync attendance</button>
             <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void syncNow("day-status")}>Sync day status</button>
             <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void syncNow("holidays")}>Sync holidays</button>
+            <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void syncNow("reporting-lines")}>Sync managers</button>
+            <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void syncNow("lookups")}>Sync lists</button>
             <button type="button" className="btn btn-primary btn-small" disabled={busy} onClick={() => void syncNow("all")}>{busy ? "Synchronising…" : "Sync now"}</button>
           </>
         ) : undefined} />
