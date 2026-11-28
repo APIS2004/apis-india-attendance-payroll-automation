@@ -1,4 +1,4 @@
-# Feature inventory — APIS HR Command Centre (phase P3, 2026-11-28)
+# Feature inventory — APIS HR Command Centre (phases P3–P5, 2026-11-28)
 
 Status words: **WORKING** (implemented and covered by automated tests on synthetic data), **NEEDS VALIDATION** (works in
 tests; must still be checked with real APIS data on the server), **PARTIALLY WORKING**, **NOT IMPLEMENTED**, **OUT OF SCOPE**.
@@ -17,8 +17,8 @@ No production data was available to this environment, so nothing is marked as va
 | 7 | Bizom 20447 upload | WORKING / NEEDS VALIDATION | named upload box, `test_sales.py`; column mapping to be re-checked with real files |
 | 8 | Bizom 4218 upload | WORKING / NEEDS VALIDATION | as above |
 | 9 | Bizom 6472 upload | WORKING / NEEDS VALIDATION | as above |
-| 10 | Three-file validation | PARTIALLY WORKING | a wrong file in a box is refused; missing reports are shown on the Command Centre and Module 2 health. **Decision D3 (a day with fewer than three reports is saved as incomplete and prepares no emails) is not implemented yet — phase P5** |
-| 11 | Sales employee matching to Pocket HRMS | NOT IMPLEMENTED | today Bizom codes match the field-sales staff list (unmatched are reported). Matching against Pocket HRMS category Sales with an exception queue is phase P5 |
+| 10 | Three-file validation | WORKING / NEEDS VALIDATION | a wrong file in a box is refused; decision D3: a day with fewer than three reports is saved as incomplete and prepares no emails (`test_sales_p5.py`, `docs/bizom/P5_COMPLETENESS_AND_POCKET_MATCHING.md`) |
+| 11 | Sales employee matching to Pocket HRMS | WORKING / NEEDS VALIDATION | by employee code against Pocket HRMS (active, category Sales); every non-match kept in an exception queue (day page, CSV, Command Centre); counts and emails unchanged (golden test). Code formats to be checked with real data |
 | 12 | Daily attendance processing | WORKING | `test_daily.py`, `test_jobs.py` |
 | 13 | Monthly report generation | WORKING | `test_jobs.py` |
 | 14 | Email preview | WORKING | `test_mail.py`, frontend approve-emails test |

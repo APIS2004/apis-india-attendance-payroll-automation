@@ -100,6 +100,30 @@ def day(report_date: date, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), 
     return _day(db, _upload_or_404(db, report_date))
 
 
+@router.get("/days/{report_date}/pocket-exceptions")
+def pocket_exceptions(report_date: date, fmt: str = Query("json", alias="format", pattern="^(json|csv)$"),
+                      _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> Response:
+    """The day's Bizom people that do not match the Pocket HRMS employee master, with the reason (exception queue)."""
+    up = _upload_or_404(db, report_date)
+    s = json.loads(up.summary)
+    pm = s.get("pocket_match") or {"available": False, "note": "Uploaded before Pocket HRMS matching existed - upload the day again to check.",
+                                   "counts": {}, "exceptions": []}
+    if fmt == "csv":
+        import csv
+        import io
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["Date", "Employee code", "Reason", "Explanation", "Name in Bizom", "Name in Pocket HRMS", "Pocket HRMS status", "Pocket HRMS category"])
+        for e in pm["exceptions"]:
+            w.writerow([report_date.isoformat(), e["code"], e["reason"], e["explanation"], e["bizom_name"], e["pocket_name"] or "",
+                        e["pocket_status"] or "", e["pocket_category"] or ""])
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="sales_pocket_exceptions_{report_date.isoformat()}.csv"'})
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"date": report_date.isoformat(), "complete": s.get("complete"), "missing_reports": s.get("missing_reports", []),
+                         **pm})
+
+
 @router.get("/days/{report_date}/pack")
 def day_pack(report_date: date, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
     """The last 30 Bizom days for this day's people: trend, team-head scorecard + weekday heatmap, per-person strips."""

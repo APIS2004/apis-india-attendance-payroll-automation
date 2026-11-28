@@ -18,7 +18,8 @@ interface Summary {
     by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: { date: string; attendance_pct: number | null }[] };
   punches: null | { source: string; date: string; records: number; both_punches: number; single_punch: number; no_punch: number; unmatched: number };
   sales: { source: string; sales_workforce_pocket: number; latest: null | { date: string; people: number; attendance_pct: number | null; present: number;
-    absent: number; needs_checking: number; complete: boolean; missing_reports: string[]; files: { report_id: string; name: string; uploaded: boolean }[] } };
+    absent: number; needs_checking: number; complete: boolean; missing_reports: string[];
+    pocket_match?: { available: boolean; matched: number; unmatched: number; counts: Record<string, number> }; files: { report_id: string; name: string; uploaded: boolean }[] } };
   sync: { token_configured: boolean; apis: Record<string, ApiStatus> };
   data_health: { conflicts: Record<string, number>; conflicts_total: number };
   modules: ModuleState[];

@@ -104,7 +104,10 @@ def sales_summary(s: Session) -> dict:
     sm = json.loads(up.summary)
     c = sm.get("counts", {})
     files = [{"report_id": rid, "name": label, "uploaded": bool(getattr(up, col))} for rid, col, label in BIZOM_REPORTS]
+    pm = sm.get("pocket_match") or {}
     out["latest"] = {"date": up.report_date.isoformat(), "people": up.people, "attendance_pct": sm.get("attendance_pct"),
+                     "pocket_match": {"available": bool(pm.get("available")), "matched": pm.get("matched", 0),
+                                      "unmatched": pm.get("unmatched", 0), "counts": pm.get("counts", {})},
                      "present": c.get("PRESENT", 0) + c.get("LATE", 0), "late": c.get("LATE", 0), "half_day": c.get("HALF_DAY", 0),
                      "absent": c.get("ABSENT", 0), "leave": c.get("LEAVE", 0), "week_off": c.get("WEEK_OFF", 0),
                      "needs_checking": sm.get("people_flagged", 0), "files": files, "complete": all(f["uploaded"] for f in files),
@@ -216,6 +219,11 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
             sl["date"], "/sales/upload")
         add("sales_needs_checking", "Sales days that need checking", sl["needs_checking"], "info", SALES_SOURCE,
             "At least one warning sign with its evidence (Module 2 rules)", sl["date"], f"/sales/cases")
+        pmc = sl["pocket_match"]
+        if pmc["available"]:
+            add("sales_pocket_unmatched", "Sales employees not matched to Pocket HRMS", pmc["unmatched"], "fail", SALES_SOURCE + " + Pocket HRMS",
+                "Bizom employee code not in Pocket HRMS, not active there, or not in the Sales category", sl["date"],
+                f"/sales/day?date={sl['date']}#pocket")
         add("sales_absent", "Sales employees absent", sl["absent"], "warn", SALES_SOURCE,
             "Not marked in Bizom, or marked absent without a leave reason", sl["date"], f"/sales/day?date={sl['date']}")
     labels = {"NOT_IN_POCKET": "Employees in a local master but not in Pocket HRMS", "STATUS": "Status differs from Pocket HRMS",
