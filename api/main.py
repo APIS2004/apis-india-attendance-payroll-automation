@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -22,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 
-from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router, staff as staff_router
+from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router, staff as staff_router, users as users_router, command_centre as command_centre_router
 from api.sessions import resolve_secret
 from core.config import LOOPBACK_HOSTS, Settings, get_settings
 from core.exceptions import AppError, AuthorizationError
@@ -90,10 +89,6 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
     hosts = allowed_hosts(settings)
     version = build_version()
 
-    if engine is not None and "PYTEST_CURRENT_TEST" not in os.environ:
-        from integrations.pockethrms.autosync import start_auto_sync_worker
-        start_auto_sync_worker(engine, interval_seconds=120)
-
     if settings.api.cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -147,7 +142,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
             body["version"] = version
         return JSONResponse(body, status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE)
 
-    for router in (auth.router, overview_router.router, daily.router, mail_router.router, automation.router, database_router.router, reports_router.router, employees_router.router, settings_router.router, sales_router.router, staff_router.router):
+    for router in (auth.router, overview_router.router, daily.router, mail_router.router, automation.router, database_router.router, reports_router.router, employees_router.router, settings_router.router, sales_router.router, staff_router.router, users_router.router, command_centre_router.router):
         app.include_router(router, prefix=API_PREFIX)
     from api.routers import holidays as holidays_router          # HR's yearly holiday list (PDF), both modules
     app.include_router(holidays_router.router, prefix=API_PREFIX)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, Index, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.timeutils import now_utc
@@ -48,6 +48,7 @@ class PocketEmployee(Base):
     confirmation_date: Mapped[date | None] = mapped_column(Date)
     resignation_date: Mapped[date | None] = mapped_column(Date)
     last_working_date: Mapped[date | None] = mapped_column(Date)
+    missing_since: Mapped[date | None] = mapped_column(Date)   # absent from Pocket HRMS since this day (never deleted)
     work_email: Mapped[str | None] = mapped_column(String(320))
     raw_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
@@ -113,3 +114,25 @@ class PocketSyncRun(Base):
     triggered_by: Mapped[str] = mapped_column(String(100), nullable=False)
     started_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    details: Mapped[str | None] = mapped_column(Text)          # JSON: duplicate codes, missing count, warnings (codes only)
+
+
+class PocketChange(Base):
+    """History of what Pocket HRMS changed: one row per new / changed / missing / returned employee or changed punch day.
+    Values are kept as {field: [old, new]} so nothing a sync overwrites is lost."""
+
+    __tablename__ = "pocket_change"
+    __table_args__ = (
+        Index("ix_pocket_change_code", "entity", "employee_code"),
+        Index("ix_pocket_change_occurred", "occurred_at"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    entity: Mapped[str] = mapped_column(String(12), nullable=False)          # EMPLOYEE | ATTENDANCE
+    employee_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    day: Mapped[date | None] = mapped_column(Date)
+    action: Mapped[str] = mapped_column(String(12), nullable=False)          # NEW | UPDATED | MISSING | RETURNED
+    changes: Mapped[str | None] = mapped_column(Text)
+    run_id: Mapped[int | None] = mapped_column(BigId)
+    occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)

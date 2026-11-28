@@ -40,11 +40,10 @@
 
 /* loading skeleton */
 .skeleton { display: grid; gap: .8rem; margin: .4rem 0 1rem; }
-.sk { border-radius: 8px; background: linear-gradient(90deg, #e9edf4 0%, #f4f6fa 50%, #e9edf4 100%); background-size: 200% 100%; animation: shimmer 1.2s infinite linear; }
+.sk { border-radius: 8px; background: #eceff5; }
 .sk-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .85rem; background: none; animation: none; }
 .sk-kpi { height: 84px; }
 .sk-line { height: 14px; }
-@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
 /* stepper (guided upload) */
 .stepper { display: flex; align-items: center; gap: .4rem; margin: 0 0 1.2rem; flex-wrap: wrap; }

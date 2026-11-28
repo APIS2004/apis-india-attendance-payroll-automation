@@ -12,6 +12,14 @@ from tests.conftest import TEST_PASSWORD
 
 H = {CSRF_HEADER: "1"}
 
+# The Command Centre menu (api/navigation.py) by permission: what each role must see - and nothing more.
+VIEW_PAGES = {"command-centre", "home", "insights", "mail", "automation", "employees", "sales", "sales-day", "sales-mail",
+              "sales-cases", "sales-calibration", "sales-photos", "sales-map", "sales-staff", "sales-routing", "sales-automation",
+              "staff-management", "payroll", "sync-centre", "reports", "employee-report", "emails", "sales-report",
+              "sales-employee", "sales-emails"}
+HR_PAGES = VIEW_PAGES | {"upload", "sales-upload"}
+ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "users", "database"}
+
 
 def with_auth_mode(settings, mode: str):
     return settings.model_copy(update={"auth": settings.auth.model_copy(update={"mode": mode})})
@@ -50,7 +58,7 @@ def test_login_sets_httponly_cookie_and_returns_navigation(client, make_user, se
     r = login(client, "HR.User")
     assert r.status_code == 200
     body = r.json()
-    assert body["roles"] == ["HR"] and {p["slug"] for p in body["navigation"]} == {"home", "upload", "insights", "mail", "emails", "reports", "employee-report", "employees", "staff-management", "automation"}
+    assert body["roles"] == ["HR"] and {p["slug"] for p in body["navigation"]} == HR_PAGES
     cookie = r.headers["set-cookie"].lower()
     assert settings.api.cookie_name in cookie and "httponly" in cookie and "samesite=strict" in cookie
 
@@ -93,7 +101,7 @@ def test_viewer_cannot_upload_or_change_settings(client, make_user):
 def test_no_login_mode_acts_as_local_admin(open_client, settings):
     body = open_client.get("/api/v1/auth/me").json()
     assert body["auth_mode"] == "none" and body["username"] == settings.auth.default_user.username
-    assert {p["slug"] for p in body["navigation"]} == {"home", "upload", "insights", "mail", "emails", "reports", "employee-report", "employees", "staff-management", "automation", "settings", "database"}
+    assert {p["slug"] for p in body["navigation"]} == ADMIN_PAGES
     assert open_client.post("/api/v1/auth/login", json={"username": "x", "password": "y"}, headers=H).status_code == 404
 
 
@@ -112,9 +120,10 @@ def test_docs_disabled_in_production_like_settings(settings, engine, tmp_path):
 
 def test_navigation_filtered_by_permission():
     viewer = Principal(1, "u", "U", permissions=frozenset({Perm.VIEW_INSIGHTS.value}))
-    assert {p.slug for p in visible_pages(viewer)} == {"home", "insights", "mail", "emails", "reports", "employee-report", "employees", "staff-management", "automation"}
+    assert {p.slug for p in visible_pages(viewer)} == VIEW_PAGES
     assert visible_pages(Principal(1, "u", "U")) == []
-    assert len({p.slug for p in PAGES}) == len(PAGES) == 12
+    assert len({p.slug for p in PAGES}) == len(PAGES) == len(ADMIN_PAGES)          # slugs unique, nothing unaccounted for
+    assert len({p.path or "/" + p.slug for p in PAGES}) == len(PAGES)                # every page has its own URL
 
 
 def test_spa_served_with_fallback_and_no_traversal(settings, engine, tmp_path):

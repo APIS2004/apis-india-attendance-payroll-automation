@@ -31,13 +31,15 @@ def resolve_secret(settings: Settings) -> str:
     return secrets.token_urlsafe(48)
 
 
-def issue_token(user_id: int, secret: str, idle_minutes: int) -> str:
+def issue_token(user_id: int, secret: str, idle_minutes: int, version: int = 0) -> str:
+    """`version` = the user's session_version: bumping it in the database revokes every token issued before."""
     now = now_utc()
-    claims = {"sub": str(user_id), "typ": _TOKEN_TYPE, "iat": now, "exp": now + timedelta(minutes=idle_minutes)}
+    claims = {"sub": str(user_id), "typ": _TOKEN_TYPE, "ver": int(version), "iat": now, "exp": now + timedelta(minutes=idle_minutes)}
     return jwt.encode(claims, secret, algorithm=_ALGORITHM)
 
 
-def read_token(token: str, secret: str) -> int | None:
+def read_session(token: str, secret: str) -> tuple[int, int] | None:
+    """(user_id, session_version) of a valid, unexpired token, else None. Tokens from before versioning count as version 0."""
     try:
         claims = jwt.decode(token, secret, algorithms=[_ALGORITHM], options={"require": ["exp", "sub", "typ"]})
     except jwt.PyJWTError:
@@ -45,9 +47,14 @@ def read_token(token: str, secret: str) -> int | None:
     if claims.get("typ") != _TOKEN_TYPE:
         return None
     try:
-        return int(claims["sub"])
+        return int(claims["sub"]), int(claims.get("ver", 0))
     except (TypeError, ValueError):
         return None
+
+
+def read_token(token: str, secret: str) -> int | None:
+    got = read_session(token, secret)
+    return got[0] if got else None
 
 
 def set_session_cookie(response: Response, settings: Settings, token: str) -> None:

@@ -1,13 +1,26 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
-import { Icon } from "./icons";
+import { Icon, PAGE_ICON } from "./icons";
+
+/** Module tag shown next to a menu section (the four modules of the Command Centre). */
+const MODULE_TAG: Record<string, string> = {
+  "Attendance Automation": "M1",
+  "Sales Attendance": "M2",
+  "Staff & Attendance": "M3",
+  "Payroll Management": "M4",
+};
+
+export function pagePath(page: NavPage): string {
+  return page.path ?? `/${page.slug}`;
+}
 
 function groupBySection(pages: NavPage[]): [string, NavPage[]][] {
   const groups = new Map<string, NavPage[]>();
   for (const page of pages) {
+    if (page.hidden) continue;
     const list = groups.get(page.section) ?? [];
     list.push(page);
     groups.set(page.section, list);
@@ -24,43 +37,58 @@ function initials(name: string): string {
     .join("");
 }
 
+/** The page the current URL belongs to: the longest matching path ("/sales/day" beats "/sales"). */
+export function currentPage(pages: NavPage[], pathname: string): NavPage | undefined {
+  return [...pages]
+    .sort((a, b) => pagePath(b).length - pagePath(a).length)
+    .find((p) => pathname === pagePath(p) || pathname.startsWith(`${pagePath(p)}/`));
+}
+
+/** One application shell for all four modules: APIS HR Command Centre. */
 export function Layout() {
   const { me, logout } = useAuth();
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
-  useEffect(() => setNavOpen(false), [location.pathname]);          // close the phone menu after choosing a page
+  useEffect(() => setNavOpen(false), [location.pathname]); // close the phone menu after choosing a page
+  const inSales = location.pathname.startsWith("/sales");
+  useEffect(() => {
+    // the browser tab shows the Field Sales icon inside Module 2
+    const link = document.getElementById("favicon") as HTMLLinkElement | null;
+    if (link) link.href = inSales ? "/favicon-fs.svg" : "/favicon-ho.svg";
+  }, [inSales]);
   if (!me) return null;
   const signInMode = me.auth_mode === "local";
-  const current = me.navigation.find((p) => location.pathname.startsWith(`/${p.slug}`));
+  const current = currentPage(me.navigation, location.pathname);
+  const roleText = (me.role_labels?.length ? me.role_labels : me.roles).join(" · ");
 
   return (
-    <div className={`shell${navOpen ? " nav-open" : ""}`}>
+    <div className={`shell${inSales ? " sales-module" : ""}${navOpen ? " nav-open" : ""}`}>
       <aside className="sidebar" aria-label="Main navigation">
-        <div className="sidebar-brand">
+        <Link to="/command-centre" className="sidebar-brand">
           <BrandMark />
           <div className="sidebar-brand-text">
-            <span className="sidebar-product">APIS HR Internal Portal</span>
+            <span className="sidebar-product">HR Command Centre</span>
             <span className="sidebar-company">APIS India Limited</span>
           </div>
-        </div>
+        </Link>
         <nav>
           {groupBySection(me.navigation).map(([section, pages]) => (
             <div className="nav-section" key={section}>
-              <div className="nav-section-title">{section}</div>
+              <div className="nav-section-title">
+                {MODULE_TAG[section] && <span className="nav-module">{MODULE_TAG[section]}</span>}
+                {section}
+              </div>
               {pages.map((page) => (
-                <NavLink key={page.slug} to={`/${page.slug}`} className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
-                  <Icon name={page.slug} />
+                <NavLink key={page.slug} to={pagePath(page)} end={page.slug === "sales"}
+                  className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
+                  <Icon name={PAGE_ICON[page.slug] ?? page.slug} />
                   <span>{page.title}</span>
-                  {!page.implemented && <span className="nav-phase">P{page.phase}</span>}
+                  {!page.implemented && <span className="nav-phase">Soon</span>}
                 </NavLink>
               ))}
             </div>
           ))}
         </nav>
-        <NavLink to="/modules" className="nav-link switch-module">
-          <Icon name="switch" />
-          <span>Switch module</span>
-        </NavLink>
         <div className="sidebar-footer">
           <span className="dot" aria-hidden="true" />
           {signInMode ? "Signed-in access" : "Local access · this PC only"}
@@ -74,24 +102,27 @@ export function Layout() {
             onClick={() => setNavOpen((v) => !v)}>
             <Icon name={navOpen ? "close" : "menu"} />
           </button>
-          <div className="crumbs">
-            {current && <span className="section">{current.section}</span>}
-            {current && <span className="sep" aria-hidden="true">/</span>}
-            <strong>{current?.title ?? "APIS HR Internal Portal"}</strong>
-          </div>
+          <nav className="crumbs" aria-label="Breadcrumb">
+            <span className="section">{current?.section ?? "Overview"}</span>
+            <span className="sep" aria-hidden="true">/</span>
+            <strong>{current?.title ?? "APIS HR Command Centre"}</strong>
+          </nav>
           <div className="topbar-right">
             {me.environment !== "production" && <span className="env-chip">{me.environment}</span>}
-            <div className="user-chip" title={me.roles.join(", ")}>
+            <div className="user-chip" title={roleText}>
               <span className="avatar" aria-hidden="true">{initials(me.display_name)}</span>
               <span className="user-chip-text">
                 <span className="user-name">{me.display_name}</span>
-                <span className="user-roles">{me.roles.map((r) => r.replace(/_/g, " ").toLowerCase()).join(" · ")}</span>
+                <span className="user-roles">{roleText}</span>
               </span>
             </div>
             {signInMode && (
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => void logout()}>
-                <Icon name="logout" className="btn-icon" /> Sign out
-              </button>
+              <>
+                <Link className="btn btn-ghost btn-small hide-sm" to="/account">Password</Link>
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => void logout()}>
+                  <Icon name="logout" className="btn-icon" /> Sign out
+                </button>
+              </>
             )}
           </div>
         </header>

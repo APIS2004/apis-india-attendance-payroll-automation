@@ -31,11 +31,12 @@ export function LoginPage() {
     <div className="splash">
       <form className="splash-card" onSubmit={onSubmit} aria-label="Sign in">
         <BrandMark size="lg" />
-        <h1>APIS HR Internal Portal</h1>
-        <p className="muted">APIS India Limited · Sign in to continue</p>
+        <h1>APIS HR Command Centre</h1>
+        <p className="muted splash-sub">Workforce Intelligence | Attendance Operations | HR Analytics</p>
+        <p className="muted small">APIS India Limited · Sign in to continue</p>
         {notice && <Notice>{notice}</Notice>}
         {error && <Notice kind="fail">{error}</Notice>}
-        <label htmlFor="username">Username</label>
+        <label htmlFor="username">User ID</label>
         <input id="username" autoComplete="username" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} required />
         <label htmlFor="password">Password</label>
         <div className="pw-wrap">

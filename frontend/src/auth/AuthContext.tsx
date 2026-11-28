@@ -15,6 +15,7 @@ interface AuthContextValue {
   notice: string | null;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   hasPermission: (permission: string) => boolean;
 }
 
@@ -71,6 +72,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNeedsSignIn(true);
   }, []);
 
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const profile = await api.post<Me>("/v1/auth/change-password", { current_password: currentPassword, new_password: newPassword });
+    setMe(profile);           // the server signed out other sessions and issued a new cookie for this one
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       me,
@@ -80,9 +86,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       notice,
       login,
       logout,
+      changePassword,
       hasPermission: (permission) => !!me?.permissions.includes(permission),
     }),
-    [me, loading, needsSignIn, unavailable, notice, login, logout],
+    [me, loading, needsSignIn, unavailable, notice, login, logout, changePassword],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

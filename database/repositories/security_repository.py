@@ -141,4 +141,5 @@ class SecurityRepository:
             roles=frozenset(role_codes),
             permissions=frozenset(perm_codes),
             departments=frozenset(depts),
+            must_change_password=bool(user.must_change_password),
         )

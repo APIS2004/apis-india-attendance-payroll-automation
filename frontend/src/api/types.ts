@@ -6,6 +6,8 @@ export interface NavPage {
   slug: string;
   implemented: boolean;
   phase: number | null;
+  path?: string | null;      // web route; default /<slug>
+  hidden?: boolean;          // routable but not in the menu
 }
 
 export interface Me {
@@ -20,6 +22,8 @@ export interface Me {
   app_name: string;
   idle_timeout_minutes: number;
   auth_mode: "none" | "local";
+  must_change_password?: boolean;
+  role_labels?: string[];
 }
 
 export type Status = "PRESENT" | "MISSING_PUNCH" | "ON_DUTY" | "HALF_DAY" | "LEAVE" | "ABSENT" | "WEEK_OFF" | "HOLIDAY" | "WFH" | "NOT_TRACKED";

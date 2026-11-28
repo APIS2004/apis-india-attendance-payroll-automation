@@ -1,0 +1,50 @@
+# Feature inventory — APIS HR Command Centre (phase P3, 2026-11-28)
+
+Status words: **WORKING** (implemented and covered by automated tests on synthetic data), **NEEDS VALIDATION** (works in
+tests; must still be checked with real APIS data on the server), **PARTIALLY WORKING**, **NOT IMPLEMENTED**, **OUT OF SCOPE**.
+No production data was available to this environment, so nothing is marked as validated against real data.
+
+## Mandatory user journeys
+
+| # | Journey | Status | Evidence / note |
+|---|---|---|---|
+| 1 | User login | WORKING | `tests/security/test_authentication.py`, `test_user_management.py`, frontend sign-in test |
+| 2 | Command Centre loads | WORKING | `tests/integration/test_command_centre.py`, frontend tests |
+| 3 | Employee search | WORKING | Staff directory (Module 3) search + code search, `StaffManagementPage.test.tsx`, `test_staff_management.py` |
+| 4 | Employee profile | WORKING | Module 3 profile, `test_staff_management.py` |
+| 5 | Attendance filtering | WORKING / NEEDS VALIDATION | Command Centre drill-down by status, flag, HOD; Module 3 attendance overview by date |
+| 6 | HOD-wise reporting | WORKING | Module 1 HOD scopes, Excel and emails (existing tests); Command Centre HOD-wise attendance and workforce |
+| 7 | Bizom 20447 upload | WORKING / NEEDS VALIDATION | named upload box, `test_sales.py`; column mapping to be re-checked with real files |
+| 8 | Bizom 4218 upload | WORKING / NEEDS VALIDATION | as above |
+| 9 | Bizom 6472 upload | WORKING / NEEDS VALIDATION | as above |
+| 10 | Three-file validation | PARTIALLY WORKING | a wrong file in a box is refused; missing reports are shown on the Command Centre and Module 2 health. **Decision D3 (a day with fewer than three reports is saved as incomplete and prepares no emails) is not implemented yet — phase P5** |
+| 11 | Sales employee matching to Pocket HRMS | NOT IMPLEMENTED | today Bizom codes match the field-sales staff list (unmatched are reported). Matching against Pocket HRMS category Sales with an exception queue is phase P5 |
+| 12 | Daily attendance processing | WORKING | `test_daily.py`, `test_jobs.py` |
+| 13 | Monthly report generation | WORKING | `test_jobs.py` |
+| 14 | Email preview | WORKING | `test_mail.py`, frontend approve-emails test |
+| 15 | Automatic data synchronisation | WORKING / NEEDS VALIDATION | `test_workforce_platform.py`; the scheduled task must be registered on the server (`register_pocket_sync.ps1`) |
+| 16 | Manual synchronisation | WORKING | Sync centre "Sync now" (shared lock, 409 when busy), frontend + backend tests |
+| 17 | Logout | WORKING | logout now also revokes the token on the server (`test_user_management.py`) |
+| 18 | Unauthorized access prevention | WORKING | 401 / 403 tests for every new endpoint; forced password change blocks all other APIs |
+| — | Module 4 future-ready state | WORKING | navigation, pending-configuration page, live data-readiness checks; no payroll figures |
+
+## Other capabilities in the brief
+
+| Capability | Status | Note |
+|---|---|---|
+| Unified shell, 8-section navigation, brand | WORKING | one sidebar for all modules; every existing URL kept |
+| Design system clean-up | WORKING | no gradients / glass / decorative animation; shared component styles |
+| Data Synchronisation Centre | WORKING | per-API status, last / next sync, counts, duration, last error, history |
+| Bootstrap `root` account with forced password change | WORKING | `APP_BOOTSTRAP_PASSWORD` in `.env`; policy enforced on the new password |
+| Sign-in rate limiting | WORKING | 10 failures / 10 min per client, plus per-account lockout |
+| User management (2–3 users) | WORKING | create, activate / deactivate, role, reset password, end sessions, last sign-in |
+| Workforce analytics (department / location / HOD / category / status) | WORKING | Command Centre, from Pocket HRMS |
+| Monthly attendance trend | WORKING | Head Office trend on the Command Centre; month-end reports in Module 1 |
+| HR attention list with source, rule, date and drill-down | WORKING | `command_centre/service.py: attention()` |
+| Data-quality checks (Pocket HRMS vs local masters) | WORKING | `workforce.conflicts()` |
+| HOD / Management data scoping (see only own department) | NOT IMPLEMENTED | the Management role currently sees all data read-only; needs a decision on how users map to HODs |
+| Global employee search in the top bar | NOT IMPLEMENTED | search exists in the Staff directory |
+| Notification centre | NOT IMPLEMENTED | the HR attention list plays this role |
+| Module 1 identity from the workforce service | NOT IMPLEMENTED | phase P6 (counting rules unchanged by design, D2) |
+| CDC / incremental sync | OUT OF SCOPE (not supported) | see `docs/pocket-hrms-integration/CDC_INVESTIGATION.md`; 15-minute fallback in place |
+| Payroll processing | OUT OF SCOPE | until APIS approves rules and data |

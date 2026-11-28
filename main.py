@@ -55,7 +55,13 @@ def cmd_init_db(_: argparse.Namespace) -> int:
     upgrade_to_head(engine)
     with session_scope(engine) as session:
         counts = SecurityRepository(session).sync_roles_and_permissions(settings.security)
+    with session_scope(engine) as session:
+        from security.bootstrap import ensure_bootstrap_admin
+        created = ensure_bootstrap_admin(session)
     print(f"Database ready. Access roles synced: {counts}")
+    if created:
+        print(f"First Administrator '{created}' created from APP_BOOTSTRAP_PASSWORD; the password must be changed at first "
+              "sign-in. Remove APP_BOOTSTRAP_PASSWORD from .env afterwards.")
     return 0
 
 
@@ -614,13 +620,21 @@ def cmd_demo(args: argparse.Namespace) -> int:
 
 
 def cmd_pocket_sync(args: argparse.Namespace) -> int:
-    from database.connection import create_db_engine
-    from integrations.pockethrms.autosync import run_pocket_hrms_auto_sync
+    """Scheduled Pocket HRMS sync (Task Scheduler, every 15 min): attendance 07:00-22:00 IST, employee master hourly.
+    Exit 0 = ok, 1 = a part failed, 2 = token not configured, 4 = another sync is running."""
+    from daily.jobs import JobLocked
+    from integrations.pockethrms.autosync import run_scheduled
 
-    settings = get_settings()
-    engine = create_db_engine(settings)
-    ok = run_pocket_hrms_auto_sync(engine)
-    return 0 if ok else 1
+    try:
+        r = run_scheduled(get_settings(), _engine(), force_employees=args.employees, force_attendance=args.attendance,
+                          actor=f"cli:{getpass.getuser()}" if (args.employees or args.attendance) else "scheduler")
+    except JobLocked as exc:
+        print(exc)
+        return 4
+    print(f"Pocket HRMS sync | employees: {r['employees']} | attendance: {r['attendance']}")
+    if "not_configured" in r.values():
+        return 2
+    return 1 if "FAILED" in r.values() else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -629,7 +643,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("check", help="validate configuration, storage and database").set_defaults(func=cmd_check)
     sub.add_parser("init-db", help="apply migrations and sync roles/permissions").set_defaults(func=cmd_init_db)
-    sub.add_parser("pocket-sync", help="run Pocket HRMS synchronization (employees + attendance)").set_defaults(func=cmd_pocket_sync)
+    ps = sub.add_parser("pocket-sync", help="Pocket HRMS sync (scheduled every 15 min): attendance by day, employee master hourly")
+    ps.add_argument("--employees", action="store_true", help="sync the employee master now, even if synced recently")
+    ps.add_argument("--attendance", action="store_true", help="sync attendance now, even outside 07:00-22:00 IST")
+    ps.set_defaults(func=cmd_pocket_sync)
 
     cu = sub.add_parser("create-user", help="create a local user")
     cu.add_argument("--username", required=True)

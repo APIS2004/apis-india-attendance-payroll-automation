@@ -1,104 +1,76 @@
-"""Automated background sync for Pocket HRMS (runs every 2 minutes)."""
+"""Scheduled Pocket HRMS synchronisation (decision D4, docs/architecture/PLATFORM_ASSESSMENT_AND_PLAN.md).
+
+Runs as a separate process from Windows Task Scheduler (`main.py pocket-sync`, task "APIS Pocket HRMS Sync", every 15
+minutes) - never inside the web app:
+  * attendance (yesterday + today) on every run between 07:00 and 22:00 IST;
+  * the employee master when the last successful master sync is older than EMPLOYEES_EVERY_MINUTES (hourly).
+One cross-process lock ("pocket_sync", shared with HR's "Sync now" buttons) guarantees two syncs never overlap.
+Failures are recorded in pocket_sync_run and picked up by `main.py monitor --alert`.
+"""
 
 from __future__ import annotations
 
 import logging
-import os
-import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
 
-from core.timeutils import today_ist
+from core.config import Settings
+from core.timeutils import IST, ensure_utc, now_utc
+from database.connection import session_scope
+from database.models.staff import PocketSyncRun
 from integrations.pockethrms.auth import AuthenticationManager
 from integrations.pockethrms.sync import sync_attendance, sync_employees
 
 log = logging.getLogger(__name__)
 
-_sync_lock = threading.Lock()
-_worker_thread: threading.Thread | None = None
-_stop_event = threading.Event()
+LOCK_NAME = "pocket_sync"
+EMPLOYEES_EVERY_MINUTES = 55          # task runs every 15 min; the master is refreshed about hourly
+ATTENDANCE_HOURS_IST = (7, 22)        # attendance is synced from 07:00 to 21:59 IST
 
 
-def run_pocket_hrms_auto_sync(engine) -> bool:
-    """Execute one synchronization cycle for employees and recent attendance."""
-    auth = AuthenticationManager()
-    if not auth.is_configured:
-        log.debug("Auto-sync skipped: POCKET_HRMS_AUTH_TOKEN is not configured")
-        return False
+def last_success(session, sync_type: str) -> datetime | None:
+    run = session.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == sync_type, PocketSyncRun.status == "SUCCESS")
+                         .order_by(PocketSyncRun.id.desc()))
+    return ensure_utc(run.finished_at) if run and run.finished_at else None
 
-    if not _sync_lock.acquire(blocking=False):
-        log.info("Auto-sync tick skipped: synchronization already in progress")
-        return False
 
+def run_scheduled(settings: Settings, engine, *, now: datetime | None = None, force_employees: bool = False,
+                  force_attendance: bool = False, actor: str = "scheduler") -> dict:
+    """One scheduled tick. Returns {"employees": status|"skipped"|..., "attendance": ...}. Raises daily.jobs.JobLocked
+    when another sync holds the lock."""
+    from daily.jobs import job_lock
+
+    if not AuthenticationManager().is_configured:
+        log.warning("pocket hrms sync skipped: POCKET_HRMS_AUTH_TOKEN is not configured")
+        return {"employees": "not_configured", "attendance": "not_configured"}
+    now = now or now_utc()
+    local = now.astimezone(IST)
+    out: dict[str, str] = {}
+    with job_lock(settings, LOCK_NAME):
+        with session_scope(engine) as s:
+            last = last_success(s, "EMPLOYEES")
+        due = force_employees or last is None or now - last >= timedelta(minutes=EMPLOYEES_EVERY_MINUTES)
+        if due:
+            out["employees"] = _guarded(engine, lambda s: sync_employees(s, actor=actor).status, "employee master")
+        else:
+            out["employees"] = "skipped (synced recently)"
+        if force_attendance or ATTENDANCE_HOURS_IST[0] <= local.hour < ATTENDANCE_HOURS_IST[1]:
+            today = local.date()
+            out["attendance"] = _guarded(engine, lambda s: sync_attendance(s, today - timedelta(days=1), today, actor=actor).status,
+                                         "attendance")
+        else:
+            out["attendance"] = "skipped (outside 07:00-22:00 IST)"
+    log.info("pocket hrms scheduled sync", extra=out)
+    return out
+
+
+def _guarded(engine, work, label: str) -> str:
+    """Run one sync in its own transaction. The sync functions record API failures themselves; anything unexpected is
+    logged by type only and reported as FAILED (the other part still runs)."""
     try:
-        today = today_ist()
-        yesterday = today - timedelta(days=1)
-        with Session(engine) as session:
-            try:
-                emp_outcome = sync_employees(session, actor="auto_sync")
-                session.commit()
-                log.info(
-                    "Auto-sync employee master: status=%s fetched=%d inserted=%d updated=%d",
-                    emp_outcome.status,
-                    emp_outcome.records_fetched,
-                    emp_outcome.records_inserted,
-                    emp_outcome.records_updated,
-                )
-            except Exception as e:
-                session.rollback()
-                log.warning("Auto-sync employee master failed: %s", e)
-
-            try:
-                att_outcome = sync_attendance(session, from_date=yesterday, to_date=today, actor="auto_sync")
-                session.commit()
-                log.info(
-                    "Auto-sync attendance (%s to %s): status=%s fetched=%d inserted=%d updated=%d",
-                    yesterday,
-                    today,
-                    att_outcome.status,
-                    att_outcome.records_fetched,
-                    att_outcome.records_inserted,
-                    att_outcome.records_updated,
-                )
-            except Exception as e:
-                session.rollback()
-                log.warning("Auto-sync attendance failed: %s", e)
-        return True
-    finally:
-        _sync_lock.release()
-
-
-def start_auto_sync_worker(engine, interval_seconds: int = 120) -> None:
-    """Start the daemon background thread that syncs every interval_seconds (default 120s / 2 min)."""
-    global _worker_thread
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        # Never run background thread during unit/integration tests
-        return
-
-    if _worker_thread is not None and _worker_thread.is_alive():
-        return
-
-    _stop_event.clear()
-
-    def _loop():
-        log.info("Pocket HRMS auto-sync worker started (interval: %d seconds)", interval_seconds)
-        # Run first sync 10 seconds after start so app finishes boot
-        if _stop_event.wait(10):
-            return
-        while not _stop_event.is_set():
-            try:
-                run_pocket_hrms_auto_sync(engine)
-            except Exception as e:
-                log.error("Unexpected error in Pocket HRMS auto-sync worker: %s", e)
-            if _stop_event.wait(interval_seconds):
-                break
-        log.info("Pocket HRMS auto-sync worker stopped")
-
-    _worker_thread = threading.Thread(target=_loop, daemon=True, name="pocket-hrms-autosync")
-    _worker_thread.start()
-
-
-def stop_auto_sync_worker() -> None:
-    """Signal the background worker to stop."""
-    _stop_event.set()
+        with session_scope(engine) as s:
+            return work(s)
+    except Exception as exc:  # noqa: BLE001 - boundary of a scheduled job
+        log.error("pocket hrms %s sync crashed", label, extra={"error": type(exc).__name__})
+        return "FAILED"

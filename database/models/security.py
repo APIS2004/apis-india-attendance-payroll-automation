@@ -27,6 +27,9 @@ class AppUser(Base):
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(UtcDateTime)
     last_login_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)   # bootstrap / admin reset
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)            # bump = revoke every token
+    password_changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc, onupdate=now_utc)
     created_by: Mapped[str | None] = mapped_column(String(100))
