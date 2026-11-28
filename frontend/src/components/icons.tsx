@@ -28,6 +28,8 @@ const PATHS: Record<string, string> = {
   users: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6zM12 11a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM8 16c.8-1.8 2.2-2.7 4-2.7s3.2.9 4 2.7",
   "audit-log": "M7 3h8l4 4v14H7zM15 3v4h4M10 12h6M10 16h6M10 8h2",
   "data-reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  analytics: "M3 17l5-5 4 4 8-8M15 8h5v5",
+  search: "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 100-7 3.5 3.5 0 000 7z",
   check: "M4 12l5 5L20 6",
   alert: "M12 3l10 18H2zM12 10v5M12 18h.01",

@@ -16,7 +16,7 @@ H = {CSRF_HEADER: "1"}
 VIEW_PAGES = {"command-centre", "home", "insights", "mail", "automation", "employees", "sales", "sales-day", "sales-mail",
               "sales-cases", "sales-calibration", "sales-photos", "sales-map", "sales-staff", "sales-routing", "sales-automation",
               "staff-management", "payroll", "sync-centre", "reports", "employee-report", "emails", "sales-report",
-              "sales-employee", "sales-emails", "data-reports"}
+              "sales-employee", "sales-emails", "data-reports", "analytics"}
 HR_PAGES = VIEW_PAGES | {"upload", "sales-upload"}
 ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "users", "audit-log", "database"}
 

@@ -41,6 +41,7 @@ Per API: status, last success, last attempt, next run, received / inserted / upd
 error, history; "Sync now" for authorised users (shares the scheduled job's lock).
 
 ## Reports & Analytics
+**Analytics & forecast** (`/analytics`, P9): trends, comparison with the previous period, weekday patterns, HOD heat-map, workforce movement and a labelled projection with its backtest error — `docs/analytics/ANALYTICS_AND_FORECAST.md`.
 Head Office attendance report (any range; HOD / department / team / manager / category / status), employee report, sales
 attendance and employee reports, email logs, **Data sync & quality** (sync report and every open data-quality item; Excel).
 
