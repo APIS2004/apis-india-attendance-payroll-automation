@@ -106,7 +106,7 @@ def test_security_headers(client):
 
 def test_docs_disabled_in_production_like_settings(settings, engine, tmp_path):
     prod_like = settings.model_copy(update={"app": settings.app.model_copy(update={"environment": "production"})})
-    with TestClient(create_app(prod_like, engine, frontend_dist=tmp_path)) as c:
+    with TestClient(create_app(prod_like, engine, frontend_dist=tmp_path), base_url="http://localhost") as c:
         assert c.get("/api/docs").status_code == 404
 
 
@@ -130,3 +130,43 @@ def test_spa_served_with_fallback_and_no_traversal(settings, engine, tmp_path):
         assert c.get("/assets/app.js").status_code == 200
         assert "TOP SECRET" not in c.get("/..%2Fsecret.txt").text
         assert c.get("/api/v1/nope").status_code == 404
+
+
+# ---------------------------------------------------------------- deployment health + Host check (DevOps phase B)
+def test_health_is_503_when_the_database_is_not_migrated(settings, tmp_path):
+    from database.connection import create_db_engine
+
+    fresh = create_db_engine(settings.model_copy(update={"database": settings.database.model_copy(update={"path": tmp_path / "empty.db"})}))
+    with TestClient(create_app(settings, fresh, frontend_dist=tmp_path / "no-dist")) as c:
+        r = c.get("/api/health")
+    assert r.status_code == 503 and r.json() == {"status": "not_ready"}
+
+
+def test_health_reports_the_deployed_version(settings, engine, tmp_path, monkeypatch):
+    import api.main as main_mod
+
+    info = tmp_path / "build-info.json"
+    info.write_text('{"commit": "0123456789abcdef0123", "deployed_at": "2026-11-28T10:00:00Z"}', encoding="utf-8")
+    monkeypatch.setattr(main_mod, "BUILD_INFO", info)
+    with TestClient(create_app(settings, engine, frontend_dist=tmp_path / "no-dist")) as c:
+        assert c.get("/api/health").json() == {"status": "ok", "version": "0123456789ab"}
+
+
+def test_no_login_mode_refuses_foreign_host_names(open_client):
+    """DNS rebinding: a page whose own name now points at 127.0.0.1 must not reach the no-login API."""
+    assert open_client.get("/api/v1/auth/me", headers={"host": "attacker.example:8001"}).status_code == 400
+    assert open_client.get("/api/v1/days", headers={"host": "evil.test"}).status_code == 400
+    for ok in ("127.0.0.1:8001", "localhost", "[::1]:8000"):
+        assert open_client.get("/api/v1/auth/me", headers={"host": ok}).status_code == 200, ok
+
+
+def test_sign_in_mode_checks_host_only_when_configured(settings, engine, tmp_path):
+    local = with_auth_mode(settings, "local")
+    with TestClient(create_app(local, engine, frontend_dist=tmp_path / "no-dist")) as c:      # not configured: unchanged
+        assert c.get("/api/health", headers={"host": "attendance.apis.local"}).status_code == 200
+    pinned = local.model_copy(update={"api": local.api.model_copy(update={"allowed_hosts": ("attendance.apis.local",)}),
+                                      "app": local.app.model_copy(update={"public_url": "https://hr.apis.example/portal"})})
+    with TestClient(create_app(pinned, engine, frontend_dist=tmp_path / "no-dist")) as c:
+        for ok in ("attendance.apis.local", "ATTENDANCE.apis.local:443", "hr.apis.example", "127.0.0.1:8000"):
+            assert c.get("/api/health", headers={"host": ok}).status_code == 200, ok
+        assert c.get("/api/health", headers={"host": "other.apis.local"}).status_code == 400

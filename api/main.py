@@ -10,8 +10,10 @@ no CORS is needed. For intranet integration, either
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +23,7 @@ from sqlalchemy import Engine
 
 from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router, staff as staff_router
 from api.sessions import resolve_secret
-from core.config import Settings, get_settings
+from core.config import LOOPBACK_HOSTS, Settings, get_settings
 from core.exceptions import AppError, AuthorizationError
 from core.logging_setup import configure_logging
 from core.paths import PROJECT_ROOT
@@ -33,6 +35,40 @@ API_PREFIX = "/api/v1"
 CSRF_HEADER = "X-APIS-Request"          # value must be "1"; forces a CORS preflight cross-origin
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+BUILD_INFO = PROJECT_ROOT / "build-info.json"   # written by the deploy script (deploy/scripts/sync_from_github.ps1); not in git
+TEST_CLIENT_HOST = "testserver"                  # host name of the test client (accepted only when APP_ENV=testing)
+
+
+def allowed_hosts(settings: Settings) -> frozenset[str] | None:
+    """Host names the app answers to, or None for no check.
+
+    No-login mode: loopback names only, always - a page that re-binds its own name to 127.0.0.1 (DNS rebinding) must
+    not reach the operator's API. Sign-in mode: only when api.allowed_hosts is configured (plus loopback and the host
+    of app.public_url, so local checks and email links keep working)."""
+    extra = {TEST_CLIENT_HOST} if settings.environment == "testing" else set()
+    if settings.auth.mode == "none":
+        return frozenset(LOOPBACK_HOSTS | extra)
+    if not settings.api.allowed_hosts:
+        return None
+    public = urlparse(settings.app.public_url or "").hostname
+    return frozenset(set(settings.api.allowed_hosts) | LOOPBACK_HOSTS | extra | ({public.lower()} if public else set()))
+
+
+def host_name(header: str) -> str:
+    """'example:8000' -> 'example', '[::1]:8000' -> '::1'."""
+    h = header.strip().lower()
+    if h.startswith("["):
+        return h[1:h.find("]")] if "]" in h else h
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+
+
+def build_version() -> str | None:
+    """Short commit SHA of the deployed build, when the deploy script recorded one."""
+    try:
+        commit = json.loads(BUILD_INFO.read_text(encoding="utf-8")).get("commit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return str(commit)[:12] if commit else None
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None, frontend_dist: Path | None = None) -> FastAPI:
@@ -50,6 +86,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_secret = resolve_secret(settings)
+    hosts = allowed_hosts(settings)
+    version = build_version()
 
     if settings.api.cors_origins:
         app.add_middleware(
@@ -63,6 +101,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
     @app.middleware("http")
     async def security_middleware(request: Request, call_next):
         path = request.url.path
+        if hosts is not None and host_name(request.headers.get("host", "")) not in hosts:
+            log.warning("request refused: unexpected Host header", extra={"path": path})
+            return JSONResponse({"detail": "Invalid host"}, status_code=status.HTTP_400_BAD_REQUEST)
         if path.startswith("/api/") and request.method in _UNSAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
             return JSONResponse({"detail": "Missing request header"}, status_code=status.HTTP_403_FORBIDDEN)
         response = await call_next(request)
@@ -90,11 +131,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
         return JSONResponse({"detail": "Request could not be completed"}, status_code=status.HTTP_400_BAD_REQUEST)
 
     @app.get("/api/health", tags=["meta"])
-    def liveness() -> dict:
-        """Unauthenticated liveness/readiness for monitoring. No internal detail."""
+    def liveness() -> JSONResponse:
+        """Unauthenticated liveness/readiness for monitoring and the deploy script. No internal detail.
+        200 {"status": "ok"} when the database is reachable and migrated, else 503 {"status": "not_ready"}.
+        "version" (short commit SHA) is added when the deploy script recorded the build."""
         db = check_database(engine, settings)
         ready = db.reachable and db.schema_revision is not None
-        return {"status": "ok" if ready else "not_ready"}
+        body = {"status": "ok" if ready else "not_ready"}
+        if version:
+            body["version"] = version
+        return JSONResponse(body, status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE)
 
     for router in (auth.router, overview_router.router, daily.router, mail_router.router, automation.router, database_router.router, reports_router.router, employees_router.router, settings_router.router, sales_router.router, staff_router.router):
         app.include_router(router, prefix=API_PREFIX)

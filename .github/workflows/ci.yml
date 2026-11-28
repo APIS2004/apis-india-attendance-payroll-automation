@@ -1,0 +1,192 @@
+# CI for the APIS HR Internal Portal (docs/devops/CI_PIPELINE.md).
+# Production note: the server deploys main only when every check run of the commit has passed
+# (deploy/scripts/sync_from_github.ps1), so a red CI on main blocks deployment by design.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+    tags: ["v*"]
+  schedule:
+    - cron: "17 3 * * 1"          # weekly dependency / secret re-scan (Mondays 08:47 IST)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: backend (Windows, Python 3.12)
+    runs-on: windows-latest           # production is Windows; one test relies on Windows file locking
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Dependency consistency
+        run: python -m pip check
+      - name: Source validation (every module compiles)
+        run: python -m compileall -q api core daily database ingestion monitoring sales security demo main.py
+      - name: Deployment scripts parse (Windows PowerShell 5.1, as on the server)
+        shell: powershell
+        run: |
+          $bad = 0
+          Get-ChildItem deploy\scripts\*.ps1 | ForEach-Object {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errs)
+            foreach ($e in $errs) { Write-Host "$($_.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $bad++ }
+          }
+          if ($bad) { throw "$bad PowerShell parse error(s)" }
+      - name: Unit and security tests
+        run: python -m pytest tests/unit tests/security -p no:cacheprovider --junitxml=reports/unit.xml
+      - name: Integration tests
+        run: python -m pytest tests/integration -p no:cacheprovider --junitxml=reports/integration.xml
+      - name: Migrations apply to an empty database
+        env:
+          APP_ENV: testing
+          DB_SQLITE_PATH: ${{ runner.temp }}\ci-migrate.db
+          APP_STORAGE_DIR: ${{ runner.temp }}\ci-storage
+          APP_LOG_DIR: ${{ runner.temp }}\ci-logs
+        run: python main.py init-db
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-test-reports
+          path: reports/
+          retention-days: 30
+
+  frontend:
+    name: frontend (type check, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install from the lockfile
+        run: npm ci --no-audit --no-fund
+      - name: Type check (strict)
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Production build
+        run: npx vite build
+      - name: Upload build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+          retention-days: 30
+
+  security:
+    name: security (dependencies, SAST, secrets)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read       # gitleaks-action lists the PR's commits through the API
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          fetch-depth: 0              # full history for the secret scan
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install scanners (CI only, not application dependencies)
+        run: python -m pip install pip-audit bandit
+      - name: Python dependency vulnerabilities
+        run: pip-audit -r requirements.txt --strict
+      - name: Python static analysis (medium and high severity fail the build)
+        run: bandit -q -r api core daily database ingestion monitoring sales security demo main.py -ll
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: "22"
+      - name: npm dependency vulnerabilities (high and critical fail the build)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Secret scan (full history)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+  smoke:
+    name: smoke (start the app with demo data)
+    needs: [backend, frontend]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: Build synthetic demo data, start the app, check health and the UI
+        shell: pwsh
+        run: |
+          python main.py demo --days 3
+          $py = (Get-Command python).Source
+          $p = Start-Process -FilePath $py -ArgumentList "main.py","serve","--demo","--port","8010" -PassThru `
+                 -RedirectStandardOutput smoke.out.log -RedirectStandardError smoke.err.log
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-RestMethod -Uri http://127.0.0.1:8010/api/health -TimeoutSec 3; if ($r.status -eq "ok") { $ok = $true; break } } catch {}
+          }
+          $ui = $false
+          if ($ok) { $ui = (Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:8010/).Content -match '<div id="root">' }
+          $days = if ($ok) { (Invoke-RestMethod -Uri http://127.0.0.1:8010/api/v1/days).Count } else { 0 }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "health=$ok ui=$ui demo_days=$days"
+          if (-not ($ok -and $ui -and $days -ge 1)) { Get-Content smoke.err.log -Tail 50; throw "Smoke test failed" }
+
+  package:
+    name: package (release archive)
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [backend, frontend, security, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: Build the release archive (tracked files + built UI + build-info.json)
+        run: |
+          printf '{"commit":"%s","ref":"%s","run_id":"%s","built_at":"%s"}\n' \
+            "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > build-info.json
+          git archive --format=tar HEAD -o release.tar
+          tar --append -f release.tar frontend/dist build-info.json
+          gzip -9 release.tar
+          sha256sum release.tar.gz > release.tar.gz.sha256
+          cat release.tar.gz.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ github.sha }}
+          path: |
+            release.tar.gz
+            release.tar.gz.sha256
+          retention-days: 90

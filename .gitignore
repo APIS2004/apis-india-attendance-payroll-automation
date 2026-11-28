@@ -12,6 +12,7 @@ htmlcov/
 .env.*
 !.env.example
 !deploy/env/.env.production.example
+!deploy/env/.env.staging.example
 *.pem
 *.pfx
 *.key
@@ -40,3 +41,6 @@ logs/**
 frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo
+
+# Written by the deploy script on the server
+build-info.json

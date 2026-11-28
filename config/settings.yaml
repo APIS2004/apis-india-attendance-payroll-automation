@@ -88,6 +88,7 @@ api:
   cors_origins: []
   frame_ancestors: ["'self'"]
   serve_frontend: true
+  allowed_hosts: []                 # e.g. [attendance.apis.local]; checked against the Host header (override: API_ALLOWED_HOSTS)
 
 auth:
   # none  -> no login page; localhost only, never production (enforced).
