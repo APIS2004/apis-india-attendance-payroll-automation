@@ -291,7 +291,8 @@ export function HistoryImportCard() {
     <Card title="Location history (optional)">
       <form onSubmit={submit} className="sales-upload">
         <p className="muted">Bizom's multi-day <b>AttendanceReport</b> export (Emp Id, For Date, Attendance Time, IMEI, Location). It teaches the app each
-          person's usual start point and adds the phone used, for the "same phone as another person" check. The phone number (IMEI) is stored only as a scrambled code.</p>
+          person's usual start point and the phone used, for the "same phone as another person" check. The phone's device identifier (IMEI) is
+          stored only as a keyed code that cannot be turned back into the IMEI; phone numbers are never stored.</p>
         <label className={`fs-box fs-box-single${file ? " on" : ""}`}>
           <span className="fs-head"><span className="fs-id">History</span><strong>AttendanceReport (multi-day)</strong></span>
           <input className="fs-input" type="file" accept=".csv,.xlsx" aria-label="Bizom AttendanceReport history file"

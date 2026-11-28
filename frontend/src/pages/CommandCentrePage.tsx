@@ -34,7 +34,7 @@ const MODULE_KIND: Record<ModuleState["status"], BadgeKind> = { ok: "ok", warn: 
 const MODULE_WORD: Record<ModuleState["status"], string> = { ok: "Healthy", warn: "Attention", fail: "Action needed", pending: "Pending configuration" };
 const CONFLICT_LABEL: Record<string, string> = {
   NOT_IN_POCKET: "Not in Pocket HRMS", STATUS: "Status differs", NAME: "Name differs", DEPARTMENT: "Department differs",
-  DUPLICATE_CODE: "Duplicate code", MISSING_FROM_POCKET: "No longer in Pocket HRMS",
+  DUPLICATE_CODE: "Duplicate code", MISSING_FROM_POCKET: "No longer in Pocket HRMS", HOD: "HOD differs",
 };
 
 export function when(iso: string | null | undefined): string {

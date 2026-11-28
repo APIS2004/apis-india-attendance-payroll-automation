@@ -1,7 +1,7 @@
 """Location checks for Field Sales ("needs checking", never "fraud"): store the day's points, work out the warning signs,
 serve the day map and the case reviews.
 
-Stored for 6 months (Settings: keep_months), then deleted by `purge`: attendance / day-end points, every call with its
+Stored for keep_months (Sales settings; default 12), then deleted by `purge`: attendance / day-end points, every call with its
 location, attendance photo links and the phone as a scrambled code. Outlets (business data) are kept.
 
 Warning signs are shown in the app; they go into emails only once Settings > geo_in_emails is switched on.

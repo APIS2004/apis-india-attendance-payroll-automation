@@ -147,7 +147,8 @@ def sales_summary(s: Session) -> dict:
     sm = json.loads(up.summary)
     c = sm.get("counts", {})
     files = [{"report_id": rid, "name": label, "uploaded": bool(getattr(up, col))} for rid, col, label in BIZOM_REPORTS]
-    pm = sm.get("pocket_match") or {}
+    from sales import pocket_match
+    pm = pocket_match.for_upload(s, up.upload_id)                          # live: agrees with the Sync Centre
     out["latest"] = {"date": up.report_date.isoformat(), "people": up.people, "attendance_pct": sm.get("attendance_pct"),
                      "pocket_match": {"available": bool(pm.get("available")), "matched": pm.get("matched", 0),
                                       "unmatched": pm.get("unmatched", 0), "counts": pm.get("counts", {})},
@@ -276,6 +277,7 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
             "Not marked in Bizom, or marked absent without a leave reason", sl["date"], f"/sales/day?date={sl['date']}")
     labels = {"NOT_IN_POCKET": "Employees in a local master but not in Pocket HRMS", "STATUS": "Status differs from Pocket HRMS",
               "NAME": "Name differs from Pocket HRMS", "DEPARTMENT": "Department differs from Pocket HRMS",
+              "HOD": "HOD differs between the routing master and Pocket HRMS",
               "DUPLICATE_CODE": "Duplicate employee codes in Pocket HRMS", "MISSING_FROM_POCKET": "No longer returned by Pocket HRMS"}
     for kind, n in conflicts.items():
         add(f"conflict_{kind.lower()}", labels.get(kind, kind), n, "fail" if kind in ("DUPLICATE_CODE", "STATUS") else "warn",

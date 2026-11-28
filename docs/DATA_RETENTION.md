@@ -1,0 +1,47 @@
+# Data retention matrix (verified against the code, 2026-11-28)
+
+Written in answer to the review finding "six-month / twelve-month retention contradiction". The cause was two screens
+quoting a fixed "6 months" while the setting (`keep_months`, Sales settings) had been raised to **12** on 22-Nov-2026.
+Both screens now read the configured value (`GET /api/v1/sales/retention`); nothing else quotes a number.
+
+**What still needs APIS:** HR / legal approval of the periods below (they are the current settings, not an approved policy).
+
+## Module 2 — field sales (Bizom)
+
+| Data | Why | Where | Who can see | Kept | How it is deleted |
+|---|---|---|---|---|---|
+| Attendance and day-end locations (lat / lng) | location checks, usual start point | `sales_location` | HR, HODs (own team) | `keep_months` (12) | `sales.geo.purge`, run after every Bizom upload |
+| Call points (time, distance, lat / lng) | outlet-visit checks, day map | `sales_call` | as above | `keep_months` | same purge |
+| Attendance selfie **links** (URL on Bizom's server) | selfie checks | `sales_employee_day.photo_url` | as above | `keep_months` | same purge sets the link to empty |
+| Selfie **fingerprints** and image checks (hash, size, faces, brightness, camera time) | "same photo" / quality checks | `sales_photo`, `sales_photo_pair` | as above | `keep_months` | same purge (pairs removed with their photos since this fix) |
+| Phone **device code** — a keyed hash of the IMEI (device identifier), not reversible | "same phone as another person" | `sales_device` | as above | `keep_months` | same purge |
+| Per-person day status, warning signs, risk score, reviews | attendance reports, review history | `sales_employee_day`, `sales_day_score`, `sales_case` | HR / HODs | kept (attendance history) | not deleted automatically |
+| Outlet register (outlet name, beat, fixed outlet location) | day map | `sales_outlet` | HR | kept (business data, no personal data) | — |
+| **Never stored** | | | | | |
+| Phone numbers (`Phone No`), outlet mobile numbers | not read by the parser | — | — | — | — |
+| Raw IMEI | only its keyed hash | — | — | — | — |
+| Selfie images | only links + fingerprints | — | — | — | — |
+| Uploaded Bizom files | read in memory; only the file **name** is stored. Inbox files are deleted after a complete day | — | — | — | — |
+
+## Other modules
+
+| Data | Kept | Deletion |
+|---|---|---|
+| Module 1 daily rows (`employee_day`) and stored upload files | current + previous month (`jobs.keep_months` = 2), then archived to the month-end Excel | guarded cleanup (`main.py cleanup --month … --confirm`) after the archive and a backup exist |
+| Module 1 month-end summary and archive | kept | — |
+| Pocket HRMS employees and punches | kept (`missing_since` instead of deleting) | — |
+| Pocket HRMS change history (`pocket_change`) | kept | — |
+| Pocket HRMS sync run log | 30 days | `prune_run_log` after each sync |
+| Database backups | 30 days (`backup_keep_days`) | backup job prunes older copies |
+| Audit log | kept | — |
+
+## Important consequence
+
+A database backup is a copy of everything at that moment, so location / device / selfie data can survive in a backup for
+up to **30 days after** it was purged from the live database. If APIS's policy needs a hard limit, set
+`keep_months` 1 month shorter than the limit or shorten `backup_keep_days`.
+
+## Verification
+
+`tests/integration/test_sales_geo.py` (purge of locations, calls, device codes, links), `tests/integration/test_review_findings.py`
+(retention value everywhere; photo pairs purged with their photos).

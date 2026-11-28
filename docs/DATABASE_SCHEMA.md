@@ -2,7 +2,7 @@
 
 Generated from the SQLAlchemy models (`database/models/`) on 2026-11-28 — it reflects the code, not a guess. One SQLite database
 (WAL mode); schema changes only through Alembic migrations (`database/migrations/versions/`, 22 migrations, latest `0022_user_session_controls`).
-All migrations added in this programme (0021, 0022) are additive. Every table below lives in the application schema.
+All migrations added in this programme (0021, 0022) are additive. The Database page lists 36 tables: these 35 plus `alembic_version` (migration bookkeeping). Every table below lives in the application schema.
 
 Identity rule everywhere: the employee code, trimmed and upper-cased. Pocket HRMS (`pocket_employee`) is the authoritative
 employee master; `employee` (Module 1 routing master) and `sales_employee` (Module 2 staff list) hold only routing data that

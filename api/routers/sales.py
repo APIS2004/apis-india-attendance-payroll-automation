@@ -50,6 +50,8 @@ def _checks(db: Session, d: date) -> list[dict]:
 
 def _day(db: Session, up) -> dict:
     s = json.loads(up.summary)
+    from sales import pocket_match
+    s["pocket_match"] = pocket_match.for_upload(db, up.upload_id)        # live, consistent with the Sync Centre
     rows = service.rows_for(db, up.upload_id)
     view = report.build_view(rows, s, "hr", "HR", up.report_date)
     return {"report_date": up.report_date.isoformat(), "people": up.people, "summary": s,
@@ -152,8 +154,8 @@ def pocket_exceptions(report_date: date, fmt: str = Query("json", alias="format"
     """The day's Bizom people that do not match the Pocket HRMS employee master, with the reason (exception queue)."""
     up = _upload_or_404(db, report_date)
     s = json.loads(up.summary)
-    pm = s.get("pocket_match") or {"available": False, "note": "Uploaded before Pocket HRMS matching existed - upload the day again to check.",
-                                   "counts": {}, "exceptions": []}
+    from sales import pocket_match
+    pm = pocket_match.for_upload(db, up.upload_id)                         # live (same as the day page and Command Centre)
     if fmt == "csv":
         from core.safecsv import to_csv
         body = to_csv(["Date", "Employee code", "Reason", "Explanation", "Name in Bizom", "Name in Pocket HRMS", "Pocket HRMS status",
@@ -376,6 +378,17 @@ def staff_restore(code: str, principal: Principal = Depends(require(Perm.MANAGE_
 
 
 # ---------------------------------------------------------------- settings
+@router.get("/retention")
+def retention(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """What Module 2 keeps and for how long - the one value every screen quotes (review finding 2026-11-28: the upload
+    page said 6 months while the setting said 12). Deleted by sales.geo.purge after every Bizom upload."""
+    months = get_rules(db).keep_months
+    return {"keep_months": months, "deleted_after_months": months,
+            "kept_for_that_period": ["attendance and day-end locations", "call points", "attendance selfie links",
+                                     "selfie fingerprints and image checks", "phone device codes (keyed hash of the IMEI)"],
+            "never_stored": ["phone numbers", "outlet mobile numbers", "raw IMEI", "selfie images"]}
+
+
 @router.get("/settings")
 def get_settings_(_: Principal = Depends(require(Perm.MANAGE_SETTINGS)), db: Session = Depends(get_db)) -> dict:
     return {"rules": get_rules(db).model_dump(), "email": get_email(db).model_dump()}

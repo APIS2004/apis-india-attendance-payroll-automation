@@ -70,3 +70,13 @@ def match_people(session: Session, people: list[tuple[str, str]]) -> dict:
     return {"available": True, "counts": dict(counts), "matched": counts[MATCHED],
             "unmatched": sum(v for k, v in counts.items() if k not in (MATCHED, NAME_DIFFERS)),
             "exceptions": sorted(exceptions, key=lambda e: (e["reason"], e["code"]))}
+
+
+def for_upload(session: Session, upload_id: int) -> dict:
+    """The day's people matched against Pocket HRMS **as it is now** (review finding 2026-11-28: a day uploaded before
+    the first sync kept saying "not synchronised" for ever). Every screen, export and the Command Centre use this, so
+    they all agree with the Sync Centre; the summary stored at upload stays as the historical snapshot."""
+    from database.models.sales import SalesEmployeeDay
+
+    rows = session.execute(select(SalesEmployeeDay.code, SalesEmployeeDay.name).where(SalesEmployeeDay.upload_id == upload_id))
+    return match_people(session, [(c, n) for c, n in rows])
