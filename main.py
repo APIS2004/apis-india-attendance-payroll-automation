@@ -613,12 +613,23 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pocket_sync(args: argparse.Namespace) -> int:
+    from database.connection import create_db_engine
+    from integrations.pockethrms.autosync import run_pocket_hrms_auto_sync
+
+    settings = get_settings()
+    engine = create_db_engine(settings)
+    ok = run_pocket_hrms_auto_sync(engine)
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="APIS HR Portal administration")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("check", help="validate configuration, storage and database").set_defaults(func=cmd_check)
     sub.add_parser("init-db", help="apply migrations and sync roles/permissions").set_defaults(func=cmd_init_db)
+    sub.add_parser("pocket-sync", help="run Pocket HRMS synchronization (employees + attendance)").set_defaults(func=cmd_pocket_sync)
 
     cu = sub.add_parser("create-user", help="create a local user")
     cu.add_argument("--username", required=True)

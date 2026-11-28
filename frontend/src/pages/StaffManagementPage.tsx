@@ -1,16 +1,13 @@
-import { useMemo, useState } from "react";
-import { api } from "../api/client";
-import { useAction, useApi, withQuery } from "../api/useApi";
+import { useEffect, useMemo, useState } from "react";
+import { useApi, withQuery } from "../api/useApi";
 import type {
   StaffAttendanceOverviewResponse,
   StaffAttendanceRow,
   StaffBreakdownItem,
   StaffDashboardResponse,
   StaffEmployeeProfile,
-  StaffSyncResult,
 } from "../api/types";
-import { useAuth } from "../auth/AuthContext";
-import { ActionMessages, Badge, Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, Toolbar } from "../components/ui";
+import { Badge, Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, Toolbar } from "../components/ui";
 import { formatDate, formatDateTime } from "../format";
 
 type Tab = "directory" | "attendance" | "sync";
@@ -178,22 +175,18 @@ function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) 
 }
 
 export function StaffManagementPage() {
-  const { hasPermission } = useAuth();
-  const canSync = hasPermission("MANAGE_EMPLOYEES");
   const [tab, setTab] = useState<Tab>("directory");
   const [f, setF] = useState<DirectoryFilters>(DEFAULT_FILTERS);
   const [breakdownKey, setBreakdownKey] = useState<BreakdownKey>("department");
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
-  // Sync & attendance date controls
+  // Attendance date controls
   const [attFrom, setAttFrom] = useState(yesterdayIso());
   const [attTo, setAttTo] = useState(yesterdayIso());
   const [attQuery, setAttQuery] = useState("");
   const [attDept, setAttDept] = useState("");
   const [attLoc, setAttLoc] = useState("");
   const [attPunch, setAttPunch] = useState("");
-  const [syncNotice, setSyncNotice] = useState<{ kind: "ok" | "fail" | "warn"; text: string } | null>(null);
-  const syncAct = useAction();
 
   const dashUrl = withQuery("/v1/staff/dashboard", {
     q: f.q,
@@ -221,6 +214,17 @@ export function StaffManagementPage() {
     : null;
   const att = useApi<StaffAttendanceOverviewResponse>(attUrl);
 
+  // Auto-refresh data every 2 minutes to reflect background syncs
+  useEffect(() => {
+    const timer = setInterval(() => {
+      dash.reload();
+      if (tab === "attendance") {
+        att.reload();
+      }
+    }, 120_000);
+    return () => clearInterval(timer);
+  }, [dash, att, tab]);
+
   const setFilter = (patch: Partial<DirectoryFilters>) => setF((prev) => ({ ...prev, ...patch, page: 1 }));
 
   function toggleSort(col: string) {
@@ -230,47 +234,6 @@ export function StaffManagementPage() {
       sort_dir: prev.sort_by === col && prev.sort_dir === "asc" ? "desc" : "asc",
       page: 1,
     }));
-  }
-
-  async function runSync(mode: "full" | "employees" | "attendance") {
-    setSyncNotice(null);
-    if (mode === "full") {
-      const r = await syncAct.run(() => api.post<StaffSyncResult>("/v1/staff/sync", { from_date: attFrom, to_date: attTo }));
-      if (!r) return;
-      if (r.status === "SUCCESS" && r.employee_sync && r.attendance_sync) {
-        setSyncNotice({
-          kind: "ok",
-          text: `Pocket HRMS synced: ${r.employee_sync.records_fetched} employees (${r.employee_sync.records_inserted} added, ${r.employee_sync.records_updated} updated) and ${r.attendance_sync.records_fetched} attendance rows (${attFrom} to ${attTo}).`,
-        });
-      } else {
-        const err = r.employee_sync?.error_message || r.attendance_sync?.error_message || "Sync failed.";
-        setSyncNotice({ kind: "fail", text: err });
-      }
-    } else if (mode === "employees") {
-      const r = await syncAct.run(() => api.post<StaffSyncResult>("/v1/staff/sync/employees"));
-      if (!r) return;
-      if (r.status === "SUCCESS") {
-        setSyncNotice({
-          kind: "ok",
-          text: `Employee Master synced: ${r.records_fetched} fetched · ${r.records_inserted} added · ${r.records_updated} updated · ${r.records_unchanged} unchanged${r.duplicates_skipped ? ` · ${r.duplicates_skipped} duplicate code skipped` : ""}.`,
-        });
-      } else {
-        setSyncNotice({ kind: "fail", text: r.error_message || "Employee sync failed." });
-      }
-    } else {
-      const r = await syncAct.run(() => api.post<StaffSyncResult>("/v1/staff/sync/attendance", { from_date: attFrom, to_date: attTo }));
-      if (!r) return;
-      if (r.status === "SUCCESS") {
-        setSyncNotice({
-          kind: "ok",
-          text: `Attendance synced (${attFrom} to ${attTo}): ${r.records_fetched} fetched · ${r.records_inserted} added · ${r.records_updated} updated${r.unmatched_count ? ` · ${r.unmatched_count} unmatched` : ""}.`,
-        });
-      } else {
-        setSyncNotice({ kind: "fail", text: r.error_message || "Attendance sync failed." });
-      }
-    }
-    dash.reload();
-    att.reload();
   }
 
   const breakdowns: Record<BreakdownKey, StaffBreakdownItem[]> = useMemo(() => ({
@@ -291,24 +254,14 @@ export function StaffManagementPage() {
         title="Staff & Employee Management"
         subtitle="Centralized Pocket HRMS employee directory, organization KPIs, profile view, and attendance telemetry."
         actions={
-          canSync && (
-            <>
-              <button type="button" className="btn btn-primary btn-inline" disabled={syncAct.busy} onClick={() => void runSync("full")}>
-                {syncAct.busy ? "Syncing…" : "Sync Pocket HRMS"}
-              </button>
-              <button type="button" className="btn btn-ghost btn-inline" disabled={syncAct.busy} onClick={() => void runSync("employees")}>
-                Sync Employees
-              </button>
-              <button type="button" className="btn btn-ghost btn-inline" disabled={syncAct.busy} onClick={() => void runSync("attendance")}>
-                Sync Attendance
-              </button>
-            </>
-          )
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <Badge kind="ok">Auto-sync: Every 2 min</Badge>
+          </div>
         }
       />
 
       <Toolbar>
-        <Field label="Sync / Attendance from">
+        <Field label="Attendance from">
           <input type="date" value={attFrom} onChange={(e) => setAttFrom(e.target.value)} />
         </Field>
         <Field label="To">
@@ -323,11 +276,9 @@ export function StaffManagementPage() {
         </div>
       </Toolbar>
 
-      <ActionMessages error={syncAct.error} message={null} />
-      {syncNotice && <Notice kind={syncNotice.kind}>{syncNotice.text}</Notice>}
       {data.kpis.total_employees === 0 && (
         <Notice kind="info">
-          No synchronized Pocket HRMS employees yet. {canSync ? "Click “Sync Pocket HRMS” above to retrieve employees and attendance." : "Ask an HR administrator to run the initial Pocket HRMS sync."}
+          No synchronized Pocket HRMS employees yet. Background synchronization runs automatically every 2 minutes.
         </Notice>
       )}
 
