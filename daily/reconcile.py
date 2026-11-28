@@ -18,6 +18,14 @@ Punches (the file's first / last punch vs the Pocket HRMS attendance API for the
   ONLY_IN_API          the API has a punch, the file has none
   NOT_IN_API           the person is in the file but has no API record for that day
 
+Day status (phase P11: the day vs Pocket HRMS Get Attendance for the same date):
+  a cross-tab of Module 1 status x Pocket HRMS Status (and x application type) - the evidence HR needs to approve how
+  Pocket HRMS values map to Module 1's counting rules; no mapping is assumed here. Per-person items, factual only:
+  SHIFT_DIFFERS              the file's shift name differs from Pocket HRMS's planned shift
+  APPLICATION_ONLY_IN_POCKET Pocket HRMS shows a leave / OD / WFH application; the day's files show none
+  APPLICATION_ONLY_IN_FILE   the day's files show leave, on-duty or a permission; Pocket HRMS shows no application
+  NOT_IN_DAY_STATUS          no Pocket HRMS day-status record for this person on this day
+
 Data-quality items only: never labelled as misconduct. If Pocket HRMS has no data for the comparison, the section says so.
 """
 
@@ -30,7 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from database.models.daily import DayUpload, EmployeeDay
-from database.models.staff import PocketAttendance, PocketEmployee
+from database.models.staff import PocketAttendance, PocketDayStatus, PocketEmployee
 import workforce
 
 IDENTITY_REASON = {
@@ -133,10 +141,60 @@ def punches(session: Session, up: DayUpload, rows: list[EmployeeDay]) -> dict:
             "api_only_codes": only_api, "api_only": len(only_api)}
 
 
+DAY_REASON = {
+    "SHIFT_DIFFERS": "Shift in the file differs from the planned shift in Pocket HRMS",
+    "APPLICATION_ONLY_IN_POCKET": "Pocket HRMS shows an application (leave / OD / WFH); the day's files show none",
+    "APPLICATION_ONLY_IN_FILE": "The day's files show leave, on-duty or a permission; Pocket HRMS shows no application",
+    "NOT_IN_DAY_STATUS": "No Pocket HRMS day-status record for this person on this day",
+}
+NO_RECORD = "(no record)"
+
+
+def day_status(session: Session, up: DayUpload, rows: list[EmployeeDay]) -> dict:
+    api = {workforce.norm_code(d.employee_code): d for d in session.scalars(
+        select(PocketDayStatus).where(PocketDayStatus.attendance_date == up.report_date))}
+    if not api:
+        return {"available": False, "note": f"No Pocket HRMS day status synchronised for {up.report_date:%d-%b-%Y} - check skipped.",
+                "counts": {}, "checked": 0, "items": [], "status_matrix": [], "application_matrix": []}
+    items, counts = [], Counter()
+    status_m, app_m = Counter(), Counter()
+    for r in rows:
+        code = workforce.norm_code(r.employee_code)
+        d = api.get(code)
+        status_m[(r.status, d.status or "(blank)" if d else NO_RECORD)] += 1
+        file_app = r.leave_type or r.on_duty or r.permission
+        if d is None:
+            app_m[(r.status, NO_RECORD, "")] += 1
+            kinds = ["NOT_IN_DAY_STATUS"]
+        else:
+            app_m[(r.status, d.apply_type or "(none)", d.apply_status or "")] += 1
+            kinds = []
+            if _norm(r.shift_name) and _norm(d.planned_shift) and _norm(r.shift_name) != _norm(d.planned_shift):
+                kinds.append("SHIFT_DIFFERS")
+            if d.apply_type and not file_app:
+                kinds.append("APPLICATION_ONLY_IN_POCKET")
+            elif file_app and not d.apply_type:
+                kinds.append("APPLICATION_ONLY_IN_FILE")
+        for kind in kinds:
+            counts[kind] += 1
+            items.append({"code": code, "name": r.employee_name or "", "kind": kind, "explanation": DAY_REASON[kind],
+                          "status": r.status, "pocket_status": d.status if d else None,
+                          "file_shift": r.shift_name, "pocket_shift": (d.planned_shift + (f" ({d.shift_time})" if d.shift_time else ""))
+                          if d and d.planned_shift else None,
+                          "file_application": ", ".join(x for x in (r.leave_type, r.on_duty, r.permission) if x) or None,
+                          "pocket_application": " ".join(x for x in (d.apply_type, d.apply_status) if x) or None if d else None})
+    seen = {workforce.norm_code(r.employee_code) for r in rows}
+    return {"available": True, "checked": len(rows), "counts": dict(counts),
+            "items": sorted(items, key=lambda i: (i["kind"], i["code"])), "api_only": sum(1 for c in api if c not in seen),
+            "status_matrix": [{"module1": a, "pocket": b, "count": n} for (a, b), n in sorted(status_m.items(), key=lambda x: -x[1])],
+            "application_matrix": [{"module1": a, "apply_type": b, "apply_status": c, "count": n}
+                                   for (a, b, c), n in sorted(app_m.items(), key=lambda x: -x[1])]}
+
+
 def reconcile_day(session: Session, up: DayUpload) -> dict:
     rows = list(session.scalars(select(EmployeeDay).where(EmployeeDay.upload_id == up.upload_id).order_by(EmployeeDay.employee_code)))
     return {"date": up.report_date.isoformat(), "employees": len(rows), "identity": identity(session, rows),
-            "punches": punches(session, up, rows)}
+            "punches": punches(session, up, rows), "day_status": day_status(session, up, rows)}
 
 
 CSV_HEAD = ["Date", "Check", "Employee code", "Name", "Kind", "Explanation", "In the file", "In Pocket HRMS"]
@@ -150,4 +208,8 @@ def csv_rows(rec: dict) -> list[list]:
         f = f"{i['file_in'] or '-'} / {i['file_out'] or '-'}"
         a = "" if i["api_in"] is None and i["api_out"] is None and i["kind"] == "NOT_IN_API" else f"{i['api_in'] or '-'} / {i['api_out'] or '-'}"
         out.append([rec["date"], "Punches", i["code"], i["name"], i["kind"], i["explanation"], f, a])
+    for i in rec.get("day_status", {}).get("items", []):
+        f = i["file_shift"] if i["kind"] == "SHIFT_DIFFERS" else i["file_application"] or i["status"]
+        a = i["pocket_shift"] if i["kind"] == "SHIFT_DIFFERS" else i["pocket_application"] or i["pocket_status"] or ""
+        out.append([rec["date"], "Day status", i["code"], i["name"], i["kind"], i["explanation"], f or "", a or ""])
     return out

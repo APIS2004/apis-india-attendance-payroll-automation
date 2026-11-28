@@ -1,10 +1,10 @@
-"""Centralized HTTP client for Pocket HRMS read-only Employee Master & Attendance APIs."""
+"""Centralized HTTP client for the read-only Pocket HRMS APIs: Employee Master, Attendance (punches), Get Attendance (day\nstatus), Get Holidays and Get Punch Status."""
 
 from __future__ import annotations
 
 import logging
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -18,12 +18,18 @@ from integrations.pockethrms.errors import (
     PocketHRMSServerError,
     PocketHRMSTimeoutError,
 )
+from integrations.pockethrms import daystatus
 from integrations.pockethrms.validator import AttendanceBatch, EmployeeBatch, ResponseValidator
 
 log = logging.getLogger("integrations.pockethrms")
 
 EMPLOYEE_MASTER_URL = "https://api.pockethrms.com/api/EmployeeMaster/GetEmployeeMasterfiltered"
 ATTENDANCE_URL = "https://api.pockethrms.com/api/EmployeeMaster/GetAttendanceAPI"
+# Phase P11 (vendor reference "Pocket HRMS Attendance APIs - Reference", 25-Nov-2026)
+DAY_STATUS_URL = "https://api.pockethrms.com/api/EmployeeMaster/GetAttendance"
+HOLIDAYS_URL = "https://api.pockethrms.com/api/EmployeeMaster/GetHolidays"
+PUNCH_STATUS_URL = "https://api.pockethrms.com/api/EmployeeMaster/GetPunchStatus"
+MAX_RANGE_DAYS = 30                  # GetAttendance / GetAttendanceAPI: "Range up to 30 days"
 
 # Verified non-sensitive EmployeeFields supported by APIS India Limited's Pocket HRMS tenant.
 DEFAULT_EMPLOYEE_FIELDS: tuple[str, ...] = (
@@ -88,6 +94,54 @@ class AttendanceAPI:
         return self._client.validator.validate_attendance(rows)
 
 
+class DayStatusAPI:
+    """GetAttendance: one row per employee per day with status, planned shift, punches and any applied leave / OD / WFH.
+    Ranges longer than 30 days are fetched in 30-day calls."""
+
+    def __init__(self, client: "PocketHRMSClient") -> None:
+        self._client = client
+
+    def fetch(self, from_date: date, to_date: date, employee_code: str | None = None) -> daystatus.DayStatusBatch:
+        if to_date < from_date:
+            raise ValueError("to_date must not be before from_date.")
+        rows: list = []
+        start = from_date
+        while start <= to_date:
+            end = min(to_date, start + timedelta(days=MAX_RANGE_DAYS - 1))
+            params = {"FromDate": start.isoformat(), "ToDate": end.isoformat()}
+            if employee_code:
+                params["Employeecode"] = employee_code.strip().upper()
+            payload = self._client._get_json(DAY_STATUS_URL, params=params, endpoint_name="Get Attendance API")
+            rows += daystatus.unwrap_list(payload, endpoint_name="Get Attendance API")
+            start = end + timedelta(days=1)
+        return daystatus.validate_day_status(rows)
+
+
+class HolidaysAPI:
+    def __init__(self, client: "PocketHRMSClient") -> None:
+        self._client = client
+
+    def fetch(self, year: int, location: str | None = None) -> tuple[list[daystatus.HolidayRecord], int, int]:
+        """Returns (holidays, rows received, rows skipped)."""
+        params = {"year": str(year)}
+        if location:
+            params["location"] = location
+        payload = self._client._get_json(HOLIDAYS_URL, params=params, endpoint_name="Get Holidays API")
+        rows = daystatus.unwrap_list(payload, endpoint_name="Get Holidays API")
+        records, skipped = daystatus.validate_holidays(rows)
+        return records, len(rows), skipped
+
+
+class PunchStatusAPI:
+    def __init__(self, client: "PocketHRMSClient") -> None:
+        self._client = client
+
+    def fetch(self, employee_code: str) -> bool:
+        payload = self._client._get_json(PUNCH_STATUS_URL, params={"Employeecode": employee_code.strip().upper()},
+                                         endpoint_name="Get Punch Status API")
+        return daystatus.parse_punch_status(payload)
+
+
 class PocketHRMSClient:
     """Reusable Pocket HRMS API client with timeouts, retries, validation, and secret-safe errors."""
 
@@ -110,6 +164,9 @@ class PocketHRMSClient:
         self.transport = transport
         self.employees = EmployeeMasterAPI(self)
         self.attendance = AttendanceAPI(self)
+        self.day_status = DayStatusAPI(self)
+        self.holidays = HolidaysAPI(self)
+        self.punch_status = PunchStatusAPI(self)
 
     def _safe_message(self, response: httpx.Response) -> str:
         try:

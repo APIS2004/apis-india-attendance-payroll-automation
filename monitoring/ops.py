@@ -232,6 +232,11 @@ def check_pocket_hrms(engine: Engine, now=None) -> Result:
             problems.append(f"{t.lower()} last synced {age:.0f} h ago")
         elif age > limit and (t == "EMPLOYEES" or 8 <= ist_hour < 22):
             warnings.append(f"{t.lower()} last synced {age:.1f} h ago")
+    with session_scope(engine) as s:          # phase P11 endpoints: warnings only (nothing depends on them yet)
+        for t in ("DAY_STATUS", "HOLIDAYS"):
+            r = s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t).order_by(PocketSyncRun.id.desc()))
+            if r is not None and r.status == "FAILED":
+                warnings.append(f"last {t.lower().replace('_', ' ')} sync failed ({r.error_kind or 'error'})")
     if problems:
         return Result("Pocket HRMS", Status.FAIL, "; ".join(problems + warnings))
     if warnings:

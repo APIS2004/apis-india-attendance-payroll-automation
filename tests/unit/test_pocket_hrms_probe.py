@@ -70,3 +70,23 @@ def test_invalid_json_is_reported_not_crashed():
     out: list[str] = []
     probe.summarize(b"<html>error</html>", out)
     assert "NOT valid JSON" in out[0] and "error" not in out[0]
+
+
+def test_values_option_shows_only_category_fields_and_status_remarks(monkeypatch):
+    monkeypatch.setitem(probe.VALUES, "on", True)
+    monkeypatch.setitem(probe.VALUES, "all", False)
+    text = run([{"EmployeeCode": "ho0218", "ReportingManagerName": "Pradeep Kumar", "Status": "Half Day Present", "ApplyType": "OD - FH",
+                 "Remarks": "Approved"},
+                {"EmployeeCode": "ho0219", "ReportingManagerName": "Pradeep Kumar", "Status": "Absent", "ApplyType": "-",
+                 "Remarks": "went to the doctor at 4"}])
+    assert "Half Day Present" in text and "OD - FH" in text and "'Approved': 1" in text and "(other text)" in text
+    for secret in ("Pradeep", "doctor", "ho0218"):
+        assert secret not in text, secret
+
+
+def test_new_endpoints_and_only_safe_headers(capsys):
+    assert {"day-status", "holidays", "punch-status", "employee-sp", "employee-config"} <= set(probe.ENDPOINTS)
+    import pytest
+    with pytest.raises(SystemExit):
+        probe.main(["employee-sp", "--header", "Authorization=x"])
+    assert "--header must be" in capsys.readouterr().err

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { api } from "../api/client";
 import { useApi, withQuery } from "../api/useApi";
 import type {
   StaffAttendanceOverviewResponse,
@@ -64,6 +65,33 @@ function PunchBadge({ state }: { state: string }) {
   return <Badge kind="info">No punch</Badge>;
 }
 
+interface PunchStatus { code: string; available: boolean; punched_in?: boolean; reason?: string; checked_at?: string }
+
+/** Live "is the person punched in now?" from Pocket HRMS Get Punch Status. Asked only when HR clicks; never stored. */
+function LivePunch({ code }: { code: string }) {
+  const [state, setState] = useState<PunchStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function check() {
+    setBusy(true);
+    try {
+      setState(await api.get<PunchStatus>(`/v1/staff/employees/${encodeURIComponent(code)}/punch-status`));
+    } catch {
+      setState({ code, available: false, reason: "The check could not be completed." });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <p className="small" aria-live="polite">
+      <strong>Punched in now:</strong>{" "}
+      {state?.available ? <><Badge kind={state.punched_in ? "ok" : "info"}>{state.punched_in ? "yes" : "no"}</Badge>
+        <span className="muted"> checked {formatDateTime(state.checked_at ?? "")}</span></>
+        : state ? <span className="muted">{state.reason}</span> : null}{" "}
+      <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void check()}>{busy ? "Checking…" : "Check live"}</button>
+    </p>
+  );
+}
+
 function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) {
   const [fromDate, setFromDate] = useState(daysAgoIso(13));
   const [toDate, setToDate] = useState(todayIso());
@@ -118,10 +146,21 @@ function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) 
                 {profile.data.reporting_structure.reporting_manager_source === "local_routing_master" && (
                   <span className="muted"> (from local HR routing master)</span>
                 )}
+                {profile.data.reporting_structure.reporting_manager_source === "pocket_hrms" && (
+                  <span className="muted"> (Pocket HRMS)</span>
+                )}
               </p>
               {!profile.data.reporting_structure.reporting_manager && (
-                <p className="muted small">Reporting manager is not supplied by the Pocket HRMS Employee Master API.</p>
+                <p className="muted small">No reporting manager yet: Pocket HRMS sends it with the day status.</p>
               )}
+              {profile.data.day_status && (
+                <p className="small"><strong>Pocket HRMS day status ({formatDate(profile.data.day_status.date)}):</strong>{" "}
+                  {valOrDash(profile.data.day_status.status)}
+                  {profile.data.day_status.planned_shift && ` · ${profile.data.day_status.planned_shift}${profile.data.day_status.shift_time ? ` (${profile.data.day_status.shift_time})` : ""}`}
+                  {profile.data.day_status.apply_type && ` · ${profile.data.day_status.apply_type}${profile.data.day_status.apply_status ? ` ${profile.data.day_status.apply_status.toLowerCase()}` : ""}`}
+                </p>
+              )}
+              <LivePunch code={profile.data.employee_info.code} />
               <p className="muted small">Last synced: {formatDateTime(profile.data.employment_info.synced_at)}</p>
             </div>
           </div>
@@ -460,7 +499,8 @@ export function StaffManagementPage() {
                           <td>{e.hod_name ? e.hod_name : e.routing_hod
                             ? <span title="Not in Pocket HRMS - from the Module 1 routing master">{e.routing_hod} <span className="muted small">(routing master)</span></span>
                             : "—"}</td>
-                          <td>{valOrDash(e.reporting_manager)}</td>
+                          <td>{e.reporting_manager ? <>{e.reporting_manager}{e.reporting_manager_source === "local_routing_master" &&
+                            <span className="muted small"> (routing master)</span>}</> : "—"}</td>
                           <td>{valOrDash(e.location)}</td>
                           <td>
                             <Badge kind={e.is_active ? "ok" : "warn"}>{e.emp_status}</Badge>

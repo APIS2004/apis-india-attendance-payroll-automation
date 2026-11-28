@@ -13,6 +13,7 @@ from api.deps import get_db, get_settings, require
 from core.config import Settings
 from integrations.pockethrms.auth import AuthenticationManager
 from integrations.pockethrms.autosync import LOCK_NAME
+from integrations.pockethrms.daysync import sync_day_status, sync_holidays
 from integrations.pockethrms.sync import (
     get_attendance_overview,
     get_dashboard_and_directory,
@@ -211,6 +212,7 @@ def staff_sync_all(
             if emp_out.status == "SUCCESS"
             else None
         )
+        day_out = sync_day_status(db, start_d, end_d, principal.username) if emp_out.status == "SUCCESS" else None
     record_activity(
         db,
         "POCKET_SYNC_FULL",
@@ -221,5 +223,66 @@ def staff_sync_all(
     return {
         "employee_sync": emp_out.to_dict(),
         "attendance_sync": att_out.to_dict() if att_out else None,
+        "day_status_sync": day_out.to_dict() if day_out else None,          # P11: reported, does not decide "status"
         "status": "SUCCESS" if (emp_out.status == "SUCCESS" and att_out and att_out.status == "SUCCESS") else "FAILED",
     }
+
+
+@router.post("/sync/day-status")
+def staff_sync_day_status(
+    body: SyncAttendanceIn = SyncAttendanceIn(),
+    principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Pocket HRMS Get Attendance (day status, shift, applications) for a date range (default yesterday IST)."""
+    end_d = body.to_date or _default_att_date()
+    start_d = body.from_date or end_d
+    if end_d < start_d:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "to_date must not be before from_date.")
+    if (end_d - start_d).days > 92:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose at most 93 days at a time.")
+    with _exclusive(settings):
+        outcome = sync_day_status(db, start_d, end_d, principal.username, employee_code=body.employee_code)
+    record_activity(db, "POCKET_SYNC_DAY_STATUS", outcome.status, username=principal.username,
+                    detail={"from": start_d.isoformat(), "to": end_d.isoformat(), "fetched": outcome.records_fetched})
+    return outcome.to_dict()
+
+
+class SyncHolidaysIn(BaseModel):
+    year: int | None = None
+
+
+@router.post("/sync/holidays")
+def staff_sync_holidays(
+    body: SyncHolidaysIn = SyncHolidaysIn(),
+    principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> dict:
+    if body.year is not None and not 2000 <= body.year <= 2100:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Year must be between 2000 and 2100.")
+    with _exclusive(settings):
+        outcome = sync_holidays(db, body.year, principal.username)
+    record_activity(db, "POCKET_SYNC_HOLIDAYS", outcome.status, username=principal.username, detail={"year": body.year})
+    return outcome.to_dict()
+
+
+@router.get("/employees/{code}/punch-status")
+def staff_punch_status(code: str, _: Principal = Depends(require(Perm.VIEW_INSIGHTS))) -> dict:
+    """Live from Pocket HRMS Get Punch Status: is the person punched in right now? Not stored. A failure is reported as
+    unavailable with the error kind only (never the token or the raw response)."""
+    from integrations.pockethrms.client import PocketHRMSClient
+    from integrations.pockethrms.errors import PocketHRMSError
+
+    code = code.strip().upper()
+    if not code or len(code) > 50:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid employee code.")
+    if not AuthenticationManager().is_configured:
+        return {"code": code, "available": False, "reason": "Pocket HRMS token is not configured on this server."}
+    try:
+        punched_in = PocketHRMSClient(max_retries=0).punch_status.fetch(code)
+    except PocketHRMSError as exc:
+        return {"code": code, "available": False, "reason": f"Pocket HRMS did not answer ({exc.kind})."}
+    return {"code": code, "available": True, "punched_in": punched_in,
+            "checked_at": datetime.now(_IST).isoformat(timespec="seconds")}

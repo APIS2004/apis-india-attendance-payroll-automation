@@ -478,13 +478,36 @@ def _routing_managers_by_code(session: Session) -> dict[str, str]:
     return {c.upper(): rm for c, rm in rows if rm}
 
 
+POCKET_RM, ROUTING_RM = "pocket_hrms", "local_routing_master"
+
+
+def _pocket_managers_by_code(session: Session, days: int = 45) -> dict[str, str]:
+    """Reporting manager from Pocket HRMS Get Attendance (phase P11): the latest day-status record of each person within
+    the last `days` days that names one."""
+    from database.models.staff import PocketDayStatus
+
+    since = today_ist() - timedelta(days=days)
+    rows = session.execute(select(PocketDayStatus.employee_code, PocketDayStatus.reporting_manager_name, PocketDayStatus.reporting_manager_code)
+                           .where(PocketDayStatus.attendance_date >= since, PocketDayStatus.reporting_manager_name.is_not(None))
+                           .order_by(PocketDayStatus.attendance_date)).all()
+    return {c.upper(): f"{n} ({rc})" if rc else n for c, n, rc in rows}
+
+
+def _managers(session: Session) -> tuple[dict[str, str], dict[str, str]]:
+    """(code -> reporting manager, code -> source): Pocket HRMS first, then the Module 1 routing master."""
+    pocket, routing = _pocket_managers_by_code(session), _routing_managers_by_code(session)
+    names = {**routing, **pocket}
+    return names, {c: POCKET_RM if c in pocket else ROUTING_RM for c in names}
+
+
 def _routing_hods_by_code(session: Session) -> dict[str, str]:
     """HOD from the Module 1 routing master (local routing metadata - never written into the Pocket HRMS record)."""
     rows = session.execute(select(RoutingEmployee.code, RoutingEmployee.hod_name)).all()
     return {c.upper(): h for c, h in rows if h}
 
 
-def _employee_to_dict(emp: PocketEmployee, routing_managers: dict[str, str], routing_hods: dict[str, str] | None = None) -> dict[str, Any]:
+def _employee_to_dict(emp: PocketEmployee, routing_managers: dict[str, str], routing_hods: dict[str, str] | None = None,
+                      rm_sources: dict[str, str] | None = None) -> dict[str, Any]:
     return {
         "code": emp.code,
         "name": emp.name,
@@ -501,6 +524,7 @@ def _employee_to_dict(emp: PocketEmployee, routing_managers: dict[str, str], rou
         "hod_name": emp.hod_name,
         "routing_hod": (routing_hods or {}).get(emp.code),           # Module 1 routing master, shown with its source
         "reporting_manager": routing_managers.get(emp.code),
+        "reporting_manager_source": (rm_sources or {}).get(emp.code),
         "emp_status": emp.emp_status,
         "is_active": emp.is_active,
         "date_of_joining": emp.date_of_joining.isoformat() if emp.date_of_joining else None,
@@ -526,7 +550,7 @@ def get_dashboard_and_directory(
     token_configured: bool = False,
 ) -> dict[str, Any]:
     all_rows = list(session.scalars(select(PocketEmployee).order_by(PocketEmployee.code)))
-    routing_managers = _routing_managers_by_code(session)
+    routing_managers, rm_sources = _managers(session)
 
     total = len(all_rows)
     active = sum(1 for e in all_rows if e.is_active)
@@ -608,7 +632,7 @@ def get_dashboard_and_directory(
     page = max(1, min(page, total_pages))
     start = (page - 1) * page_size
     routing_hods = _routing_hods_by_code(session)
-    items = [_employee_to_dict(e, routing_managers, routing_hods) for e in filtered[start : start + page_size]]
+    items = [_employee_to_dict(e, routing_managers, routing_hods, rm_sources) for e in filtered[start : start + page_size]]
 
     return {
         "kpis": kpis,
@@ -679,7 +703,7 @@ def get_employee_profile(
     if emp is None:
         raise LookupError(f"Employee {norm!r} not found in Pocket HRMS directory.")
 
-    routing_managers = _routing_managers_by_code(session)
+    routing_managers, rm_sources = _managers(session)
     rm = routing_managers.get(emp.code)
     att_rows = list(
         session.scalars(
@@ -738,8 +762,9 @@ def get_employee_profile(
         "reporting_structure": {
             "hod_name": emp.hod_name,
             "reporting_manager": rm,
-            "reporting_manager_source": "local_routing_master" if rm else None,
+            "reporting_manager_source": rm_sources.get(emp.code) if rm else None,
         },
+        "day_status": _latest_day_status(session, norm),
         "attendance_overview": {
             "from_date": from_date.isoformat(),
             "to_date": to_date.isoformat(),
@@ -757,6 +782,20 @@ def get_employee_profile(
             ],
         },
     }
+
+
+def _latest_day_status(session: Session, code: str) -> dict[str, Any] | None:
+    """The person's latest Pocket HRMS day status (Get Attendance), shown on the profile as Pocket HRMS reports it."""
+    from database.models.staff import PocketDayStatus
+
+    d = session.scalar(select(PocketDayStatus).where(PocketDayStatus.employee_code == code)
+                       .order_by(desc(PocketDayStatus.attendance_date)).limit(1))
+    if d is None:
+        return None
+    return {"date": d.attendance_date.isoformat(), "status": d.status, "planned_shift": d.planned_shift, "shift_time": d.shift_time,
+            "in_time": d.in_time, "out_time": d.out_time, "total_working_hrs": d.total_working_hrs, "apply_type": d.apply_type,
+            "apply_status": d.apply_status, "accepted_manager": d.accepted_manager_name,
+            "accepted_date": d.accepted_date.isoformat() if d.accepted_date else None, "synced_at": d.synced_at.isoformat()}
 
 
 def get_attendance_overview(

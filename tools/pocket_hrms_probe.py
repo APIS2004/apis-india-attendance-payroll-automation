@@ -10,6 +10,20 @@ Usage (Windows, from any folder; the app's own Python works):
   python pocket_hrms_probe.py --env-file ...\\.env employee --auth none      # what a missing token looks like
   python pocket_hrms_probe.py --env-file ...\\.env employee --auth invalid   # what a wrong token looks like
 
+Phase P11 endpoints (vendor reference "Pocket HRMS Attendance APIs - Reference", 25-Nov-2026):
+  python pocket_hrms_probe.py --env-file ...\\.env day-status --param FromDate=2026-11-24 --param ToDate=2026-11-25 --values
+  python pocket_hrms_probe.py --env-file ...\\.env holidays --param year=2026 --values
+  python pocket_hrms_probe.py --env-file ...\\.env holidays-simple
+  python pocket_hrms_probe.py --env-file ...\\.env punch-status --param Employeecode=<one code>
+  python pocket_hrms_probe.py --env-file ...\\.env leave --param Employeecode=<one code>
+  python pocket_hrms_probe.py --env-file ...\\.env employee-sp --header EmployeeFields=CODE,DEPARTMENT,CATEGORY,ShiftList --header Take=5
+  python pocket_hrms_probe.py --env-file ...\\.env employee-config --values
+
+--values also prints the distinct values (with counts) of category-like fields that hold no personal data: Status,
+ApplyType, PlannedShift, PlannedShiftTime, location, isOptional, and Remarks only when it is an application-status word
+(Approved, Pending, ...; any other remark is counted as "other text", never shown). For employee-config every value is
+printed (it describes the company's field set, not people).
+
 Only GET requests are made. The token is read from POCKET_HRMS_AUTH_TOKEN (environment variable or --env-file) and sent
 as the header "Authorization: <token>".
 """
@@ -28,7 +42,14 @@ import urllib.request
 from collections import Counter
 
 BASE = "https://api.pockethrms.com/api/EmployeeMaster/"
-ENDPOINTS = {"employee": "GetEmployeeMasterfiltered", "attendance": "GetAttendanceAPI"}
+ENDPOINTS = {"employee": "GetEmployeeMasterfiltered", "attendance": "GetAttendanceAPI",
+             # phase P11
+             "day-status": "GetAttendance", "holidays": "GetHolidays", "holidays-simple": "GetHolidayAPI",
+             "punch-status": "GetPunchStatus", "leave": "GetLeaveData", "employee-sp": "GetEmployeeMasterSP",
+             "employee-config": "GetEmployeeConfig"}
+VALUE_FIELDS = {"status", "applytype", "plannedshift", "plannedshifttime", "location", "isoptional", "daytype", "type"}
+STATUS_WORDS = {"approved", "pending", "applied", "rejected", "cancelled", "canceled", "withdrawn", "partially approved"}
+SAFE_HEADERS = {"employeefields", "take", "offset", "empstatus", "modifieddate", "filterparams"}
 TOKEN_VAR = "POCKET_HRMS_AUTH_TOKEN"
 INVALID_TOKEN = "invalid-token-for-probe"
 MAX_BYTES = 200 * 1024 * 1024
@@ -63,6 +84,21 @@ def type_name(v) -> str:
     return type(v).__name__
 
 
+VALUES: dict = {"on": False, "all": False}
+
+
+def value_lines(name: str, values: list, indent: str) -> list[str]:
+    """Distinct values of a category-like field (see --values). Never called for names, codes or free text."""
+    low = name.lower()
+    if VALUES["all"] or low in VALUE_FIELDS:
+        c = Counter(str(v) for v in values)
+        return [f"{indent}  values: {dict(c.most_common(40))}" + (" (more not shown)" if len(c) > 40 else "")]
+    if low == "remarks":
+        c = Counter(str(v).strip() if str(v).strip().casefold() in STATUS_WORDS else "(other text)" for v in values)
+        return [f"{indent}  values: {dict(c)}"]
+    return []
+
+
 def summarize_records(records: list, out: list[str], indent: str = "  ") -> None:
     """Field-by-field structure of a list of JSON objects. Values are never printed."""
     dicts = [r for r in records if isinstance(r, dict)]
@@ -90,6 +126,8 @@ def summarize_records(records: list, out: list[str], indent: str = "  ") -> None
         if strings and distinct <= 12 and all(len(s) <= 20 and _SAFE_SHAPE.match(s) is None for s in strings):
             line += " (few distinct text values - category-like; values not shown)"
         out.append(line)
+        if VALUES["on"]:
+            out.extend(value_lines(name, [v for v in present if not isinstance(v, (dict, list))], indent))
         nested = [v for v in present if isinstance(v, (dict, list))]
         if nested and isinstance(nested[0], dict):
             out.append(f"{indent}  {name} is an object with keys: {sorted(nested[0].keys())}")
@@ -104,6 +142,9 @@ def summarize(body: bytes, out: list[str]) -> None:
         out.append(f"body is NOT valid JSON ({type(exc).__name__}); first bytes shape: {shape(body[:60].decode('latin-1'))!r}")
         return
     out.append(f"top-level JSON type: {type(data).__name__}")
+    if isinstance(data, (bool, int, float)) or data is None:
+        out.append(f"value: {data!r}")                         # e.g. Get Punch Status true / false
+        return
     if isinstance(data, list):
         summarize_records(data, out)
         return
@@ -132,6 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("endpoint", choices=sorted(ENDPOINTS))
     ap.add_argument("--env-file", help="path to the app's .env holding POCKET_HRMS_AUTH_TOKEN")
     ap.add_argument("--param", action="append", default=[], help="query parameter name=value (repeatable)")
+    ap.add_argument("--header", action="append", default=[], help="request header name=value (EmployeeFields, Take, OffSet, "
+                    "EmpStatus, ModifiedDate, FilterParams only)")
+    ap.add_argument("--values", action="store_true", help="also print distinct values of category-like fields (no personal data)")
     ap.add_argument("--auth", choices=("token", "none", "invalid"), default="token")
     ap.add_argument("--timeout", type=int, default=120)
     args = ap.parse_args(argv)
@@ -141,8 +185,15 @@ def main(argv: list[str] | None = None) -> int:
         if "=" not in p:
             ap.error(f"--param needs name=value: {p}")
         params.append(tuple(p.split("=", 1)))
+    VALUES["on"], VALUES["all"] = args.values, args.values and args.endpoint == "employee-config"
+    extra = {}
+    for h in args.header:
+        if "=" not in h or h.split("=", 1)[0].strip().lower() not in SAFE_HEADERS:
+            ap.error(f"--header must be name=value with one of {sorted(SAFE_HEADERS)}: {h}")
+        k, v = h.split("=", 1)
+        extra[k.strip()] = v.strip()
     url = BASE + ENDPOINTS[args.endpoint] + (("?" + urllib.parse.urlencode(params)) if params else "")
-    headers = {"Accept": "application/json", "User-Agent": "apis-hr-portal-probe/1.0"}
+    headers = {"Accept": "application/json", "User-Agent": "apis-hr-portal-probe/1.0", **extra}
     if args.auth == "token":
         token = read_token(args.env_file)
         if not token:
@@ -156,7 +207,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         auth_note = "no Authorization header"
 
-    out = [f"GET {BASE}{ENDPOINTS[args.endpoint]}", f"query parameters: {[k for k, _ in params] or 'none'}", f"auth: {auth_note}"]
+    out = [f"GET {BASE}{ENDPOINTS[args.endpoint]}", f"query parameters: {[k for k, _ in params] or 'none'}",
+           f"extra headers: {sorted(extra) or 'none'}", f"auth: {auth_note}"]
     if urllib.parse.urlparse(url).scheme != "https" or not url.startswith(BASE):     # fixed Pocket HRMS https base only
         raise SystemExit("refusing to call a non-Pocket HRMS URL")
     req = urllib.request.Request(url, headers=headers, method="GET")

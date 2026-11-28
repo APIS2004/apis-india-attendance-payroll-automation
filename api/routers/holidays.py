@@ -76,3 +76,29 @@ def fix(year: int, body: FixIn, principal: Principal = Depends(require(Perm.MANA
     from sales import calendar
     applied = calendar.apply_year(db, year, principal.username)
     return {**_summary(cal, str(year)), "field_sales": applied}
+
+
+@router.get("/pocket")
+def pocket_holidays(year: int | None = None, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """Pocket HRMS Get Holidays (phase P11), by location, compared with HR's list (Head Office page). Read-only: HR's list
+    stays the one Module 1 and Module 2 use; differences are shown for HR to correct one side or the other."""
+    from sqlalchemy import select
+
+    from core.timeutils import today_ist
+    from database.models.staff import PocketHoliday
+
+    year = year or today_ist().year
+    rows = list(db.scalars(select(PocketHoliday).where(PocketHoliday.year == year).order_by(PocketHoliday.holiday_date)))
+    cal = holiday_list.years(db).get(str(year))
+    ho = {h["date"]: h["name"] for h in _summary(cal, str(year))["head_office"]} if cal else {}
+    locations: dict[str, list[dict]] = {}
+    for h in rows:
+        locations.setdefault(h.location, []).append({"date": h.holiday_date.isoformat(), "name": h.name, "optional": h.is_optional,
+                                                     "missing_since": h.missing_since.isoformat() if h.missing_since else None})
+    out = []
+    for loc, hs in sorted(locations.items()):
+        current = {h["date"] for h in hs if not h["missing_since"] and not h["optional"]}
+        out.append({"location": loc, "holidays": hs,
+                    "only_in_pocket": sorted(current - set(ho)) if ho else [],
+                    "only_in_hr_list": sorted(set(ho) - current) if ho else []})
+    return {"year": year, "synced": bool(rows), "hr_list_uploaded": bool(cal), "head_office_list": len(ho), "locations": out}

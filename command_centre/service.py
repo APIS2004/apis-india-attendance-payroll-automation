@@ -163,7 +163,7 @@ def _run_dict(r: PocketSyncRun | None) -> dict | None:
     if r is None:
         return None
     secs = (ensure_utc(r.finished_at) - ensure_utc(r.started_at)).total_seconds() if r.finished_at and r.started_at else None
-    return {"id": r.id, "status": r.status, "started_at": _iso(r.started_at), "finished_at": _iso(r.finished_at),
+    return {"id": r.id, "sync_type": r.sync_type, "status": r.status, "started_at": _iso(r.started_at), "finished_at": _iso(r.finished_at),
             "seconds": round(secs, 1) if secs is not None else None, "fetched": r.records_fetched, "inserted": r.records_inserted,
             "updated": r.records_updated, "unchanged": r.records_unchanged,
             "rejected": r.partial_skipped + r.duplicates_skipped, "unmatched": r.unmatched_count,
@@ -173,15 +173,17 @@ def _run_dict(r: PocketSyncRun | None) -> dict | None:
 
 
 def sync_status(s: Session, token_configured: bool) -> dict:
-    from integrations.pockethrms.autosync import EMPLOYEES_EVERY_MINUTES
+    from integrations.pockethrms.autosync import EMPLOYEES_EVERY_MINUTES, HOLIDAYS_EVERY_MINUTES
 
     out: dict = {"token_configured": token_configured, "schedule": f"every {SYNC_EVERY_MINUTES} min (Task Scheduler)", "apis": {}}
-    for t, label, every in (("EMPLOYEES", "Employee Master API", EMPLOYEES_EVERY_MINUTES), ("ATTENDANCE", "Attendance API", SYNC_EVERY_MINUTES)):
+    for t, label, every in (("EMPLOYEES", "Employee Master API", EMPLOYEES_EVERY_MINUTES), ("ATTENDANCE", "Attendance API", SYNC_EVERY_MINUTES),
+                            ("DAY_STATUS", "Get Attendance API (day status)", SYNC_EVERY_MINUTES),
+                            ("HOLIDAYS", "Get Holidays API", HOLIDAYS_EVERY_MINUTES)):
         last = s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t).order_by(PocketSyncRun.id.desc()))
         ok = s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t, PocketSyncRun.status == "SUCCESS")
                       .order_by(PocketSyncRun.id.desc()))
         base = ensure_utc(ok.finished_at) if ok and ok.finished_at else None
-        out["apis"][t.lower()] = {"label": label, "last_run": _run_dict(last), "last_success": _run_dict(ok),
+        out["apis"][t.lower()] = {"label": label, "core": t in ("EMPLOYEES", "ATTENDANCE"), "last_run": _run_dict(last), "last_success": _run_dict(ok),
                                   "next_due": _iso(base + timedelta(minutes=every)) if base else None,
                                   "status": "NOT_SET_UP" if not token_configured and last is None else
                                             (last.status if last else "NEVER_RUN")}
@@ -213,13 +215,16 @@ def module_health(s: Session, m1: dict | None, sales: dict, sync: dict) -> list[
                  "missing report(s) " + ", ".join(sl["missing_reports"])) + (f"; {s_failed} email(s) failed" if s_failed else "")) if sl \
         else "No Bizom day uploaded yet"
     apis = sync["apis"]
-    states = {k: v["status"] for k, v in apis.items()}
+    states = {k: v["status"] for k, v in apis.items() if v.get("core", True)}
+    extra_failed = [v["label"] for v in apis.values() if not v.get("core", True) and v["status"] == "FAILED"]
     if not sync["token_configured"]:
         m3_status, m3_detail = "warn", "Pocket HRMS token not configured on this server"
     elif "FAILED" in states.values():
         m3_status, m3_detail = "fail", "Last sync failed: " + ", ".join(k for k, v in states.items() if v == "FAILED")
     elif "NEVER_RUN" in states.values():
         m3_status, m3_detail = "warn", "Not synchronised yet"
+    elif extra_failed:          # P11 endpoints: a failure is a warning (core syncs and Module 1 do not depend on them)
+        m3_status, m3_detail = "warn", "Core syncs fine; failed: " + ", ".join(extra_failed)
     else:
         m3_status, m3_detail = "ok", "Employee master and attendance synchronised"
     return [
@@ -285,7 +290,7 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
     for key, api in sync["apis"].items():
         if api["status"] == "FAILED":
             run = api["last_run"] or {}
-            add(f"sync_{key}", f"{api['label']} sync failed", 1, "fail", "Pocket HRMS sync log", run.get("error_kind") or "error",
+            add(f"sync_{key}", f"{api['label']} sync failed", 1, "fail" if api.get("core", True) else "warn", "Pocket HRMS sync log", run.get("error_kind") or "error",
                 (run.get("started_at") or "")[:10] or None, "/sync-centre")
     from security import bootstrap
     left = bootstrap.leftover(s)
