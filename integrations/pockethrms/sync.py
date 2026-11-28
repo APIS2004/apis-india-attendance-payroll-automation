@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import and_, desc, select
+from sqlalchemy import and_, delete, desc, select
 from sqlalchemy.orm import Session
 
-from core.timeutils import now_utc
+from core.timeutils import now_utc, today_ist
 from database.models.daily import DayUpload, Employee as RoutingEmployee, EmployeeDay
-from database.models.staff import PocketAttendance, PocketEmployee, PocketSyncRun
+from database.models.staff import PocketAttendance, PocketChange, PocketEmployee, PocketSyncRun
 from integrations.pockethrms.client import PocketHRMSClient
 from integrations.pockethrms.errors import PocketHRMSError
 from integrations.pockethrms.validator import AttendanceRecord, EmployeeRecord
@@ -37,6 +38,45 @@ _ATT_FIELDS = (
     "punch_state",
     "is_matched",
 )
+
+
+# Employee fields compared and kept in the change history (what _apply_employee_fields writes).
+_EMP_FIELDS = (
+    "name", "first_name", "middle_name", "last_name", "company", "category", "department", "designation", "grade",
+    "branch", "location", "city", "state", "cost_centre", "hod_name", "emp_status", "is_active", "date_of_joining",
+    "confirmation_date", "resignation_date", "last_working_date", "work_email",
+)
+PARTIAL_RESPONSE_SHARE = 0.5      # a master response with fewer than half the known employees is treated as partial
+PARTIAL_RESPONSE_MIN_KNOWN = 20   # ... once at least this many employees are known
+RUN_LOG_KEEP_DAYS = 30
+
+
+def _plain(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, date) else value
+
+
+def _diff(row: Any, rec: Any, fields: tuple[str, ...]) -> dict[str, list]:
+    """{field: [old, new]} for every field whose value differs (dates as ISO strings)."""
+    out = {}
+    for f in fields:
+        old, new = getattr(row, f), getattr(rec, f)
+        if old != new:
+            out[f] = [_plain(old), _plain(new)]
+    return out
+
+
+def _change(session: Session, entity: str, code: str, action: str, run_id: int, changes: dict | None = None,
+            day: date | None = None, ts=None) -> None:
+    session.add(PocketChange(entity=entity, employee_code=code, day=day, action=action,
+                             changes=json.dumps(changes, ensure_ascii=False) if changes else None, run_id=run_id,
+                             occurred_at=ts or now_utc()))
+
+
+def prune_run_log(session: Session, keep_days: int = RUN_LOG_KEEP_DAYS) -> int:
+    """Delete sync-run log rows older than keep_days (the change history itself is kept)."""
+    cutoff = now_utc() - timedelta(days=keep_days)
+    return session.execute(delete(PocketSyncRun).where(PocketSyncRun.started_at < cutoff,
+                                                       PocketSyncRun.status != "RUNNING")).rowcount or 0
 
 
 @dataclass(frozen=True)
@@ -145,6 +185,8 @@ def sync_employees(
     inserted = updated = unchanged = 0
     new_codes: set[str] = set()
 
+    known_before = sum(1 for e in existing.values() if e.missing_since is None)
+    returned = 0
     for rec in batch.records:
         cur = existing.get(rec.code)
         if cur is None:
@@ -154,13 +196,37 @@ def sync_employees(
             existing[rec.code] = row
             new_codes.add(rec.code)
             inserted += 1
+            _change(session, "EMPLOYEE", rec.code, "NEW", run.id, ts=ts)
         elif cur.raw_hash != rec.raw_hash:
+            changes = _diff(cur, rec, _EMP_FIELDS)
             _apply_employee_fields(cur, rec, ts)
             cur.updated_at = ts
             updated += 1
+            if changes:
+                _change(session, "EMPLOYEE", rec.code, "UPDATED", run.id, changes, ts=ts)
         else:
-            cur.synced_at = ts
-            unchanged += 1
+            unchanged += 1               # unchanged rows are not written (no churn every sync)
+        if cur is not None and cur.missing_since is not None:
+            _change(session, "EMPLOYEE", rec.code, "RETURNED", run.id, {"missing_since": [cur.missing_since.isoformat(), None]}, ts=ts)
+            cur.missing_since = None
+            returned += 1
+
+    # Employees Pocket HRMS no longer returns are marked, never deleted - unless the response looks partial.
+    seen = {r.code for r in batch.records}
+    details: dict[str, Any] = {"duplicate_codes": list(batch.duplicate_codes), "returned": returned}
+    if known_before >= PARTIAL_RESPONSE_MIN_KNOWN and len(seen) < PARTIAL_RESPONSE_SHARE * known_before:
+        details["warning"] = (f"Pocket HRMS returned {len(seen)} employees, fewer than half of the {known_before} known; "
+                              "treated as a partial response - nobody was marked missing.")
+        log.warning("pockethrms employee response looks partial", extra={"returned": len(seen), "known": known_before})
+    else:
+        newly_missing = 0
+        today = today_ist()
+        for code, emp in existing.items():
+            if code not in seen and emp.missing_since is None:
+                emp.missing_since = today
+                newly_missing += 1
+                _change(session, "EMPLOYEE", code, "MISSING", run.id, ts=ts)
+        details["newly_missing"] = newly_missing
 
     # Reconcile previously unmatched attendance rows if their employee codes just arrived.
     if new_codes:
@@ -175,7 +241,9 @@ def sync_employees(
     run.records_unchanged = unchanged
     run.duplicates_skipped = batch.duplicates_skipped
     run.partial_skipped = batch.partial_skipped
+    run.details = json.dumps(details)
     run.finished_at = now_utc()
+    prune_run_log(session)
     session.flush()
     log.info(
         "pockethrms employee sync succeeded",
@@ -294,11 +362,14 @@ def sync_attendance(
             existing[key] = row
             inserted += 1
         elif _attendance_changed(cur, rec, matched):
+            changes = _diff(cur, rec, tuple(f for f in _ATT_FIELDS if f != "is_matched"))
+            if cur.is_matched != matched:
+                changes["is_matched"] = [cur.is_matched, matched]
             _apply_attendance_fields(cur, rec, matched, ts)
             updated += 1
+            _change(session, "ATTENDANCE", rec.employee_code, "UPDATED", run.id, changes, day=rec.attendance_date, ts=ts)
         else:
-            cur.synced_at = ts
-            unchanged += 1
+            unchanged += 1               # unchanged rows are not written
 
     run.status = "SUCCESS"
     run.records_fetched = batch.total_raw

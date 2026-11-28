@@ -148,6 +148,7 @@ class EmployeeBatch:
     total_raw: int
     duplicates_skipped: int
     partial_skipped: int
+    duplicate_codes: tuple[str, ...] = ()     # codes Pocket HRMS returned more than once (case-insensitive), for HR review
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,7 @@ class ResponseValidator:
         by_code: dict[str, EmployeeRecord] = {}
         duplicates = 0
         partial = 0
+        dup_codes: set[str] = set()
 
         for row in raw_rows:
             if not isinstance(row, dict):
@@ -252,6 +254,7 @@ class ResponseValidator:
             rec = EmployeeRecord(**canonical, raw_hash=_compute_hash(canonical))
             if code in by_code:
                 duplicates += 1
+                dup_codes.add(code)
                 if _employee_rank(rec) > _employee_rank(by_code[code]):
                     by_code[code] = rec
             else:
@@ -267,6 +270,7 @@ class ResponseValidator:
             total_raw=len(raw_rows),
             duplicates_skipped=duplicates,
             partial_skipped=partial,
+            duplicate_codes=tuple(sorted(dup_codes)),
         )
 
     def validate_attendance(self, raw_rows: list[Any]) -> AttendanceBatch:

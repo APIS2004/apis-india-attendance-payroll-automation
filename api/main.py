@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -89,10 +88,6 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
     app.state.session_secret = resolve_secret(settings)
     hosts = allowed_hosts(settings)
     version = build_version()
-
-    if engine is not None and "PYTEST_CURRENT_TEST" not in os.environ:
-        from integrations.pockethrms.autosync import start_auto_sync_worker
-        start_auto_sync_worker(engine, interval_seconds=120)
 
     if settings.api.cors_origins:
         app.add_middleware(

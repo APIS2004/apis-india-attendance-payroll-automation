@@ -18,7 +18,7 @@ import httpx
 from sqlalchemy import Engine, func, select
 
 from core.config import Settings
-from core.timeutils import ensure_utc, now_utc
+from core.timeutils import IST, ensure_utc, now_utc
 from monitoring.health import Status
 
 BACKUP_MAX_AGE_HOURS = 26          # nightly backup at 23:30 + slack
@@ -173,6 +173,54 @@ def check_log_errors(settings: Settings) -> Result:
     return Result("App log", Status.WARN if errors >= LOG_ERRORS_WARN else Status.OK, f"{errors} error line(s) in 24 h")
 
 
+POCKET_EMPLOYEES_WARN_HOURS = 3        # employee master is synced hourly
+POCKET_ATTENDANCE_WARN_HOURS = 1       # attendance every 15 minutes, 07:00-22:00 IST
+
+
+def check_pocket_hrms(engine: Engine, now=None) -> Result:
+    """Pocket HRMS sync (Module 3): last successful employee / attendance sync, a rejected token, a partial response."""
+    from database.connection import session_scope
+    from database.models.staff import PocketSyncRun
+    from integrations.pockethrms.auth import AuthenticationManager
+
+    now = now or now_utc()
+    with session_scope(engine) as s:
+        latest = {t: s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t).order_by(PocketSyncRun.id.desc()))
+                  for t in ("EMPLOYEES", "ATTENDANCE")}
+        ok = {t: s.scalar(select(PocketSyncRun).where(PocketSyncRun.sync_type == t, PocketSyncRun.status == "SUCCESS")
+                          .order_by(PocketSyncRun.id.desc())) for t in ("EMPLOYEES", "ATTENDANCE")}
+        snap = {t: (r.status, r.error_kind, r.details) if r else None for t, r in latest.items()}
+        done = {t: ensure_utc(r.finished_at) if r and r.finished_at else None for t, r in ok.items()}
+    if not AuthenticationManager().is_configured:
+        if any(snap.values()):
+            return Result("Pocket HRMS", Status.FAIL, "POCKET_HRMS_AUTH_TOKEN is not set, but syncs ran before")
+        return Result("Pocket HRMS", Status.OK, "not set up (no token configured)")
+    problems, warnings = [], []
+    for t, last in snap.items():
+        if last and last[0] == "FAILED" and last[1] in ("AUTH_FAILED", "FORBIDDEN"):
+            problems.append(f"{t.lower()} sync: token rejected ({last[1]})")
+        elif last and last[0] == "FAILED":
+            warnings.append(f"last {t.lower()} sync failed ({last[1] or 'error'})")
+    emp_details = json.loads(snap["EMPLOYEES"][2]) if snap["EMPLOYEES"] and snap["EMPLOYEES"][2] else {}
+    if emp_details.get("warning"):
+        warnings.append("last employee master response looked partial")
+    ist_hour = now.astimezone(IST).hour
+    for t, limit in (("EMPLOYEES", POCKET_EMPLOYEES_WARN_HOURS), ("ATTENDANCE", POCKET_ATTENDANCE_WARN_HOURS)):
+        if done[t] is None:
+            problems.append(f"no successful {t.lower()} sync yet")
+            continue
+        age = (now - done[t]).total_seconds() / 3600
+        if age > 26:
+            problems.append(f"{t.lower()} last synced {age:.0f} h ago")
+        elif age > limit and (t == "EMPLOYEES" or 8 <= ist_hour < 22):
+            warnings.append(f"{t.lower()} last synced {age:.1f} h ago")
+    if problems:
+        return Result("Pocket HRMS", Status.FAIL, "; ".join(problems + warnings))
+    if warnings:
+        return Result("Pocket HRMS", Status.WARN, "; ".join(warnings))
+    return Result("Pocket HRMS", Status.OK, "employee master and attendance up to date")
+
+
 def check_deployment(settings: Settings) -> Result:
     """The last line of deployments.jsonl, written by deploy/scripts/sync_from_github.ps1."""
     path = settings.logging.dir / "deployments.jsonl"
@@ -193,7 +241,7 @@ def check_deployment(settings: Settings) -> Result:
 def run(settings: Settings, engine: Engine, web: bool = True, alert: bool = False, web_url: str | None = None) -> list[Result]:
     checks = [lambda: check_database(engine, settings), lambda: check_backup(engine, settings), lambda: check_disk(settings),
               lambda: check_jobs(engine), lambda: check_security(engine), lambda: check_log_errors(settings),
-              lambda: check_deployment(settings)]
+              lambda: check_deployment(settings), lambda: check_pocket_hrms(engine)]
     if web:
         checks.insert(0, lambda: check_web(settings, web_url))
     results = []

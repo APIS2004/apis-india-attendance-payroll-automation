@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from api.deps import get_db, require
+from api.deps import get_db, get_settings, require
+from core.config import Settings
 from integrations.pockethrms.auth import AuthenticationManager
+from integrations.pockethrms.autosync import LOCK_NAME
 from integrations.pockethrms.sync import (
     get_attendance_overview,
     get_dashboard_and_directory,
@@ -23,6 +26,22 @@ from security.permissions import Perm, Principal
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 _IST = timezone(timedelta(hours=5, minutes=30))
+
+
+@contextmanager
+def _exclusive(settings: Settings):
+    """'Sync now' shares the scheduled job's cross-process lock: two Pocket HRMS syncs never run at the same time."""
+    from daily.jobs import JobLocked, job_lock
+
+    try:
+        lock = job_lock(settings, LOCK_NAME)
+        lock.__enter__()
+    except JobLocked:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A Pocket HRMS sync is already running; try again in a minute.") from None
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def _default_att_date() -> date:
@@ -130,9 +149,11 @@ def staff_sync_status(
 @router.post("/sync/employees")
 def staff_sync_employees(
     principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+    settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict:
-    outcome = sync_employees(db, principal.username)
+    with _exclusive(settings):
+        outcome = sync_employees(db, principal.username)
     record_activity(
         db,
         "POCKET_SYNC_EMPLOYEES",
@@ -147,13 +168,15 @@ def staff_sync_employees(
 def staff_sync_attendance(
     body: SyncAttendanceIn = SyncAttendanceIn(),
     principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+    settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict:
     end_d = body.to_date or _default_att_date()
     start_d = body.from_date or end_d
     if end_d < start_d:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "to_date must not be before from_date.")
-    outcome = sync_attendance(db, start_d, end_d, principal.username, employee_code=body.employee_code)
+    with _exclusive(settings):
+        outcome = sync_attendance(db, start_d, end_d, principal.username, employee_code=body.employee_code)
     record_activity(
         db,
         "POCKET_SYNC_ATTENDANCE",
@@ -168,18 +191,20 @@ def staff_sync_attendance(
 def staff_sync_all(
     body: SyncAllIn = SyncAllIn(),
     principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+    settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict:
     end_d = body.to_date or _default_att_date()
     start_d = body.from_date or end_d
     if end_d < start_d:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "to_date must not be before from_date.")
-    emp_out = sync_employees(db, principal.username)
-    att_out = (
-        sync_attendance(db, start_d, end_d, principal.username)
-        if emp_out.status == "SUCCESS"
-        else None
-    )
+    with _exclusive(settings):
+        emp_out = sync_employees(db, principal.username)
+        att_out = (
+            sync_attendance(db, start_d, end_d, principal.username)
+            if emp_out.status == "SUCCESS"
+            else None
+        )
     record_activity(
         db,
         "POCKET_SYNC_FULL",
