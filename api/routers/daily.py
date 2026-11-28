@@ -190,13 +190,8 @@ def day_reconciliation(report_date: date, fmt: str = Query("json", alias="format
 
     rec = reconcile.reconcile_day(db, _day(db, report_date))
     if fmt == "csv":
-        import csv
-        import io
-        buf = io.StringIO()
-        w = csv.writer(buf)
-        w.writerow(reconcile.CSV_HEAD)
-        w.writerows(reconcile.csv_rows(rec))
-        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+        from core.safecsv import to_csv
+        return Response(to_csv(reconcile.CSV_HEAD, reconcile.csv_rows(rec)), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="attendance_reconciliation_{report_date.isoformat()}.csv"'})
     from fastapi.responses import JSONResponse
     return JSONResponse(rec)

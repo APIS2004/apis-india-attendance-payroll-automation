@@ -146,3 +146,15 @@ def test_matching_skipped_when_pocket_is_empty(staffed):  # noqa: F811
         assert res["available"] is False and res["exceptions"] == []
         body = cc.summary(s, token_configured=False)
         assert "sales_pocket_unmatched" not in {i["key"] for i in body["attention"]}
+
+
+def test_exception_csv_never_hands_excel_a_formula(pocket, settings, tmp_path):
+    with session_scope(pocket) as s:
+        _pocket(s, "SL00006", '=HYPERLINK("http://x")', category="Staff")       # hostile value from a source system
+    with TestClient(create_app(settings, pocket, frontend_dist=tmp_path / "x")) as api:
+        files = [("files", (n, b, "text/csv")) for n, b in (("Attendancereport.csv", attendance_csv()), ("EOD.csv", eod_csv()),
+                                                             ("Calls.csv", calls_csv()))]
+        assert api.post("/api/v1/sales/upload", headers=H, files=files).status_code == 200
+        text = api.get(f"/api/v1/sales/days/{D}/pocket-exceptions?format=csv").text
+    line = next(x for x in text.splitlines() if x.startswith(f"{D},SL00006,"))
+    assert "'=HYPERLINK" in line and ',=HYPERLINK' not in line

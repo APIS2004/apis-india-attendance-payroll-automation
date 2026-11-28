@@ -6,9 +6,7 @@ Only SELECT statements are run. Table and column names are checked against the l
 
 from __future__ import annotations
 
-import csv
 import datetime as dt
-import io
 import json
 from decimal import Decimal
 
@@ -16,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 from sqlalchemy import Engine, MetaData, String, Table, cast, func, inspect, or_, select
 
+from core.safecsv import to_csv
 from api.deps import get_engine, require
 from security.permissions import Perm, Principal
 
@@ -141,12 +140,9 @@ def rows_csv(name: str, q: str | None = None, sort: str | None = None, direction
              _: Principal = Depends(require(Perm.MANAGE_SETTINGS)), engine: Engine = Depends(get_engine)) -> Response:
     t = _table(engine, name)
     cols = [c.name for c in t.columns]
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(cols)
     with engine.connect() as conn:
-        for r in conn.execute(_query(t, q, sort, direction).limit(CSV_LIMIT)):
-            w.writerow(["" if v is None else _value(c, v, None) for c, v in zip(cols, r)])
+        body = to_csv(cols, [["" if v is None else _value(c, v, None) for c, v in zip(cols, r)]
+                             for r in conn.execute(_query(t, q, sort, direction).limit(CSV_LIMIT))])
     filename = f"{name.replace('.', '_')}_{dt.date.today():%Y-%m-%d}.csv"
-    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",      # BOM: Excel opens UTF-8 correctly
+    return Response(body, media_type="text/csv; charset=utf-8",      # BOM: Excel opens UTF-8 correctly
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})

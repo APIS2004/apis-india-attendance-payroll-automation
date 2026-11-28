@@ -109,15 +109,12 @@ def pocket_exceptions(report_date: date, fmt: str = Query("json", alias="format"
     pm = s.get("pocket_match") or {"available": False, "note": "Uploaded before Pocket HRMS matching existed - upload the day again to check.",
                                    "counts": {}, "exceptions": []}
     if fmt == "csv":
-        import csv
-        import io
-        buf = io.StringIO()
-        w = csv.writer(buf)
-        w.writerow(["Date", "Employee code", "Reason", "Explanation", "Name in Bizom", "Name in Pocket HRMS", "Pocket HRMS status", "Pocket HRMS category"])
-        for e in pm["exceptions"]:
-            w.writerow([report_date.isoformat(), e["code"], e["reason"], e["explanation"], e["bizom_name"], e["pocket_name"] or "",
-                        e["pocket_status"] or "", e["pocket_category"] or ""])
-        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+        from core.safecsv import to_csv
+        body = to_csv(["Date", "Employee code", "Reason", "Explanation", "Name in Bizom", "Name in Pocket HRMS", "Pocket HRMS status",
+                       "Pocket HRMS category"],
+                      ([report_date.isoformat(), e["code"], e["reason"], e["explanation"], e["bizom_name"], e["pocket_name"],
+                        e["pocket_status"], e["pocket_category"]] for e in pm["exceptions"]))
+        return Response(body, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="sales_pocket_exceptions_{report_date.isoformat()}.csv"'})
     from fastapi.responses import JSONResponse
     return JSONResponse({"date": report_date.isoformat(), "complete": s.get("complete"), "missing_reports": s.get("missing_reports", []),
