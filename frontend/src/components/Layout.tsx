@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
+import { CommandPalette } from "./CommandPalette";
 import { Icon, PAGE_ICON } from "./icons";
 
 /** Module tag shown next to a menu section (the four modules of the Command Centre). */
@@ -48,9 +49,16 @@ export function currentPage(pages: NavPage[], pathname: string): NavPage | undef
 export function Layout() {
   const { me, logout } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => setNavOpen(false), [location.pathname]); // close the phone menu after choosing a page
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {                                       // Ctrl+K / Cmd+K opens the quick search from anywhere
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen((o) => !o); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const inSales = location.pathname.startsWith("/sales");
   useEffect(() => {
     // the browser tab shows the Field Sales icon inside Module 2
@@ -108,15 +116,9 @@ export function Layout() {
             <span className="sep" aria-hidden="true">/</span>
             <strong>{current?.title ?? "APIS HR Command Centre"}</strong>
           </nav>
-          {me.navigation.some((pg) => pg.slug === "staff-management") && (
-            <form className="topbar-search" role="search" onSubmit={(e) => {
-              e.preventDefault();
-              const q = new FormData(e.currentTarget).get("q")?.toString().trim();
-              if (q) navigate(`/staff-management?q=${encodeURIComponent(q)}`);
-            }}>
-              <input name="q" type="search" placeholder="Find an employee: code or name" aria-label="Find an employee" />
-            </form>
-          )}
+          <button type="button" className="palette-trigger" onClick={() => setPaletteOpen(true)} aria-label="Quick search (Ctrl+K)">
+            <Icon name="search" /><span className="hide-sm">Quick search</span><kbd className="hide-sm">Ctrl K</kbd>
+          </button>
           <div className="topbar-right">
             {me.environment !== "production" && <span className="env-chip">{me.environment}</span>}
             <div className="user-chip" title={roleText}>
@@ -139,6 +141,8 @@ export function Layout() {
         <main className="content">
           <Outlet />
         </main>
+        <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "staff-management")}
+          open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       </div>
     </div>
   );

@@ -77,10 +77,21 @@ function Where() {
   return <p>at {l.pathname}{l.search}</p>;
 }
 
-test("top-bar search opens the staff directory with the query", async () => {
+test("quick search (Ctrl+K) finds pages and employees and opens them", async () => {
+  route({ "/v1/staff/dashboard": { employees: [{ code: "SL00157", name: "Asha Field", department: "Sales", designation: "SO" }] } });
   const { Layout } = await import("../components/Layout");
   render(<MemoryRouter initialEntries={["/command-centre"]}><Routes>
     <Route element={<Layout />}><Route path="*" element={<Where />} /></Route></Routes></MemoryRouter>);
-  await userEvent.type(screen.getByRole("searchbox", { name: "Find an employee" }), "SL00157{Enter}");
-  expect(screen.getByText("at /staff-management?q=SL00157")).toBeInTheDocument();
+  await userEvent.keyboard("{Control>}k{/Control}");
+  const box = screen.getByRole("combobox");
+  await userEvent.type(box, "staff");
+  expect(screen.getByRole("option", { name: /Staff directory/ })).toBeInTheDocument();
+  await userEvent.clear(box);
+  await userEvent.type(box, "SL00157");
+  expect(await screen.findByRole("option", { name: /Asha Field \(SL00157\)/ })).toBeInTheDocument();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(screen.getByText("at /staff-management?q=SL00157&status=ALL")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Quick search (Ctrl+K)" }));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Quick search" })).not.toBeInTheDocument();
 });

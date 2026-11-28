@@ -61,6 +61,7 @@ PAGES: tuple[PageSpec, ...] = (
     # Module 4 - reserved: no payroll processing until APIS approves rules and data
     PageSpec(M4, "Payroll", "payroll", Perm.VIEW_INSIGHTS, implemented=False),
     PageSpec(SYNC, "Sync centre", "sync-centre", Perm.VIEW_INSIGHTS),
+    PageSpec(REPORTS, "Analytics & forecast", "analytics", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Attendance report", "reports", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Employee report", "employee-report", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Email log", "emails", Perm.VIEW_INSIGHTS),

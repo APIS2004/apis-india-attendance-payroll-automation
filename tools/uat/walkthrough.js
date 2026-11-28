@@ -75,9 +75,11 @@ const expect = (c, msg) => { if (!c) throw new Error(msg); };
     expect(bad.length === 0, `problem pages: ${bad.join(", ")}`);
     return nav.map((p) => p.slug).join(", ");
   });
-  await step("6 Top-bar search finds an employee", async () => {
+  await step("6 Quick search (Ctrl+K) finds an employee", async () => {
     await page.goto(BASE + "/command-centre"); await page.waitForTimeout(500);
-    await page.fill("input[type=search][name=q]", "Aarti"); await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+k"); await page.waitForSelector(".palette");
+    await page.keyboard.type("Aarti"); await page.waitForSelector(".palette-list li:has-text('(')", { timeout: 8000 });
+    await page.locator(".palette-list li", { hasText: "(" }).first().click();
     await page.waitForURL(/staff-management\?q=/); await page.waitForTimeout(1200);
     const rows = await page.locator("tbody tr").count();
     expect(rows > 0, "no result rows");

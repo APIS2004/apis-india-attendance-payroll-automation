@@ -71,7 +71,10 @@ def m1_attendance(s: Session) -> dict | None:
     trend = []
     for d in s.scalars(select(DayUpload).where(DayUpload.is_current.is_(True)).order_by(DayUpload.report_date.desc()).limit(TREND_DAYS)):
         t = json.loads(d.insights)["scopes"]["ALL"]["summary"]
-        trend.append({"date": d.report_date.isoformat(), "attendance_pct": t["attendance_pct"], "absent": t["counts"].get("ABSENT", 0)})
+        c2 = t["counts"]
+        trend.append({"date": d.report_date.isoformat(), "attendance_pct": t["attendance_pct"], "absent": c2.get("ABSENT", 0),
+                      "late": t.get("late", 0), "missing_punch": c2.get("MISSING_PUNCH", 0),
+                      "present": c2.get("PRESENT", 0) + c2.get("ON_DUTY", 0) + c2.get("WFH", 0)})
     return {"source": M1_SOURCE, "date": up.report_date.isoformat(), "employees": sm["employees"], "tracked": sm["tracked"],
             "attendance_pct": sm["attendance_pct"], "present": c.get("PRESENT", 0), "absent": c.get("ABSENT", 0),
             "half_day": c.get("HALF_DAY", 0), "leave": c.get("LEAVE", 0), "on_duty": c.get("ON_DUTY", 0), "wfh": c.get("WFH", 0),
