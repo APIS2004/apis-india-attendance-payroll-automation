@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.timeutils import ensure_utc, now_utc
-from database.models.daily import DayUpload, JobRun, MailItem
+from database.models.daily import DayUpload, EmployeeDay, JobRun, MailItem
 from database.models.sales import SalesDayUpload, SalesJobRun, SalesMailItem
 from database.models.staff import PocketAttendance, PocketEmployee, PocketSyncRun
 import workforce
@@ -80,7 +80,14 @@ def m1_attendance(s: Session) -> dict | None:
             "permission_file": bool(up.permission_path), "onduty_file": bool(up.onduty_path),
             "by_hod": sorted(({"name": h["name"], "employees": h["employees"], "attendance_pct": h["attendance_pct"]}
                               for h in ins.get("hods", [])), key=lambda h: (h["attendance_pct"] is None, h["attendance_pct"] or 0)),
-            "trend": list(reversed(trend))}
+            "trend": list(reversed(trend)), "reconciliation": _m1_reconciliation(s, up)}
+
+
+def _m1_reconciliation(s: Session, up: DayUpload) -> dict:
+    from daily import reconcile
+    p = reconcile.punches(s, up, list(s.scalars(select(EmployeeDay).where(EmployeeDay.upload_id == up.upload_id))))
+    return {"available": p["available"], "differences": sum(v for k, v in p["counts"].items() if k != "MATCH"),
+            "counts": p["counts"]}
 
 
 def punch_summary(s: Session) -> dict | None:
@@ -204,6 +211,11 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
             "Exactly one punch recorded", m1["date"], f"/insights?date={m1['date']}&status=MISSING_PUNCH")
         add("m1_late", "Late arrivals", m1["late"], "info", M1_SOURCE, "First punch after the latest allowed punch-in (Settings)",
             m1["date"], f"/insights?date={m1['date']}&flag=LATE")
+        rc = m1.get("reconciliation") or {}
+        if rc.get("available"):
+            add("m1_punch_differences", "Punches differ from the Pocket HRMS API", rc["differences"], "info", M1_SOURCE + " + Pocket HRMS",
+                "Uploaded file's first / last punch compared with the Pocket HRMS attendance API (no effect on counting)",
+                m1["date"], f"/insights?date={m1['date']}#reconcile")
         if not m1["permission_file"]:
             add("m1_permission", "Permission Report not uploaded", 1, "warn", M1_SOURCE,
                 "Without it late arrivals cannot be excused", m1["date"], "/upload")

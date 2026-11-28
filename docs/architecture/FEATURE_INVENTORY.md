@@ -1,4 +1,4 @@
-# Feature inventory — APIS HR Command Centre (phases P3–P5, 2026-11-28)
+# Feature inventory — APIS HR Command Centre (phases P3–P6, 2026-11-28)
 
 Status words: **WORKING** (implemented and covered by automated tests on synthetic data), **NEEDS VALIDATION** (works in
 tests; must still be checked with real APIS data on the server), **PARTIALLY WORKING**, **NOT IMPLEMENTED**, **OUT OF SCOPE**.
@@ -45,6 +45,6 @@ No production data was available to this environment, so nothing is marked as va
 | HOD / Management data scoping (see only own department) | NOT IMPLEMENTED | the Management role currently sees all data read-only; needs a decision on how users map to HODs |
 | Global employee search in the top bar | NOT IMPLEMENTED | search exists in the Staff directory |
 | Notification centre | NOT IMPLEMENTED | the HR attention list plays this role |
-| Module 1 identity from the workforce service | NOT IMPLEMENTED | phase P6 (counting rules unchanged by design, D2) |
+| Module 1 on the workforce service | WORKING / NEEDS VALIDATION | phase P6: each day checked against Pocket HRMS (identity + punches), Insights card, CSV, Command Centre item; counting unchanged (D2, golden test) — `docs/modules/MODULE_1_ON_MODULE_3.md` |
 | CDC / incremental sync | OUT OF SCOPE (not supported) | see `docs/pocket-hrms-integration/CDC_INVESTIGATION.md`; 15-minute fallback in place |
 | Payroll processing | OUT OF SCOPE | until APIS approves rules and data |

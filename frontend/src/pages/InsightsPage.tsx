@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 import { HBars, STATUS_COLORS, STATUS_LABELS } from "../components/charts";
 import { Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, StatusBadge, Toolbar } from "../components/ui";
 import { formatDate, formatHours, formatMinutes, formatTime } from "../format";
+import { ReconciliationCard } from "./ReconciliationCard";
 import { HO_LEGEND, Person30, Strip30, Trend30, WeekdayHeat, pctColor30, type Pack30 } from "../components/insights30";
 
 interface HoPerson30 { strip: string; pct30: number | null; late30: number; absent30: number; leave30: number; wfh_od30: number; usual_in: string; avg_hours: string }
@@ -267,6 +268,7 @@ export function InsightsPage() {
               ]} />
             </Card>
           )}
+          <ReconciliationCard date={date} />
         </>
       )}
     </>
