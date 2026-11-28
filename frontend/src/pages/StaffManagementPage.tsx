@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { api, apiUrl } from "../api/client";
-import { useAction, useApi } from "../api/useApi";
+import { api } from "../api/client";
+import { useAction, useApi, withQuery } from "../api/useApi";
 import type {
   StaffAttendanceOverviewResponse,
   StaffAttendanceRow,
@@ -69,7 +69,7 @@ function PunchBadge({ state }: { state: string }) {
 function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) {
   const [fromDate, setFromDate] = useState(daysAgoIso(13));
   const [toDate, setToDate] = useState(todayIso());
-  const url = apiUrl(`/v1/staff/employees/${encodeURIComponent(code)}`, { from_date: fromDate, to_date: toDate });
+  const url = withQuery(`/v1/staff/employees/${encodeURIComponent(code)}`, { from_date: fromDate, to_date: toDate });
   const profile = useApi<StaffEmployeeProfile>(url);
 
   return (
@@ -195,7 +195,7 @@ export function StaffManagementPage() {
   const [syncNotice, setSyncNotice] = useState<{ kind: "ok" | "fail" | "warn"; text: string } | null>(null);
   const syncAct = useAction();
 
-  const dashUrl = apiUrl("/v1/staff/dashboard", {
+  const dashUrl = withQuery("/v1/staff/dashboard", {
     q: f.q,
     department: f.department,
     designation: f.designation,
@@ -210,7 +210,7 @@ export function StaffManagementPage() {
   const dash = useApi<StaffDashboardResponse>(dashUrl);
 
   const attUrl = tab === "attendance"
-    ? apiUrl("/v1/staff/attendance", {
+    ? withQuery("/v1/staff/attendance", {
         from_date: attFrom,
         to_date: attTo,
         q: attQuery,
