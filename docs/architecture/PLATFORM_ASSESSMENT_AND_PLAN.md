@@ -1,6 +1,6 @@
 # APIS HR MIS — Platform Assessment and Implementation Plan
 
-Status: **proposal for approval** (2026-11-28). Nothing in this document has been implemented yet.
+Status: **approved 2026-11-28** — D1–D4 chosen by APIS as recommended; D5–D7 proceed with the recommended defaults. Implementation follows the phases in §5.
 Evidence: code on `main` at `c0422de`, the verified Pocket HRMS mappings in `docs/pocket-hrms-integration/`, and the earlier
 audits in `docs/repository-intelligence/` and `docs/devops/`. Markers: `VERIFIED` (read in code / measured), `INFERRED`,
 `NOT VERIFIED` (needs production data or a person).
@@ -107,7 +107,7 @@ manual production deployment; `develop` is behind `main`.
 Rules: one identity source (Pocket HRMS `Code`, normalised upper-case); local data holds **only** what Pocket HRMS does not
 have (routing emails, Sub split ID, routing issues, holiday state); every value shown carries its source; history is kept.
 
-## 4. Decisions needed before building
+## 4. Decisions (approved 2026-11-28)
 
 | # | Decision | Recommendation |
 |---|---|---|
