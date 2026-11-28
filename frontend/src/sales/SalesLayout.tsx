@@ -46,7 +46,7 @@ export function SalesLayout() {
           <BrandMark />
           <div className="sidebar-brand-text">
             <span className="sidebar-product">Field Sales</span>
-            <span className="sidebar-company">HR Portal · Bizom</span>
+            <span className="sidebar-company">APIS HR Internal Portal · Bizom</span>
           </div>
         </div>
         <nav>

@@ -3,6 +3,7 @@
 
 # API (the React UI lives in frontend/ and is managed by npm)
 fastapi==0.162.7
+python-multipart==0.0.32
 uvicorn[standard]==0.54.0
 PyJWT==2.15.1
 

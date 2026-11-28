@@ -2,9 +2,9 @@
 # Change $AppRoot if the application is installed somewhere else.
 
 $ErrorActionPreference = "Stop"
-$AppRoot  = if ($env:APIS_APP_ROOT) { $env:APIS_APP_ROOT } else { "D:\APIS_Attendance_Automation\app" }
+$AppRoot  = if ($env:APIS_APP_ROOT) { $env:APIS_APP_ROOT } else { "C:\APIS_Attendance_Automation\app" }
 $Python   = Join-Path $AppRoot ".venv\Scripts\python.exe"
-$LogDir   = if ($env:APP_LOG_DIR) { $env:APP_LOG_DIR } else { "D:\APIS_Attendance_Automation\data\logs" }
+$LogDir   = if ($env:APP_LOG_DIR) { $env:APP_LOG_DIR } else { "C:\APIS_Attendance_Automation\data\logs" }
 
 function Invoke-App {
     <# Runs `python main.py <args>` in the app folder, appends the output to a monthly log, returns the exit code. #>

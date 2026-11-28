@@ -3,8 +3,8 @@
 # are only the starting point. Secrets come from environment variables (.env).
 
 app:
-  name: "HR Portal"
-  short_name: "HR PORTAL"
+  name: "APIS HR Internal Portal"
+  short_name: "APIS HR PORTAL"
   company: "APIS India Limited"
   timezone: "Asia/Kolkata"
   date_format: "%d-%b-%Y"           # 13-Nov-2026
