@@ -168,7 +168,7 @@ Read this first. It condenses the other ten documents in this folder and points 
 6. No Host-header validation; no-login mode is ADMIN for any local request — SEC-01.
 7. VIEWER role sees all Head Office data (no row-level scoping).
 8. SQL Server path not covered by tests.
-9. Only ~16 of ~241 tests could be executed in this session (missing deps) — TESTING_ASSESSMENT §5.
+9. Full suite run 2026-11-28: backend 217/218 pass (the failure is the Windows-only DB-in-use check in `main.py restore`, which does not work on Linux), frontend 24/24, type check clean — TESTING_ASSESSMENT §5.
 10. No payroll functionality despite the repository name.
 11. No Pocket HRMS / Bizom API integration — file exports only.
 12. Docs drift (ports, drive letters, retention months, README silent on Module 2).
