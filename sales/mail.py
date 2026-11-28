@@ -159,8 +159,10 @@ def send_items(session: Session, items: list[SalesMailItem], actor: str, outbox,
                          if testing else "Pilot: really sent (test mode for everyone else)." if pilot else
                          ("Saved to the outbox (test mode - not sent)." if res.status == SAVED else None))
         except MailError as exc:
-            item.status, item.note = FAILED, str(exc)[:500]
+            note = str(exc) + (" - Gmail may have sent it: check the Sent folder before sending again." if exc.maybe_sent else "")
+            item.status, item.note = FAILED, note[:500]
         done.append(item)
+        session.commit()                     # CQ-01: each email's outcome is durable before the next one is sent
     session.flush()
     return done
 

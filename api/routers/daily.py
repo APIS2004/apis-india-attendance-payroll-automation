@@ -224,6 +224,8 @@ def recalculate(report_date: date, principal: Principal = Depends(require(Perm.U
                 settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
     try:
         up = service.recalculate(db, settings, report_date, principal.username)
+    except service.StoredFilesGone as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except LookupError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     return _day_payload(db, up, include_rows=False)

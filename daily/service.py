@@ -325,9 +325,16 @@ def recalculate(session: Session, settings: Settings, report_date: date, actor: 
     upload = current_upload(session, report_date)
     if upload is None:
         raise LookupError("No upload for that date.")
-    files = [(getattr(upload, name_col) or Path(getattr(upload, path_col)).name, Path(getattr(upload, path_col)).read_bytes())
-             for name_col, path_col, _ in FILE_COLS.values() if getattr(upload, path_col)]
+    paths = [(name_col, Path(getattr(upload, path_col))) for name_col, path_col, _ in FILE_COLS.values() if getattr(upload, path_col)]
+    if not paths or any(not p.is_file() for _, p in paths):
+        raise StoredFilesGone(f"The uploaded files of {report_date:%d-%b-%Y} are no longer stored (removed by the monthly "
+                              "cleanup), so the day cannot be recalculated. Upload the files again to recount it.")
+    files = [(getattr(upload, name_col) or p.name, p.read_bytes()) for name_col, p in paths]
     return process_files(session, settings, files, actor, replace=True)
+
+
+class StoredFilesGone(LookupError):
+    """recalculate() on a day whose files were cleaned up (CQ-03): a clear message instead of a server error."""
 
 
 def has_both(upload: DayUpload) -> bool:

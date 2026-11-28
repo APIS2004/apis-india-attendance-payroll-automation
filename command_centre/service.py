@@ -249,6 +249,9 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
             run = api["last_run"] or {}
             add(f"sync_{key}", f"{api['label']} sync failed", 1, "fail", "Pocket HRMS sync log", run.get("error_kind") or "error",
                 (run.get("started_at") or "")[:10] or None, "/sync-centre")
+    from security import bootstrap
+    left = bootstrap.leftover(s)
+    add("security_bootstrap", "Bootstrap sign-in not closed", len(left), "warn", "Security check", " ".join(left), None, "/users")
     order = {"fail": 0, "warn": 1, "info": 2}
     return sorted(items, key=lambda i: (order[i["severity"]], -i["count"]))
 

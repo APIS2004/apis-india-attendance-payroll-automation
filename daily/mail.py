@@ -823,6 +823,9 @@ def send_items(session: Session, settings: Settings, items: list[MailItem], acto
                 break
             except MailError as exc:
                 error = str(exc)
+                if exc.maybe_sent:           # may have been delivered: never sent twice automatically (CQ-04)
+                    error = f"{error} - Gmail may have sent it: check the Sent folder before sending again."
+                    break
                 if attempt < cfg.retry_attempts:
                     SLEEP(2 ** attempt)
         if error:
@@ -831,6 +834,7 @@ def send_items(session: Session, settings: Settings, items: list[MailItem], acto
                              subject=subject[:300], mode="LIVE" if cfg.mode == "live" else "TEST", status=item.status,
                              error=item.note if item.status == FAILED else None, outbox_file=item.outbox_file, sent_by=actor))
         done.append(item)
+        session.commit()                     # CQ-01: each email's outcome is durable before the next one is sent
     session.flush()
     if done:
         record_activity(session, "MAIL_SEND", "FAILED" if any(i.status == FAILED for i in done) else "SUCCESS", username=actor,

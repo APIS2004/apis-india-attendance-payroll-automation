@@ -25,7 +25,12 @@ GMAIL_SECRETS = ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"
 
 
 class MailError(Exception):
-    pass
+    """maybe_sent: the send request itself failed in a way that does not prove Gmail rejected it (time-out, 5xx, lost
+    connection after sending). Such a send is never retried automatically (CQ-04): HR checks the Sent folder first."""
+
+    def __init__(self, message: str, maybe_sent: bool = False):
+        super().__init__(message)
+        self.maybe_sent = maybe_sent
 
 
 @dataclass
@@ -67,27 +72,49 @@ def missing_secrets() -> list[str]:
     return [n for n in GMAIL_SECRETS if not os.environ.get(n)]
 
 
-def _http(method: str, url: str, **kw) -> httpx.Response:
+def _http(method: str, url: str, delivers: bool = False, **kw) -> httpx.Response:
+    """delivers=True for the call that sends the email: after the request has gone out, a time-out or a server error
+    may hide a delivered email, so the error is marked maybe_sent."""
     try:
         r = httpx.request(method, url, timeout=TIMEOUT, **kw)
-    except httpx.HTTPError as exc:
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:      # never reached Gmail: certainly not sent
         raise MailError(f"Could not reach Gmail: {type(exc).__name__}") from exc
+    except httpx.HTTPError as exc:
+        raise MailError(f"No answer from Gmail: {type(exc).__name__}", maybe_sent=delivers) from exc
     if r.status_code >= 400:
-        raise MailError(f"Gmail answered {r.status_code}: {r.text[:200]}")
+        raise MailError(f"Gmail answered {r.status_code}: {r.text[:200]}", maybe_sent=delivers and r.status_code >= 500)
     return r
+
+
+_token: dict[str, object] = {}          # access token reused until shortly before it expires (CQ-04)
+
+
+def _access_token() -> str:
+    import time
+
+    if _token.get("value") and float(_token.get("until", 0)) > time.monotonic():
+        return str(_token["value"])
+    body = _http("POST", "https://oauth2.googleapis.com/token",
+                 data={"grant_type": "refresh_token", "client_id": os.environ["GMAIL_CLIENT_ID"],
+                       "client_secret": os.environ["GMAIL_CLIENT_SECRET"],
+                       "refresh_token": os.environ["GMAIL_REFRESH_TOKEN"]}).json()
+    _token["value"] = body["access_token"]
+    _token["until"] = time.monotonic() + max(60, int(body.get("expires_in", 3600)) - 300)
+    return str(_token["value"])
 
 
 def _gmail(message: EmailMessage) -> None:
     missing = missing_secrets()
     if missing:
         raise MailError(f"Missing environment variable(s): {', '.join(missing)} (run main.py gmail-auth).")
-    token = _http("POST", "https://oauth2.googleapis.com/token",
-                  data={"grant_type": "refresh_token", "client_id": os.environ["GMAIL_CLIENT_ID"],
-                        "client_secret": os.environ["GMAIL_CLIENT_SECRET"],
-                        "refresh_token": os.environ["GMAIL_REFRESH_TOKEN"]}).json()["access_token"]
-    _http("POST", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-          headers={"Authorization": f"Bearer {token}"},
-          json={"raw": base64.urlsafe_b64encode(bytes(message)).decode()})
+    try:
+        _http("POST", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", delivers=True,
+              headers={"Authorization": f"Bearer {_access_token()}"},
+              json={"raw": base64.urlsafe_b64encode(bytes(message)).decode()})
+    except MailError as exc:
+        if "answered 401" in str(exc):
+            _token.clear()                   # expired or revoked token: fetched again on the next attempt
+        raise
 
 
 def send(cfg: EmailSettings, message: EmailMessage, outbox: Path) -> SendResult:

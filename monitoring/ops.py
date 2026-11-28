@@ -153,6 +153,24 @@ def check_security(engine: Engine) -> Result:
     return Result("Sign-in", Status.OK, f"{failed} failed / refused sign-ins in 24 h")
 
 
+def check_bootstrap(engine: Engine) -> Result:
+    from database.connection import session_scope
+    from security import bootstrap
+
+    with session_scope(engine) as s:
+        left = bootstrap.leftover(s)
+    return Result("Bootstrap account", Status.WARN if left else Status.OK, " ".join(left) or "no bootstrap leftovers")
+
+
+def check_device_key(settings: Settings) -> Result:
+    """SEC-03: Module 2 stores phones only as keyed codes (sales/geo.device_code). Without APP_SECRET_KEY the key is a
+    public constant and the codes could be reversed. (Changing the key later changes every code: set it once.)"""
+    key = settings.api.secret_key
+    if key is None or not key.get_secret_value():
+        return Result("Device code key", Status.WARN, "APP_SECRET_KEY is not set: Field Sales phone codes use a public key")
+    return Result("Device code key", Status.OK, "set")
+
+
 def check_log_errors(settings: Settings) -> Result:
     """ERROR / CRITICAL lines of the JSON application log in the last 24 h (only the newest 5 MB are read)."""
     path = settings.logging.dir / settings.logging.file_name
@@ -240,7 +258,7 @@ def check_deployment(settings: Settings) -> Result:
 
 def run(settings: Settings, engine: Engine, web: bool = True, alert: bool = False, web_url: str | None = None) -> list[Result]:
     checks = [lambda: check_database(engine, settings), lambda: check_backup(engine, settings), lambda: check_disk(settings),
-              lambda: check_jobs(engine), lambda: check_security(engine), lambda: check_log_errors(settings),
+              lambda: check_jobs(engine), lambda: check_security(engine), lambda: check_bootstrap(engine), lambda: check_device_key(settings), lambda: check_log_errors(settings),
               lambda: check_deployment(settings), lambda: check_pocket_hrms(engine)]
     if web:
         checks.insert(0, lambda: check_web(settings, web_url))

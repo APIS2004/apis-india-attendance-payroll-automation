@@ -331,7 +331,7 @@ def staff_restore(code: str, principal: Principal = Depends(require(Perm.MANAGE_
 
 # ---------------------------------------------------------------- settings
 @router.get("/settings")
-def get_settings_(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+def get_settings_(_: Principal = Depends(require(Perm.MANAGE_SETTINGS)), db: Session = Depends(get_db)) -> dict:
     return {"rules": get_rules(db).model_dump(), "email": get_email(db).model_dump()}
 
 
