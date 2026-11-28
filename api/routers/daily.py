@@ -181,6 +181,22 @@ def day_pack(report_date: date, scope: str = Query("ALL"), _: Principal = Depend
     return pack30.pack(db, up.report_date, {r["code"].upper() for r in rows}, group, get_rules(db, settings).single_punch_counts_present)
 
 
+@router.get("/days/{report_date}/reconciliation")
+def day_reconciliation(report_date: date, fmt: str = Query("json", alias="format", pattern="^(json|csv)$"),
+                       _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> Response:
+    """The stored day checked against Pocket HRMS: identity (employee master) and punches (attendance API). Read-only:
+    it never changes the day's statuses, counts or emails (decision D2)."""
+    from daily import reconcile
+
+    rec = reconcile.reconcile_day(db, _day(db, report_date))
+    if fmt == "csv":
+        from core.safecsv import to_csv
+        return Response(to_csv(reconcile.CSV_HEAD, reconcile.csv_rows(rec)), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="attendance_reconciliation_{report_date.isoformat()}.csv"'})
+    from fastapi.responses import JSONResponse
+    return JSONResponse(rec)
+
+
 @router.get("/days/{report_date}/excel")
 def excel(report_date: date, scope: str = Query("ALL"), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
           settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> Response:
@@ -208,6 +224,8 @@ def recalculate(report_date: date, principal: Principal = Depends(require(Perm.U
                 settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
     try:
         up = service.recalculate(db, settings, report_date, principal.username)
+    except service.StoredFilesGone as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except LookupError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     return _day_payload(db, up, include_rows=False)

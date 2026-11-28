@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
@@ -48,6 +48,7 @@ export function currentPage(pages: NavPage[], pathname: string): NavPage | undef
 export function Layout() {
   const { me, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => setNavOpen(false), [location.pathname]); // close the phone menu after choosing a page
   const inSales = location.pathname.startsWith("/sales");
@@ -107,6 +108,15 @@ export function Layout() {
             <span className="sep" aria-hidden="true">/</span>
             <strong>{current?.title ?? "APIS HR Command Centre"}</strong>
           </nav>
+          {me.navigation.some((pg) => pg.slug === "staff-management") && (
+            <form className="topbar-search" role="search" onSubmit={(e) => {
+              e.preventDefault();
+              const q = new FormData(e.currentTarget).get("q")?.toString().trim();
+              if (q) navigate(`/staff-management?q=${encodeURIComponent(q)}`);
+            }}>
+              <input name="q" type="search" placeholder="Find an employee: code or name" aria-label="Find an employee" />
+            </form>
+          )}
           <div className="topbar-right">
             {me.environment !== "production" && <span className="env-chip">{me.environment}</span>}
             <div className="user-chip" title={roleText}>

@@ -88,7 +88,9 @@ function compare(a: string | number, b: string | number): number {
 }
 
 function downloadCsv<T>(name: string, rows: T[], columns: Column<T>[]) {
-  const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  // text starting with = + - @ tab or CR would run as a formula in Excel: prefix it (same rule as core/safecsv.py)
+  const safe = (v: string | number) => (typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v));
+  const q = (v: string | number) => `"${safe(v).replace(/"/g, '""')}"`;
   const cols = columns.filter((c) => c.header.trim() && c.sortable !== false);
   const lines = [cols.map((c) => q(c.header)).join(",")].concat(rows.map((r) => cols.map((c) => q(cellValue(c, r))).join(",")));
   const a = document.createElement("a");

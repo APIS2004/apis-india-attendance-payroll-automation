@@ -1,4 +1,4 @@
-# Feature inventory — APIS HR Command Centre (phase P3, 2026-11-28)
+# Feature inventory — APIS HR Command Centre (phases P3–P7, 2026-11-28)
 
 Status words: **WORKING** (implemented and covered by automated tests on synthetic data), **NEEDS VALIDATION** (works in
 tests; must still be checked with real APIS data on the server), **PARTIALLY WORKING**, **NOT IMPLEMENTED**, **OUT OF SCOPE**.
@@ -17,8 +17,8 @@ No production data was available to this environment, so nothing is marked as va
 | 7 | Bizom 20447 upload | WORKING / NEEDS VALIDATION | named upload box, `test_sales.py`; column mapping to be re-checked with real files |
 | 8 | Bizom 4218 upload | WORKING / NEEDS VALIDATION | as above |
 | 9 | Bizom 6472 upload | WORKING / NEEDS VALIDATION | as above |
-| 10 | Three-file validation | PARTIALLY WORKING | a wrong file in a box is refused; missing reports are shown on the Command Centre and Module 2 health. **Decision D3 (a day with fewer than three reports is saved as incomplete and prepares no emails) is not implemented yet — phase P5** |
-| 11 | Sales employee matching to Pocket HRMS | NOT IMPLEMENTED | today Bizom codes match the field-sales staff list (unmatched are reported). Matching against Pocket HRMS category Sales with an exception queue is phase P5 |
+| 10 | Three-file validation | WORKING / NEEDS VALIDATION | a wrong file in a box is refused; decision D3: a day with fewer than three reports is saved as incomplete and prepares no emails (`test_sales_p5.py`, `docs/bizom/P5_COMPLETENESS_AND_POCKET_MATCHING.md`) |
+| 11 | Sales employee matching to Pocket HRMS | WORKING / NEEDS VALIDATION | by employee code against Pocket HRMS (active, category Sales); every non-match kept in an exception queue (day page, CSV, Command Centre); counts and emails unchanged (golden test). Code formats to be checked with real data |
 | 12 | Daily attendance processing | WORKING | `test_daily.py`, `test_jobs.py` |
 | 13 | Monthly report generation | WORKING | `test_jobs.py` |
 | 14 | Email preview | WORKING | `test_mail.py`, frontend approve-emails test |
@@ -32,7 +32,7 @@ No production data was available to this environment, so nothing is marked as va
 
 | Capability | Status | Note |
 |---|---|---|
-| Unified shell, 8-section navigation, brand | WORKING | one sidebar for all modules; every existing URL kept |
+| Unified shell, 9-section navigation (Administration separate from Settings), breadcrumbs, brand | WORKING | one sidebar for all modules; every existing URL kept |
 | Design system clean-up | WORKING | no gradients / glass / decorative animation; shared component styles |
 | Data Synchronisation Centre | WORKING | per-API status, last / next sync, counts, duration, last error, history |
 | Bootstrap `root` account with forced password change | WORKING | `APP_BOOTSTRAP_PASSWORD` in `.env`; policy enforced on the new password |
@@ -43,8 +43,13 @@ No production data was available to this environment, so nothing is marked as va
 | HR attention list with source, rule, date and drill-down | WORKING | `command_centre/service.py: attention()` |
 | Data-quality checks (Pocket HRMS vs local masters) | WORKING | `workforce.conflicts()` |
 | HOD / Management data scoping (see only own department) | NOT IMPLEMENTED | the Management role currently sees all data read-only; needs a decision on how users map to HODs |
-| Global employee search in the top bar | NOT IMPLEMENTED | search exists in the Staff directory |
+| Global employee search in the top bar | WORKING | P7b: opens the Staff directory with the search (`p7.test.tsx`) |
 | Notification centre | NOT IMPLEMENTED | the HR attention list plays this role |
-| Module 1 identity from the workforce service | NOT IMPLEMENTED | phase P6 (counting rules unchanged by design, D2) |
+| Audit log page (Administration) | WORKING | P7b, `GET /api/v1/admin/audit` (Administrators); Module 2 changes now audited (SEC-05) |
+| Data-synchronisation and data-quality reports, Excel | WORKING | P7b, Reports → Data sync & quality (`test_p7_gaps.py`) |
+| Location-wise attendance, reporting-manager summary | WORKING / NEEDS VALIDATION | P7b, Command Centre; location from Pocket HRMS, manager from the routing master; drill-down to people |
+| Bizom file check before processing | WORKING / NEEDS VALIDATION | P7b, "Check files": report, date, rows, people, missing reports; saves nothing, no personal data |
+| Performance at 2,500 employees × 31 days | MEASURED | P7c, `tools/perf_check.py`, `docs/quality/PERFORMANCE.md` |
+| Module 1 on the workforce service | WORKING / NEEDS VALIDATION | phase P6: each day checked against Pocket HRMS (identity + punches), Insights card, CSV, Command Centre item; counting unchanged (D2, golden test) — `docs/modules/MODULE_1_ON_MODULE_3.md` |
 | CDC / incremental sync | OUT OF SCOPE (not supported) | see `docs/pocket-hrms-integration/CDC_INVESTIGATION.md`; 15-minute fallback in place |
 | Payroll processing | OUT OF SCOPE | until APIS approves rules and data |

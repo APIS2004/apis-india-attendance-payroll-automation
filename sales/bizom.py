@@ -373,14 +373,22 @@ def parse(rows: list[list[str]], short_call_seconds: int = 60, far_call_m: float
     return BizomFile(kind, d, calls=summaries, call_points=points, outlets=outlets, skipped=skipped)
 
 
+MAX_BYTES = 25 * 1024 * 1024        # same limit as sales.service.MAX_MB
+
+
 def read_rows(data: bytes, filename: str) -> list[list[str]]:
     """Bizom exports standard comma CSV (every value quoted); Excel copies are read with the shared reader."""
     import csv
     import io
 
-    from ingestion.file_reader import ReadError, read_raw
+    from ingestion.file_inspector import inspect_file
+    from ingestion.file_reader import MAX_ROWS, ReadError, read_raw
 
     name = filename.lower()
+    # same checks as Module 1 (SEC-06): empty, size, archives, macros, encrypted / fake / corrupted workbooks, binary CSV
+    checked = inspect_file(filename, data, (".csv", ".xlsx"), MAX_BYTES)
+    if not checked.ok:
+        raise BizomError(f"{filename}: {' '.join(checked.errors)}")
     if name.endswith(".csv"):
         for enc in ("utf-8-sig", "cp1252"):
             try:
@@ -390,7 +398,12 @@ def read_rows(data: bytes, filename: str) -> list[list[str]]:
                 continue
         else:
             raise BizomError(f"{filename}: the file's text encoding is not supported; save it as UTF-8 CSV.")
-        return [[c.strip() for c in r] for r in csv.reader(io.StringIO(text))]
+        rows = []
+        for r in csv.reader(io.StringIO(text)):
+            rows.append([c.strip() for c in r])
+            if len(rows) > MAX_ROWS:
+                raise BizomError(f"{filename}: the file has more than {MAX_ROWS:,} rows.")
+        return rows
     if name.endswith(".xlsx"):
         try:
             return read_raw(data, "xlsx")[0]

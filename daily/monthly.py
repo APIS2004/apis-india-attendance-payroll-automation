@@ -991,19 +991,23 @@ def cleanup(settings: Settings, engine, month: str, confirm: bool = False, trigg
             if problems or not confirm:
                 return {"status": "BLOCKED" if problems else "PREVIEW", "problems": problems, **preview}
             run_id = jobs.start_job(s, "CLEANUP", month, trigger, actor).id
+        start, end = month_bounds(month)
+        folders = [settings.storage.area("uploads") / d.isoformat() for d in days]
         with session_scope(engine) as s:
-            uploads = list(days.values())
-            deleted = s.execute(delete(EmployeeDay).where(EmployeeDay.upload_id.in_(uploads))).rowcount
-            removed_files = 0
-            for d in days:
-                folder = settings.storage.area("uploads") / d.isoformat()
-                if folder.is_dir():
-                    shutil.rmtree(folder)
-                    removed_files += 1
-            for up in s.scalars(select(DayUpload).where(DayUpload.upload_id.in_(uploads))):
-                up.stored_path = up.permission_path = up.bizom_path = None
+            # every upload of the month, superseded ones included (CQ-03: their rows must not outlive the retention)
+            uploads = list(s.scalars(select(DayUpload.upload_id).where(DayUpload.report_date >= start, DayUpload.report_date <= end)))
+            deleted = s.execute(delete(EmployeeDay).where(EmployeeDay.upload_id.in_(uploads or [-1]))).rowcount
+            for up in s.scalars(select(DayUpload).where(DayUpload.upload_id.in_(uploads or [-1]))):
+                up.stored_path = up.permission_path = up.bizom_path = up.onduty_path = None
             summary = s.get(MonthlySummary, month)
             summary.status, summary.cleaned_at = "CLEANED", now_utc()
-            result = {"status": jobs.SUCCESS, "month": month, "rows_deleted": deleted, "upload_folders_removed": removed_files}
+        # files only after the database change is committed: a failed commit leaves the files in place (CQ-03)
+        removed_files = 0
+        for folder in folders:
+            if folder.is_dir():
+                shutil.rmtree(folder)
+                removed_files += 1
+        result = {"status": jobs.SUCCESS, "month": month, "rows_deleted": deleted, "upload_folders_removed": removed_files}
+        with session_scope(engine) as s:
             jobs.finish_job(s, s.get(JobRun, run_id), jobs.SUCCESS, result)
         return {"run_id": run_id, **result}

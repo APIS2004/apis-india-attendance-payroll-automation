@@ -41,3 +41,17 @@ def ensure_bootstrap_admin(session: Session, env: Mapping[str, str] | None = Non
     record_activity(session, "USER_BOOTSTRAP", "SUCCESS", user_id=user.user_id, username=user.username,
                     detail={"must_change_password": True})
     return user.username
+
+
+def leftover(session: Session, env: Mapping[str, str] | None = None) -> list[str]:
+    """NEW-02: what is left of the bootstrap that should not stay (plain sentences, no secret values)."""
+    env = os.environ if env is None else env
+    users = session.scalar(select(func.count()).select_from(AppUser)) or 0
+    out = []
+    if users and env.get(PASSWORD_ENV):
+        out.append(f"{PASSWORD_ENV} is still set in .env although users exist - remove it (it is no longer used).")
+    pending = session.scalars(select(AppUser.username).where(AppUser.created_by == "bootstrap", AppUser.must_change_password.is_(True),
+                                                              AppUser.is_active.is_(True))).all()
+    if pending:
+        out.append(f"The bootstrap account '{pending[0]}' has not changed its temporary password yet.")
+    return out

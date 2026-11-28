@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.timeutils import ensure_utc, now_utc
-from database.models.daily import DayUpload, JobRun, MailItem
+from database.models.daily import DayUpload, EmployeeDay, JobRun, MailItem
 from database.models.sales import SalesDayUpload, SalesJobRun, SalesMailItem
 from database.models.staff import PocketAttendance, PocketEmployee, PocketSyncRun
 import workforce
@@ -80,7 +80,47 @@ def m1_attendance(s: Session) -> dict | None:
             "permission_file": bool(up.permission_path), "onduty_file": bool(up.onduty_path),
             "by_hod": sorted(({"name": h["name"], "employees": h["employees"], "attendance_pct": h["attendance_pct"]}
                               for h in ins.get("hods", [])), key=lambda h: (h["attendance_pct"] is None, h["attendance_pct"] or 0)),
-            "trend": list(reversed(trend))}
+            "trend": list(reversed(trend)), "reconciliation": _m1_reconciliation(s, up), **_m1_breakdowns(s, up)}
+
+
+NO_LOCATION = "Not in Pocket HRMS"
+NO_MANAGER = "Not set"
+
+
+def _m1_breakdowns(s: Session, up: DayUpload) -> dict:
+    """Attendance by location (Pocket HRMS employee master, joined by code) and by reporting manager (routing master),
+    counted with the day's own Module 1 rules - the same attendance % as everywhere else in Module 1."""
+    from collections import defaultdict
+
+    from core.config import Rules
+    from daily import analysis
+
+    rules = Rules(**json.loads(up.rules))
+    loc = {e.code: e.location for e in s.scalars(select(PocketEmployee))}
+    by_loc: dict[str, Counter] = defaultdict(Counter)
+    by_mgr: dict[str, Counter] = defaultdict(Counter)
+    for code, status, mgr in s.execute(select(EmployeeDay.employee_code, EmployeeDay.status, EmployeeDay.reporting_manager)
+                                       .where(EmployeeDay.upload_id == up.upload_id)):
+        by_loc[loc.get(workforce.norm_code(code)) or NO_LOCATION][status] += 1
+        by_mgr[(mgr or "").strip() or NO_MANAGER][status] += 1
+
+    def rows(groups: dict[str, Counter]) -> list[dict]:
+        out = []
+        for name, c in groups.items():
+            tracked = sum(c.values()) - sum(c[x] for x in analysis.UNCOUNTED)
+            pct = round(100 * analysis._present_equivalent(c, rules) / tracked, 1) if tracked else None
+            out.append({"name": name, "employees": sum(c.values()), "tracked": tracked, "attendance_pct": pct,
+                        "absent": c["ABSENT"], "missing_punch": c["MISSING_PUNCH"]})
+        return sorted(out, key=lambda r: (r["attendance_pct"] is None, r["attendance_pct"] or 0, r["name"]))
+    return {"by_location": rows(by_loc) if loc else [], "location_source": "Pocket HRMS employee master" if loc else None,
+            "by_manager": rows(by_mgr), "manager_source": "Module 1 routing master (reporting manager)"}
+
+
+def _m1_reconciliation(s: Session, up: DayUpload) -> dict:
+    from daily import reconcile
+    p = reconcile.punches(s, up, list(s.scalars(select(EmployeeDay).where(EmployeeDay.upload_id == up.upload_id))))
+    return {"available": p["available"], "differences": sum(v for k, v in p["counts"].items() if k != "MATCH"),
+            "counts": p["counts"]}
 
 
 def punch_summary(s: Session) -> dict | None:
@@ -104,7 +144,10 @@ def sales_summary(s: Session) -> dict:
     sm = json.loads(up.summary)
     c = sm.get("counts", {})
     files = [{"report_id": rid, "name": label, "uploaded": bool(getattr(up, col))} for rid, col, label in BIZOM_REPORTS]
+    pm = sm.get("pocket_match") or {}
     out["latest"] = {"date": up.report_date.isoformat(), "people": up.people, "attendance_pct": sm.get("attendance_pct"),
+                     "pocket_match": {"available": bool(pm.get("available")), "matched": pm.get("matched", 0),
+                                      "unmatched": pm.get("unmatched", 0), "counts": pm.get("counts", {})},
                      "present": c.get("PRESENT", 0) + c.get("LATE", 0), "late": c.get("LATE", 0), "half_day": c.get("HALF_DAY", 0),
                      "absent": c.get("ABSENT", 0), "leave": c.get("LEAVE", 0), "week_off": c.get("WEEK_OFF", 0),
                      "needs_checking": sm.get("people_flagged", 0), "files": files, "complete": all(f["uploaded"] for f in files),
@@ -201,6 +244,11 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
             "Exactly one punch recorded", m1["date"], f"/insights?date={m1['date']}&status=MISSING_PUNCH")
         add("m1_late", "Late arrivals", m1["late"], "info", M1_SOURCE, "First punch after the latest allowed punch-in (Settings)",
             m1["date"], f"/insights?date={m1['date']}&flag=LATE")
+        rc = m1.get("reconciliation") or {}
+        if rc.get("available"):
+            add("m1_punch_differences", "Punches differ from the Pocket HRMS API", rc["differences"], "info", M1_SOURCE + " + Pocket HRMS",
+                "Uploaded file's first / last punch compared with the Pocket HRMS attendance API (no effect on counting)",
+                m1["date"], f"/insights?date={m1['date']}#reconcile")
         if not m1["permission_file"]:
             add("m1_permission", "Permission Report not uploaded", 1, "warn", M1_SOURCE,
                 "Without it late arrivals cannot be excused", m1["date"], "/upload")
@@ -216,6 +264,11 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
             sl["date"], "/sales/upload")
         add("sales_needs_checking", "Sales days that need checking", sl["needs_checking"], "info", SALES_SOURCE,
             "At least one warning sign with its evidence (Module 2 rules)", sl["date"], f"/sales/cases")
+        pmc = sl["pocket_match"]
+        if pmc["available"]:
+            add("sales_pocket_unmatched", "Sales employees not matched to Pocket HRMS", pmc["unmatched"], "fail", SALES_SOURCE + " + Pocket HRMS",
+                "Bizom employee code not in Pocket HRMS, not active there, or not in the Sales category", sl["date"],
+                f"/sales/day?date={sl['date']}#pocket")
         add("sales_absent", "Sales employees absent", sl["absent"], "warn", SALES_SOURCE,
             "Not marked in Bizom, or marked absent without a leave reason", sl["date"], f"/sales/day?date={sl['date']}")
     labels = {"NOT_IN_POCKET": "Employees in a local master but not in Pocket HRMS", "STATUS": "Status differs from Pocket HRMS",
@@ -229,6 +282,9 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
             run = api["last_run"] or {}
             add(f"sync_{key}", f"{api['label']} sync failed", 1, "fail", "Pocket HRMS sync log", run.get("error_kind") or "error",
                 (run.get("started_at") or "")[:10] or None, "/sync-centre")
+    from security import bootstrap
+    left = bootstrap.leftover(s)
+    add("security_bootstrap", "Bootstrap sign-in not closed", len(left), "warn", "Security check", " ".join(left), None, "/users")
     order = {"fail": 0, "warn": 1, "info": 2}
     return sorted(items, key=lambda i: (order[i["severity"]], -i["count"]))
 

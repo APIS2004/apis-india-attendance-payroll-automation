@@ -481,8 +481,27 @@ def cmd_restore(args: argparse.Namespace) -> int:
     return 0
 
 
+def _month_already_done(module: str, month: str) -> bool:
+    """CQ-13: a scheduled month-end run (no --month) does nothing when that month was already generated successfully,
+    so a task that fires more than once a month never replaces HR's pending month-end approvals. --manual always runs."""
+    from sqlalchemy import select
+
+    from database.connection import session_scope
+    from database.models.daily import JobRun
+    from database.models.sales import SalesJobRun
+
+    model = JobRun if module == "M1" else SalesJobRun
+    with session_scope(_engine()) as s:
+        return s.scalar(select(model.id).where(model.job == "MONTHLY", model.target == month, model.status == "SUCCESS")
+                        .limit(1)) is not None
+
+
 def cmd_monthly(args: argparse.Namespace) -> int:
     from daily import jobs, monthly
+
+    if not args.manual and not args.month and _month_already_done("M1", monthly.previous_month()):
+        print(f"Monthly {monthly.previous_month()}: already generated - skipped (use --manual or --month to run again)")
+        return 0
 
     try:
         r = monthly.generate(get_settings(), _engine(), args.month, args.send, trigger="CLI" if args.manual else "SCHEDULED",
@@ -518,6 +537,9 @@ def cmd_sales_monthly(args: argparse.Namespace) -> int:
     """Module 2 month-end: prepare the Field Sales month-end emails (sent from the app after approval)."""
     from sales import jobs, monthly
 
+    if not args.manual and not args.month and _month_already_done("M2", monthly.previous_month()):
+        print(f"Field Sales monthly {monthly.previous_month()}: already generated - skipped (use --manual or --month to run again)")
+        return 0
     try:
         r = monthly.generate(get_settings(), _engine(), args.month, trigger="CLI" if args.manual else "SCHEDULED",
                              actor=f"cli:{getpass.getuser()}")

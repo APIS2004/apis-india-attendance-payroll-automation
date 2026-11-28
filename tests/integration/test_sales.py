@@ -145,10 +145,10 @@ def test_day_counting_warnings_and_emails(staffed, settings):
         done = mail.send_items(s, [i for i in items.values() if i.status == "PENDING"], "tester", settings.storage.area("sales_outbox"))
         assert len(done) == 4 and {i.status for i in done} == {"SAVED"}
         assert mail.send_items(s, list(items.values()), "tester", settings.storage.area("sales_outbox")) == []
-        # same day again needs replace; replacing marks unsent emails superseded and plans again (sent ones become duplicates)
+        # a complete day again needs replace; replacing marks unsent emails superseded and plans again (sent ones become duplicates)
         with pytest.raises(service.AlreadyUploaded):
             service.process(s, [("a.csv", attendance_csv())], "tester")
-        up2 = service.process(s, [("a.csv", attendance_csv())], "tester", replace=True)
+        up2 = service.process(s, [("a.csv", attendance_csv()), ("e.csv", eod_csv()), ("c.csv", calls_csv())], "tester", replace=True)
         again = {i.recipient_key: i.status for i in mail.items_for(s, up2.report_date)}
         assert again["ravi@example.com"] == "DUPLICATE" and again["DIRECTOR"] == "HELD"
         assert s.query(SalesEmployeeDay).filter_by(upload_id=up2.upload_id).count() == 9
@@ -174,7 +174,8 @@ def test_staff_import_updates_never_deletes(staffed):
 
 def test_sales_api_end_to_end(staffed, settings, tmp_path):
     with TestClient(create_app(settings, staffed, frontend_dist=tmp_path / "x")) as api:
-        files = [("files", ("Attendancereport.csv", attendance_csv(), "text/csv")), ("files", ("EOD.csv", eod_csv(), "text/csv"))]
+        files = [("files", ("Attendancereport.csv", attendance_csv(), "text/csv")), ("files", ("EOD.csv", eod_csv(), "text/csv")),
+                 ("files", ("Calls.csv", calls_csv(), "text/csv"))]
         r = api.post("/api/v1/sales/upload", headers=H, files=files)
         assert r.status_code == 200, r.text
         day = r.json()
@@ -257,16 +258,20 @@ def test_inbox_job_reports_and_month_end(staffed, settings, tmp_path):
     inbox.mkdir(parents=True, exist_ok=True)
     (inbox / "Attendancereport.csv").write_bytes(attendance_csv())
     (inbox / "EOD.csv").write_bytes(eod_csv())
+    (inbox / "Calls.csv").write_bytes(calls_csv())
     (inbox / "notes.csv").write_bytes(b"a,b\n1,2\n")
     r = jobs.run_daily(settings, staffed, date(2026, 11, 18), trigger="TEST", actor="tester")
-    assert r["status"] == "SUCCESS" and sorted(r["processed"]) == ["Attendancereport.csv", "EOD.csv"] and r["send"] == "waiting for approval"
+    assert r["status"] == "SUCCESS" and sorted(r["processed"]) == ["Attendancereport.csv", "Calls.csv", "EOD.csv"] and r["send"] == "waiting for approval"
     assert not (inbox / "Attendancereport.csv").exists() and (inbox / "notes.csv").exists()     # Bizom files deleted after use
     assert jobs.run_daily(settings, staffed, date(2026, 11, 18), trigger="TEST", actor="tester")["status"] == "SUCCESS"   # rerun is safe
     assert jobs.run_daily(settings, staffed, date(2026, 11, 17), trigger="TEST", actor="tester")["status"] == "FAILED"    # nothing for that day
     (inbox / "Attendancereport.csv").write_bytes(attendance_csv("2026-11-19"))
-    jobs.run_daily(settings, staffed, date(2026, 11, 19), trigger="TEST", actor="tester")
+    r19 = jobs.run_daily(settings, staffed, date(2026, 11, 19), trigger="TEST", actor="tester")   # D3: one report only
+    assert r19["status"] == "PARTIAL" and (inbox / "Attendancereport.csv").exists()               # saved incomplete, file kept
     with session_scope(staffed) as s:
-        assert [h["status"] for h in jobs.history(s)][:4] == ["SUCCESS", "FAILED", "SUCCESS", "SUCCESS"]
+        assert [h["status"] for h in jobs.history(s)][:4] == ["PARTIAL", "FAILED", "SUCCESS", "SUCCESS"]
+        assert mail.items_for(s, date(2026, 11, 19)) == []                                         # no emails for an incomplete day
+        (inbox / "Attendancereport.csv").unlink()
         rep = reports.attendance_report(s, date(2026, 11, 1), date(2026, 11, 30))
         assert rep["days_uploaded"] == 2 and rep["totals"]["person_days"] == 18
         assert len(reports.attendance_report(s, date(2026, 11, 1), date(2026, 11, 30), q="asha")["people"]) == 1

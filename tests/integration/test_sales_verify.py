@@ -8,7 +8,7 @@ from datetime import date
 from database.connection import session_scope
 from database.models.sales import SalesEmployee, SalesEmployeeDay, SalesMailItem
 from sales import mail, service, staff, verify
-from tests.integration.test_sales_backfill import attendance
+from tests.integration.test_sales_backfill import attendance, calls, eod
 from tests.integration.test_sales_geo import PEOPLE, STAFF_HEAD
 
 
@@ -50,7 +50,8 @@ def test_holiday_waits_for_hr_and_emails_follow_the_decision(engine):
     with session_scope(engine) as s:
         _staff(s)
         few = attendance(day, missing=set(list(PEOPLE)[1:]))                 # 1 of 5 marked: looks like a holiday
-        up = service.process(s, [("Attendancereport.csv", few)], "tester")
+        first = next(iter(PEOPLE))
+        up = service.process(s, [("Attendancereport.csv", few), ("EOD.csv", eod([day])), ("Calls.csv", calls(day, [first], 0))], "tester")
         assert json.loads(up.summary)["off_day_unconfirmed"] is True
         assert all(i.status == mail.HELD and "looks like a holiday" in i.note for i in mail.items_for(s, date(2026, 10, 20)))
         assert calendar.state(s)["waiting"][0]["date"] == day

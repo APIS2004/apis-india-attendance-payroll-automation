@@ -119,6 +119,8 @@ def run_daily(settings: Settings, engine, day: date | None = None, send: bool | 
             raise
         if status == FAILED:
             summary["alert"] = _alert(settings, engine, f"Field Sales daily {day:%d-%b-%Y}: failed", summary.get("problem") or "")
+        elif summary.get("incomplete"):
+            summary["alert"] = _alert(settings, engine, f"Field Sales daily {day:%d-%b-%Y}: Bizom report(s) missing", summary["problem"])
         else:
             try:                                          # selfie checks: never fail the daily run over a photo
                 from sales import photos
@@ -150,13 +152,21 @@ def _daily(s: Session, settings: Settings, day: date, inbox: Path, send: bool | 
             summary["processed"] = [f.path.name for f in todays.values()]
         else:
             up, summary["processed"] = existing, []
-        for f in todays.values():                            # raw Bizom files hold phones / photos / GPS: not kept
-            f.path.unlink(missing_ok=True)
+        if service.is_complete(up):
+            for f in todays.values():                        # raw Bizom files hold phones / photos / GPS: not kept
+                f.path.unlink(missing_ok=True)
+        # incomplete day: the files stay in the inbox so the next run can complete the day when the rest arrives
     else:
         up, summary["processed"] = existing, []
         if todays:
             summary["note"] = "EOD / Call Variance files need the Attendance report of the same day in the inbox too; left in the inbox."
     summary["people"] = up.people
+    if not service.is_complete(up):
+        missing = json.loads(up.summary or "{}").get("missing_reports") or []
+        summary["incomplete"] = missing
+        summary["problem"] = (f"Bizom report(s) {', '.join(missing) or '4218 / 6472'} missing for {day:%d-%b-%Y}: the day is saved as "
+                              "incomplete and no emails are prepared. Drop the missing report(s) in the inbox; the next run completes the day.")
+        return PARTIAL, summary
     cfg = get_email(s)
     items = mail.items_for(s, day)
     do_send = cfg.auto_send if send is None else send

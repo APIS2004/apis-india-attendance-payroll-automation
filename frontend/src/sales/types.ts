@@ -22,6 +22,19 @@ export interface SalesSummary {
   files: { attendance: boolean; eod: boolean; calls: boolean };
   data: { not_in_staff_list: string[]; left_but_marked: string[]; excluded: Record<string, number>; skipped_rows: number;
     eod_not_marked: number; calls_people_not_in_file: string[] };
+  /** Phase P5 (D3): all three Bizom reports make a complete day; absent on days stored before the rule. */
+  complete?: boolean; missing_reports?: string[]; reports?: Record<string, boolean>;
+  pocket_match?: SalesPocketMatch;
+}
+
+export interface SalesPocketException {
+  code: string; reason: "NOT_IN_POCKET" | "INACTIVE_IN_POCKET" | "NOT_SALES_CATEGORY" | "NAME_DIFFERS"; explanation: string;
+  bizom_name: string; pocket_name: string | null; pocket_status: string | null; pocket_category: string | null;
+}
+
+export interface SalesPocketMatch {
+  available: boolean; note?: string; counts: Record<string, number>; matched?: number; unmatched?: number;
+  exceptions: SalesPocketException[];
 }
 
 export interface SalesMailItem {

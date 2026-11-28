@@ -25,6 +25,8 @@ import { StaffManagementPage } from "./pages/StaffManagementPage";
 import { SyncCentrePage } from "./pages/SyncCentrePage";
 import { UploadPage } from "./pages/UploadPage";
 import { UsersPage } from "./pages/UsersPage";
+import { AuditLogPage } from "./pages/AuditLogPage";
+import { DataReportsPage } from "./pages/DataReportsPage";
 
 // Routes exist only for screens the API lists for this user; the API checks permissions on every call.
 const SCREENS: Record<string, ComponentType> = {
@@ -44,6 +46,8 @@ const SCREENS: Record<string, ComponentType> = {
   payroll: PayrollPage,
   "sync-centre": SyncCentrePage,
   users: UsersPage,
+  "audit-log": AuditLogPage,
+  "data-reports": DataReportsPage,
   sales: SalesOverview,
   "sales-upload": SalesUpload,
   "sales-day": SalesDayPage,

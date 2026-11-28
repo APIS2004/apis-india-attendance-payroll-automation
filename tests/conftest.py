@@ -103,3 +103,12 @@ def make_user(engine):
             return user.user_id
 
     return _make
+
+
+@pytest.fixture(autouse=True)
+def _fresh_gmail_token():
+    """The Gmail access token is cached per process (daily/mailer.py); every test starts without one."""
+    from daily import mailer
+    mailer._token.clear()
+    yield
+    mailer._token.clear()

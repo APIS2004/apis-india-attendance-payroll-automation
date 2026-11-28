@@ -24,6 +24,23 @@ class UploadError(ValueError):
     """Shown to the user as-is."""
 
 
+REQUIRED_REPORTS = (bizom.ATTENDANCE, bizom.EOD, bizom.CALLS)     # 20447, 4218, 6472: all three make a complete day (D3)
+
+
+def missing_reports(found_kinds) -> list[str]:
+    """Bizom report IDs not supplied for the day, in box order."""
+    return [bizom.REPORT_ID[k] for k in REQUIRED_REPORTS if k not in found_kinds]
+
+
+def is_complete(up: SalesDayUpload) -> bool:
+    """A day counts as complete only with all three reports. Days stored before this rule carry no flag: they are judged
+    by the files recorded on the upload."""
+    s = json.loads(up.summary or "{}")
+    if "complete" in s:
+        return bool(s["complete"])
+    return bool(up.attendance_file and up.eod_file and up.calls_file)
+
+
 class AlreadyUploaded(UploadError):
     def __init__(self, day: date):
         super().__init__(f"{day:%d-%b-%Y} is already uploaded. Upload again with 'replace' to recount it.")
@@ -70,7 +87,9 @@ def process(session: Session, files: list[tuple[str, bytes]], actor: str, replac
     day = att.report_date
     existing = current_upload(session, day)
     if existing and not replace:
-        raise AlreadyUploaded(day)
+        if is_complete(existing):
+            raise AlreadyUploaded(day)
+        replace = True                       # completing an incomplete day: no "Replace" needed
     staff = list(session.scalars(select(SalesEmployee)))
     from daily import holiday_list
     from sales import holiday_states, staffcheck
@@ -112,6 +131,13 @@ def process(session: Session, files: list[tuple[str, bytes]], actor: str, replac
         set(holidays))
     summary = json.loads(up.summary)
     summary["verify"] = vres
+    missing = missing_reports(found)
+    summary["reports"] = {bizom.REPORT_ID[k]: k in found for k in REQUIRED_REPORTS}
+    summary["missing_reports"] = missing
+    summary["complete"] = not missing
+    from sales import pocket_match
+    summary["pocket_match"] = pocket_match.match_people(session, [(r.code, r.name) for r in session.scalars(
+        select(SalesEmployeeDay).where(SalesEmployeeDay.upload_id == up.upload_id))])
     up.summary = json.dumps(summary)
     from sales import photos
     photos.register_day(session, up)                      # selfies to check (downloaded later by the photo job)
@@ -120,8 +146,8 @@ def process(session: Session, files: list[tuple[str, bytes]], actor: str, replac
         ml.rescore(session, day)                          # learned usual places / unusual days / risk scores
     geo.check_day(session, day)
     geo.purge(session)
-    if plan_mail:
-        mail.plan(session, up)
+    if plan_mail and not missing:
+        mail.plan(session, up)               # an incomplete day is saved but prepares no emails (D3)
     return up
 
 

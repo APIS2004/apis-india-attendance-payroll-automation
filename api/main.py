@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 
-from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router, staff as staff_router, users as users_router, command_centre as command_centre_router
+from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router, staff as staff_router, users as users_router, command_centre as command_centre_router, admin as admin_router, data_reports as data_reports_router
 from api.sessions import resolve_secret
 from core.config import LOOPBACK_HOSTS, Settings, get_settings
 from core.exceptions import AppError, AuthorizationError
@@ -35,6 +36,32 @@ API_PREFIX = "/api/v1"
 CSRF_HEADER = "X-APIS-Request"          # value must be "1"; forces a CORS preflight cross-origin
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Module 2 writes are audited here, generically (SEC-05); Module 1 / users / staff routes record their own entries.
+_AUDITED_PREFIXES = ("/api/v1/sales/",)
+
+
+def _audit_facts(request: Request) -> dict:
+    principal = getattr(request.state, "principal", None)
+    route = request.scope.get("route")
+    return {"method": request.method, "route": getattr(route, "path", request.url.path).removeprefix("/api/v1"),
+            "params": {k: str(v) for k, v in request.path_params.items()},
+            "user_id": getattr(principal, "user_id", None) or None, "username": getattr(principal, "username", None)}
+
+
+def _audit_write(engine: Engine, facts: dict, status_code: int) -> None:
+    """One audit entry per Module 2 change: route template, path parameters, outcome and user. Never request bodies,
+    query strings or file contents (personal data)."""
+    from database.connection import session_scope
+    from security.audit import record_activity
+
+    outcome = "SUCCESS" if status_code < 400 else "DENIED" if status_code in (401, 403) else "FAILED"
+    try:
+        with session_scope(engine) as s:
+            record_activity(s, "SALES_CHANGE", outcome, user_id=facts["user_id"], username=facts["username"],
+                            detail={"method": facts["method"], "route": facts["route"], "params": facts["params"],
+                                    "status": status_code})
+    except Exception:                                    # auditing must never break the request
+        log.exception("audit write failed", extra={"route": facts["route"]})
 BUILD_INFO = PROJECT_ROOT / "build-info.json"   # written by the deploy script (deploy/scripts/sync_from_github.ps1); not in git
 TEST_CLIENT_HOST = "testserver"                  # host name of the test client (accepted only when APP_ENV=testing)
 
@@ -107,6 +134,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
         if path.startswith("/api/") and request.method in _UNSAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
             return JSONResponse({"detail": "Missing request header"}, status_code=status.HTTP_403_FORBIDDEN)
         response = await call_next(request)
+        if request.method in _UNSAFE_METHODS and path.startswith(_AUDITED_PREFIXES):
+            # own thread: the request's DB session commits only after the response is sent, so the entry waits for
+            # SQLite's write lock (busy timeout) instead of blocking - or deadlocking - the request
+            threading.Thread(target=_audit_write, args=(engine, _audit_facts(request), response.status_code),
+                             name="audit", daemon=True).start()
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         # A route may set a stricter policy (e.g. sandboxed HTML report downloads); keep it.
@@ -142,7 +174,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
             body["version"] = version
         return JSONResponse(body, status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE)
 
-    for router in (auth.router, overview_router.router, daily.router, mail_router.router, automation.router, database_router.router, reports_router.router, employees_router.router, settings_router.router, sales_router.router, staff_router.router, users_router.router, command_centre_router.router):
+    for router in (auth.router, overview_router.router, daily.router, mail_router.router, automation.router, database_router.router, reports_router.router, employees_router.router, settings_router.router, sales_router.router, staff_router.router, users_router.router, command_centre_router.router, admin_router.router, data_reports_router.router):
         app.include_router(router, prefix=API_PREFIX)
     from api.routers import holidays as holidays_router          # HR's yearly holiday list (PDF), both modules
     app.include_router(holidays_router.router, prefix=API_PREFIX)

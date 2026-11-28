@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, apiUrl } from "../api/client";
 import { useAction, useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
@@ -9,7 +9,7 @@ import { ActionMessages, Card, DataTable, ErrorNotice, Field, KpiCard, Loading, 
 import { formatDate, formatDateTime } from "../format";
 import { StaffEditor } from "./more";
 import { HistoryImportCard, RiskBadge } from "./geo";
-import type { SalesDay, SalesDayMail, SalesDayRow, SalesEmailSettings, SalesJobs, SalesPerson, SalesReport, SalesRules, SalesStaff, SalesStaffIssues, SalesStaffRow, SalesStates, SalesStatus } from "./types";
+import type { SalesDay, SalesDayMail, SalesDayRow, SalesEmailSettings, SalesJobs, SalesPerson, SalesPocketMatch, SalesReport, SalesRules, SalesStaff, SalesStaffIssues, SalesStaffRow, SalesStates, SalesStatus } from "./types";
 import { STATUS_COLOR } from "./types";
 import { FS_LEGEND, Person30, Strip30, Trend30, WeekdayHeat, pctColor30, type Pack30 } from "../components/insights30";
 
@@ -114,9 +114,36 @@ export function SalesOverview() {
 // ---------------------------------------------------------------- Upload
 const SALES_BOXES = [
   { kind: "ATTENDANCE", id: "20447", title: "Attendance report", required: true, what: "Status, attendance time, time in market, KM." },
-  { kind: "EOD", id: "4218", title: "Attendance & EOD report", required: false, what: "Day-end checks and the attendance / day-end locations." },
-  { kind: "CALLS", id: "6472", title: "Call Variance report", required: false, what: "Outlet-visit checks and the day map. Export the whole team, not one person." },
+  { kind: "EOD", id: "4218", title: "Attendance & EOD report", required: true, what: "Day-end checks and the attendance / day-end locations." },
+  { kind: "CALLS", id: "6472", title: "Call Variance report", required: true, what: "Outlet-visit checks and the day map. Export the whole team, not one person." },
 ] as const;
+
+interface UploadCheck {
+  files: { file: string; report_id: string | null; report: string | null; date: string | null; rows: number; people: number; problems: string[] }[];
+  missing_reports: string[]; complete: boolean; problems: string[];
+  already_uploaded: { complete: boolean; uploaded_by: string; uploaded_at: string } | null;
+}
+
+/** Result of "Check files": what each file is, before anything is saved (no personal data is shown). */
+export function UploadCheckResult({ check }: { check: UploadCheck }) {
+  const ok = check.complete;
+  return (
+    <div className="upload-check">
+      <Notice kind={ok ? "ok" : "warn"}>
+        {ok ? "All three reports are for the same day and readable." : "Not ready yet:"}
+        {check.missing_reports.length > 0 && <> missing report {check.missing_reports.join(", ")} (the day would be saved as incomplete, no emails).</>}
+        {check.problems.map((p) => <> {p}</>)}
+        {check.already_uploaded && <> This day is already uploaded ({check.already_uploaded.complete ? "complete - tick Replace to recount it" : "incomplete - processing completes it"}).</>}
+      </Notice>
+      <DataTable rows={check.files} rowKey={(f) => f.file} pageSize={0} columns={[
+        { header: "File", render: (f) => f.file }, { header: "Report", render: (f) => (f.report_id ? `${f.report_id} · ${f.report}` : "—") },
+        { header: "Date", render: (f) => (f.date ? formatDate(f.date) : "—") }, { header: "Rows", render: (f) => f.rows },
+        { header: "People", render: (f) => f.people },
+        { header: "Check", render: (f) => (f.problems.length ? <span className="badge badge-fail">{f.problems.join(" ")}</span> : <span className="badge badge-ok">OK</span>) },
+      ]} />
+    </div>
+  );
+}
 
 export function SalesUpload() {
   const [picked, setPicked] = useState<Record<string, File | null>>({ ATTENDANCE: null, EOD: null, CALLS: null });
@@ -124,18 +151,31 @@ export function SalesUpload() {
   const { busy, error, message, run } = useAction();
   const navigate = useNavigate();
   const files = SALES_BOXES.filter((b) => picked[b.kind]);
+  const [check, setCheck] = useState<UploadCheck | null>(null);
+  const checker = useAction();
+  useEffect(() => setCheck(null), [picked]);
+  async function checkFiles() {
+    const form = new FormData();
+    files.forEach((b) => form.append("files", picked[b.kind] as File));
+    setCheck(await checker.run(() => api.upload<UploadCheck>("/v1/sales/upload/check", form)) ?? null);
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
     const form = new FormData();
     files.forEach((b) => { form.append("files", picked[b.kind] as File); form.append("expect", b.kind); });
     form.append("replace", String(replace));
     const day = await run(() => api.upload<SalesDay>("/v1/sales/upload", form),
-      (d) => `${formatDate(d.report_date)} processed: ${d.people} people, ${d.summary.people_flagged} need checking.`);
+      (d) => d.summary.complete === false
+        ? `${formatDate(d.report_date)} saved as incomplete: report(s) ${(d.summary.missing_reports ?? []).join(", ")} missing, so no emails are prepared. Upload the day again with all three reports to complete it.`
+        : `${formatDate(d.report_date)} processed: ${d.people} people, ${d.summary.people_flagged} need checking.`);
     if (day) navigate(`/sales/day?date=${day.report_date}`);
   }
   return (
     <>
       <PageHeader title="Upload a Bizom day" subtitle="Yesterday's three Bizom reports of the same day – one file in each box. A file put in the wrong box is refused." />
+      {files.length > 0 && files.length < SALES_BOXES.length && (
+        <Notice kind="warn">Missing {SALES_BOXES.filter((b) => !picked[b.kind]).map((b) => b.id).join(", ")}: the day will be saved as incomplete and no emails are prepared until all three reports are uploaded.</Notice>
+      )}
       <Card>
         <form onSubmit={submit} className="sales-upload">
           <div className="fs-boxes">
@@ -153,10 +193,15 @@ export function SalesUpload() {
               );
             })}
           </div>
-          <label className="check"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace the day if it is already uploaded</label>
+          <label className="check"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace a complete day that is already uploaded (an incomplete day is completed without this)</label>
           <p className="muted">Locations and photo links are kept for 6 months for the location checks, then deleted. Phone numbers are never stored.</p>
-          <ActionMessages error={error} message={message} />
-          <button type="submit" className="btn btn-primary btn-auto" disabled={busy || !picked.ATTENDANCE}>{busy ? "Processing…" : "Process the day"}</button>
+          {check && <UploadCheckResult check={check} />}
+          <ActionMessages error={error ?? checker.error} message={message} />
+          <div className="toolbar">
+            <button type="button" className="btn btn-ghost btn-auto" disabled={checker.busy || files.length === 0} onClick={() => void checkFiles()}>
+              {checker.busy ? "Checking…" : "Check files"}</button>
+            <button type="submit" className="btn btn-primary btn-auto" disabled={busy || !picked.ATTENDANCE}>{busy ? "Processing…" : "Process the day"}</button>
+          </div>
         </form>
       </Card>
       <HistoryImportCard />
@@ -178,6 +223,47 @@ function DayPicker({ days, date, onChange }: { days: SalesDayRow[]; date: string
         {days.map((d) => <option key={d.report_date} value={d.report_date}>{formatDate(d.report_date)}</option>)}
       </select>
     </label>
+  );
+}
+
+const POCKET_REASON: Record<string, string> = {
+  NOT_IN_POCKET: "Not in Pocket HRMS", INACTIVE_IN_POCKET: "Not active in Pocket HRMS",
+  NOT_SALES_CATEGORY: "Not in the Sales category", NAME_DIFFERS: "Name differs",
+};
+
+/** Bizom people that do not match the Pocket HRMS employee master (phase P5). Nobody is dropped; data-quality items, not fraud. */
+export function PocketMatchCard({ date, pm }: { date: string; pm: SalesPocketMatch | undefined }) {
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === "#pocket") document.getElementById("pocket")?.scrollIntoView?.({ block: "start" });
+  }, [hash, pm]);
+  const body = !pm
+    ? <p className="muted">This day was uploaded before Pocket HRMS matching existed. Upload it again to check.</p>
+    : !pm.available
+      ? <p className="muted">{pm.note ?? "Pocket HRMS is not synchronised yet - matching skipped."}</p>
+      : (
+        <>
+          <p className="muted small">{pm.matched ?? 0} matched · {pm.unmatched ?? 0} not matched. Matching uses the employee code only and does not
+            change the day's counts or emails. These are data-quality items for HR to correct in Pocket HRMS or Bizom.</p>
+          {pm.exceptions.length === 0 ? <p className="muted">Every person of the day matches Pocket HRMS.</p> : (
+            <DataTable rows={pm.exceptions} rowKey={(e) => `${e.code}|${e.reason}`} pageSize={10} columns={[
+              { header: "Code", render: (e) => e.code, value: (e) => e.code },
+              { header: "Reason", render: (e) => <span className={`badge badge-${e.reason === "NAME_DIFFERS" ? "info" : "warn"}`}>{POCKET_REASON[e.reason] ?? e.reason}</span>, value: (e) => e.reason },
+              { header: "Name in Bizom", render: (e) => e.bizom_name },
+              { header: "Name in Pocket HRMS", render: (e) => e.pocket_name ?? "—" },
+              { header: "Status", render: (e) => e.pocket_status ?? "—" },
+              { header: "Category", render: (e) => e.pocket_category ?? "—" },
+            ]} />
+          )}
+        </>
+      );
+  return (
+    <div id="pocket">
+      <Card title="Pocket HRMS match" actions={pm?.available && pm.exceptions.length > 0
+        ? <a className="btn btn-ghost btn-small" href={apiUrl(`/v1/sales/days/${date}/pocket-exceptions?format=csv`)}>CSV</a> : undefined}>
+        {body}
+      </Card>
+    </div>
   );
 }
 
@@ -221,6 +307,12 @@ export function SalesDayPage() {
             {day.data.geo_summary && <KpiCard label="Location signs" value={day.data.geo_summary.people} tone={day.data.geo_summary.people ? "warn" : "ok"}
               hint={<Link to={`/sales/cases?start=${date}&end=${date}`}>Needs checking list</Link>} />}
           </div>
+          {s.complete === false && (
+            <Notice kind="fail">
+              Incomplete day: Bizom report(s) {(s.missing_reports ?? []).join(", ")} missing. The day is counted, but no emails are prepared until
+              all three reports are uploaded. <Link to="/sales/upload">Upload the day again</Link>.
+            </Notice>
+          )}
           {(s.data.not_in_staff_list.length > 0 || !s.files.eod || !s.files.calls) && (
             <Notice kind="warn">
               {s.data.not_in_staff_list.length > 0 && <>{s.data.not_in_staff_list.length} people marked attendance but are not on the staff list (in the HR email). </>}
@@ -228,6 +320,7 @@ export function SalesDayPage() {
               {!s.files.calls && <>No Call Variance report: outlet-visit checks skipped.</>}
             </Notice>
           )}
+          {date && <PocketMatchCard date={date} pm={s.pocket_match} />}
           <div className="grid-2">
             <Card title="Warning signs — for checking, not proof">
               {day.data.warnings.length === 0 ? <p className="muted">Nothing to check on this day.</p> : (

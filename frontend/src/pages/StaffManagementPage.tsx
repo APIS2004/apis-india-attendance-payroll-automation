@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useApi, withQuery } from "../api/useApi";
 import type {
   StaffAttendanceOverviewResponse,
@@ -176,7 +177,12 @@ function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) 
 
 export function StaffManagementPage() {
   const [tab, setTab] = useState<Tab>("directory");
-  const [f, setF] = useState<DirectoryFilters>(DEFAULT_FILTERS);
+  const [params] = useSearchParams();
+  const [f, setF] = useState<DirectoryFilters>({ ...DEFAULT_FILTERS, q: params.get("q") ?? "" });
+  useEffect(() => {                                     // the top-bar search opens this page with ?q=
+    const q = params.get("q");
+    if (q !== null) { setTab("directory"); setF((prev) => ({ ...DEFAULT_FILTERS, ...prev, q })); }
+  }, [params]);
   const [breakdownKey, setBreakdownKey] = useState<BreakdownKey>("department");
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
@@ -214,7 +220,7 @@ export function StaffManagementPage() {
     : null;
   const att = useApi<StaffAttendanceOverviewResponse>(attUrl);
 
-  // Auto-refresh data every 2 minutes to reflect background syncs
+  // Re-read stored data every 2 minutes so the page shows the scheduled 15-minute syncs without a manual refresh
   useEffect(() => {
     const timer = setInterval(() => {
       dash.reload();
@@ -255,7 +261,7 @@ export function StaffManagementPage() {
         subtitle="Centralized Pocket HRMS employee directory, organization KPIs, profile view, and attendance telemetry."
         actions={
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <Badge kind="ok">Auto-sync: Every 2 min</Badge>
+            <Badge kind="ok">Auto-sync: every 15 min</Badge>
           </div>
         }
       />
@@ -278,7 +284,7 @@ export function StaffManagementPage() {
 
       {data.kpis.total_employees === 0 && (
         <Notice kind="info">
-          No synchronized Pocket HRMS employees yet. Background synchronization runs automatically every 2 minutes.
+          No synchronized Pocket HRMS employees yet. The scheduled synchronisation runs every 15 minutes (attendance 07:00-22:00 IST, employee master about hourly) - see the Sync centre.
         </Notice>
       )}
 
@@ -539,6 +545,12 @@ export function StaffManagementPage() {
                 />
               </div>
 
+              {att.data.records_truncated && (
+                <Notice kind="info">
+                  Showing the first {att.data.records.length.toLocaleString("en-IN")} of {att.data.summary.total_records.toLocaleString("en-IN")} records
+                  (the counts above include all of them). Narrow the date range or the filters to see the rest.
+                </Notice>
+              )}
               {att.data.unmatched_records.length > 0 && (
                 <Notice kind="warn">
                   {att.data.unmatched_records.length} attendance record(s) have an EmployeeCode not found in Pocket HRMS Employee Master:{" "}

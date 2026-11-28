@@ -76,7 +76,8 @@ def current_principal(
 def require(perm: Perm) -> Callable[..., Principal]:
     """Route dependency: authenticated AND holding `perm` (AuthorizationError -> 403)."""
 
-    def _guard(principal: Principal = Depends(current_principal)) -> Principal:
+    def _guard(request: Request, principal: Principal = Depends(current_principal)) -> Principal:
+        request.state.principal = principal           # read by the audit middleware (api/main.py)
         if principal.must_change_password:
             raise HTTPException(status.HTTP_403_FORBIDDEN, PASSWORD_CHANGE_REQUIRED)
         require_permission(principal, perm)

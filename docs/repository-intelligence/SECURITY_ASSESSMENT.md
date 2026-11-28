@@ -40,12 +40,12 @@ Severity reflects impact **in this application's actual context**: a single-comp
 - **Risk:** any code-execution bug (e.g. in file parsing libraries) runs with full machine privileges; if `.env` binds a non-loopback `API_HOST`, the app is reachable directly over plain HTTP, bypassing IIS TLS. Actual `.env`/bind address: `ACCESS REQUIRED`.
 - **Remediation:** dedicated low-privilege service account (the `-User` mode already exists); only open the firewall for IIS (443); keep `API_HOST=127.0.0.1` behind IIS.
 
-### SEC-03 — MEDIUM — Device pseudonymisation key can be empty/public
+### SEC-03 — MEDIUM — Device pseudonymisation key can be empty/public — **PARTLY MITIGATED 2026-11-28 (P7a)** — the monitor warns when the key is empty; a dedicated key is not introduced because changing the key changes every stored code (needs approval)
 - **Evidence:** `sales/geo.device_code` = `HMAC_SHA256("apis-field-sales:" + APP_SECRET_KEY, imei)`. `APP_SECRET_KEY` is optional outside production and absent in the default no-login setup → key is the public constant `"apis-field-sales:"`.
 - **Risk:** IMEIs (15 digits, Luhn check, known manufacturer TAC prefixes) can be brute-forced from stored codes → re-identification of personal device identifiers. Rotating the key also silently breaks "same phone" warning signs (codes change).
 - **Remediation:** a dedicated, mandatory pseudonymisation key (separate from the session key) checked at start-up when Module 2 is used.
 
-### SEC-04 — MEDIUM — Authorization inconsistencies between modules
+### SEC-04 — MEDIUM — Authorization inconsistencies between modules — **PARTLY FIXED 2026-11-28 (P7a)** — reading Module 2 settings needs MANAGE_SETTINGS; case review (HODs review their own team) and resend (HR Operator) kept as working capabilities; HOD data scoping awaits a decision
 - **Evidence (verified in `api/routers/sales.py`):**
   - `PUT /sales/cases/{date}/{code}` (a write that feeds the learning model) requires only `VIEW_INSIGHTS`.
   - `GET /sales/settings` requires `VIEW_INSIGHTS` (exposes Director/HR/BCC/pilot addresses); Module 1 equivalent needs `MANAGE_SETTINGS`.
@@ -54,15 +54,15 @@ Severity reflects impact **in this application's actual context**: a single-comp
 - **Context:** README says the application has one user (HR), which limits current impact. Risk grows as soon as VIEWER/HOD logins are created.
 - **Remediation:** align permissions (writes ≥ UP; settings read ≥ MS); apply scoping consistently or document VIEWER as "sees everything".
 
-### SEC-05 — MEDIUM — Field Sales actions are not audited
+### SEC-05 — MEDIUM — Field Sales actions are not audited — **FIXED 2026-11-28 (P7a)** — every Module 2 change is written to the audit log by the security middleware
 - **Evidence:** zero `record_activity` calls in `sales/` and `api/routers/sales.py` (verified by grep). Uploads, staff edits/imports, settings changes (including switching to live, pilot lists, BCC), sends/resends, case reviews, holiday decisions and sign switches leave no entry in `audit.user_activity_log`. Only `updated_by`/`approved_by`/`reviewed_by` columns record the last actor.
 - **Remediation:** mirror Module 1's audit calls.
 
-### SEC-06 — LOW — Field Sales xlsx bypasses file inspection
+### SEC-06 — LOW — Field Sales xlsx bypasses file inspection — **FIXED 2026-11-28 (P7a)** — Bizom files go through `inspect_file` and a row cap
 - **Evidence:** `sales/bizom.read_rows` calls `read_raw(data, "xlsx")` directly; `inspect_file` (macro, encryption, zip-integrity checks) is never used in Module 2. CSV path has no `MAX_ROWS` limit. Formulas are still not evaluated (openpyxl `data_only`).
 - **Remediation:** route Module 2 through `inspect_file`.
 
-### SEC-07 — LOW — CSV formula injection in the Database screen export
+### SEC-07 — LOW — CSV formula injection in the Database screen export — **FIXED 2026-11-28 (P7a/P7b)** — `core/safecsv.py` for every server CSV, same rule in the browser's Export CSV
 - **Evidence:** `api/routers/database.py rows_csv` writes cell values as-is. A value starting with `=`, `+`, `-`, `@` (e.g. a name from an uploaded HR/Bizom file) is interpreted as a formula when HR opens the CSV in Excel. **Excel exports are not affected**: every `xlsxwriter.Workbook(...)` is created with `strings_to_formulas: False` (verified at all 10 call sites).
 - **Remediation:** prefix risky leading characters with `'` in the CSV export.
 
