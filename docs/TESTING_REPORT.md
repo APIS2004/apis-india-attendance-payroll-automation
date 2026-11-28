@@ -80,3 +80,14 @@ delivery (must not be tested with real recipients) · IIS / TLS · Windows Task 
 Bizom column layouts of current exports (use "Check files") · Pocket HRMS category value for field sales ("Sales") ·
 code formats (Bizom vs Pocket HRMS) · how often file punches differ from the API · first scheduled Pocket HRMS sync runs
 on the server.
+
+## 7. Phase P9 (analytics and usability) — 2026-11-28
+
+| Check | Result |
+|---|---|
+| Backend `pytest tests` | 323 passed, 1 failed (the Windows-only backup / restore test) |
+| Frontend `vitest` | 42 passed; typecheck and production build OK |
+| New tests | `test_analytics_forecast.py` (method, range, withheld forecast, skipped weekdays), `test_analytics.py` (API on 5 weeks of real Module 1 processing, sales, workforce), `AnalyticsPage.test.tsx` (tiles and change wording, keyboard tooltip, table view, scope, heat-map drill-down, withheld projection, workforce) |
+| UAT walkthrough (`tools/uat/`) | 18 / 18 passed after the change (journey 6 now uses Quick search) |
+| Responsive audit | every menu page (34) at 390 px and 768 px: no horizontal page overflow |
+| Defect found by the UAT and fixed | Quick search offered inactive employees but the Staff directory opened filtered to active ones (empty list); it now opens with all statuses |

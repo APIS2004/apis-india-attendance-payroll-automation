@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useApi, withQuery } from "../api/useApi";
 import { LineChart } from "../components/charts";
 import { Badge, DataTable, ErrorNotice, Loading, Notice, PageHeader, type BadgeKind, type Column } from "../components/ui";
@@ -15,7 +15,7 @@ interface Summary {
     by_category: Named[]; by_department: Named[]; by_location: Named[]; by_hod: Named[] };
   attendance: null | { source: string; date: string; employees: number; tracked: number; attendance_pct: number | null; present: number; absent: number;
     half_day: number; leave: number; on_duty: number; wfh: number; missing_punch: number; late: number; left_early: number;
-    by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: { date: string; attendance_pct: number | null }[];
+    by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: { date: string; attendance_pct: number | null; absent?: number; late?: number; missing_punch?: number; present?: number }[];
     by_location?: GroupRow[]; location_source?: string | null; by_manager?: GroupRow[]; manager_source?: string };
   punches: null | { source: string; date: string; records: number; both_punches: number; single_punch: number; no_punch: number; unmatched: number };
   sales: { source: string; sales_workforce_pocket: number; latest: null | { date: string; people: number; attendance_pct: number | null; present: number;
@@ -26,7 +26,7 @@ interface Summary {
   modules: ModuleState[];
   attention: Attention[];
 }
-interface Drill { title: string; path: string; source?: string }
+export interface Drill { title: string; path: string; source?: string }
 interface PersonRow { code: string; name: string | null; department?: string | null; hod?: string | null; status?: string; in?: string | null;
   out?: string | null; designation?: string | null; location?: string | null; category?: string | null; detail?: string; kind?: string; flags?: string[] }
 
@@ -42,11 +42,26 @@ export function when(iso: string | null | undefined): string {
 }
 
 /** A key number that opens the list of people behind it. */
-function Metric({ label, value, hint, tone, onOpen }: { label: string; value: ReactNode; hint?: ReactNode; tone?: BadgeKind; onOpen?: () => void }) {
+interface Delta { by: number | null; vs: string; goodWhen: "up" | "down"; unit?: string }
+
+/** "+2 vs 12-Nov" against the previous processed day; colour AND arrow AND words say whether it is better. */
+function DeltaMini({ d }: { d: Delta }) {
+  if (d.by === null) return null;
+  const dir = d.by === 0 ? "flat" : d.by > 0 ? "up" : "down";
+  const cls = dir === "flat" ? "flat" : dir === d.goodWhen ? "good" : "bad";
+  return (
+    <span className={`delta-mini delta ${cls}`} title={`Change against ${d.vs}`}>
+      <span aria-hidden="true">{dir === "up" ? "▲" : dir === "down" ? "▼" : "■"}</span> {d.by > 0 ? "+" : ""}{d.by}{d.unit ?? ""}
+      <span className="sr-only"> against {d.vs}{cls === "good" ? ", better" : cls === "bad" ? ", worse" : ""}</span>
+    </span>
+  );
+}
+
+function Metric({ label, value, hint, tone, onOpen, delta }: { label: string; value: ReactNode; hint?: ReactNode; tone?: BadgeKind; onOpen?: () => void; delta?: Delta }) {
   const body = (
     <>
       <span className="metric-label">{label}</span>
-      <span className={`metric-value${tone ? ` tone-${tone}` : ""}`}>{value ?? "—"}</span>
+      <span className={`metric-value${tone ? ` tone-${tone}` : ""}`}>{value ?? "—"}{delta && <DeltaMini d={delta} />}</span>
       {hint && <span className="metric-hint">{hint}</span>}
     </>
   );
@@ -72,7 +87,7 @@ function BarList({ items, onOpen, empty = "No data" }: { items: Named[]; onOpen:
   );
 }
 
-function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => void }) {
+export function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => void }) {
   const { data, error, loading } = useApi<{ total: number; rows: PersonRow[]; source: string; date?: string }>(drill.path);
   const conflict = drill.path.includes("/conflicts");
   const columns: Column<PersonRow>[] = conflict
@@ -107,6 +122,7 @@ interface GroupRow { name: string; employees: number; tracked: number; attendanc
 
 export function CommandCentrePage() {
   const { data, error, loading, reload } = useApi<Summary>("/v1/command-centre");
+  const navigate = useNavigate();
   const [drill, setDrill] = useState<Drill | null>(null);
   const open = (title: string, path: string) => setDrill({ title, path });
 
@@ -119,6 +135,11 @@ export function CommandCentrePage() {
   if (!data) return <div className="command-centre">{header}{error ? <ErrorNotice error={error} /> : <Loading lines={6} />}</div>;
   const { workforce: w, attendance: a, punches: p, sales, sync } = data;
   const sl = sales.latest;
+  const prev = a && a.trend.length > 1 ? a.trend[a.trend.length - 2] : null;
+  const cur = a && a.trend.length ? a.trend[a.trend.length - 1] : null;
+  const dl = (k: "attendance_pct" | "absent" | "late" | "missing_punch" | "present", goodWhen: "up" | "down", unit = ""): Delta | undefined =>
+    prev && cur && prev[k] !== undefined && cur[k] !== undefined && prev[k] !== null && cur[k] !== null
+      ? { by: Math.round(((cur[k] as number) - (prev[k] as number)) * 10) / 10, vs: fmtDate(prev.date), goodWhen, unit } : undefined;
   const att = (status: string, flag?: string) => withQuery("/v1/command-centre/attendance", { date: a?.date, status, flag });
   const wf = (params: Record<string, string>) => withQuery("/v1/command-centre/workforce", params);
   const syncFailed = Object.values(sync.apis).some((x) => x.status === "FAILED");
@@ -144,14 +165,17 @@ export function CommandCentrePage() {
           onOpen={w.synced ? () => open("All employees", wf({ state: "all" })) : undefined} />
         <Metric label="Active" value={w.synced ? w.active : "—"} tone="ok" onOpen={w.synced ? () => open("Active employees", wf({ state: "active" })) : undefined} />
         <Metric label="Inactive" value={w.synced ? w.inactive : "—"} onOpen={w.synced ? () => open("Inactive employees", wf({ state: "inactive" })) : undefined} />
-        <Metric label="Present" value={a ? a.present + a.on_duty + a.wfh : "—"} tone="ok"
+        <Metric label="Attendance" value={a?.attendance_pct === null || a?.attendance_pct === undefined ? "—" : `${a.attendance_pct}%`}
+          delta={dl("attendance_pct", "up", " pts")} hint={a ? `${fmtDate(a.date)} · vs previous processed day` : "No day processed"}
+          onOpen={a ? () => navigate("/analytics") : undefined} />
+        <Metric label="Present" value={a ? a.present + a.on_duty + a.wfh : "—"} tone="ok" delta={dl("present", "up")}
           hint={a ? `${fmtDate(a.date)} · incl. on duty / WFH` : "No day processed"} onOpen={a ? () => open("Present", att("PRESENT")) : undefined} />
-        <Metric label="Absent" value={a?.absent} tone={a?.absent ? "fail" : undefined} hint={a ? fmtDate(a.date) : undefined}
+        <Metric label="Absent" value={a?.absent} tone={a?.absent ? "fail" : undefined} hint={a ? fmtDate(a.date) : undefined} delta={dl("absent", "down")}
           onOpen={a ? () => open("Absent", att("ABSENT")) : undefined} />
         <Metric label="Half day" value={a?.half_day} onOpen={a ? () => open("Half day", att("HALF_DAY")) : undefined} />
-        <Metric label="Missing punch" value={a?.missing_punch} tone={a?.missing_punch ? "warn" : undefined}
+        <Metric label="Missing punch" value={a?.missing_punch} tone={a?.missing_punch ? "warn" : undefined} delta={dl("missing_punch", "down")}
           onOpen={a ? () => open("Missing punch", att("MISSING_PUNCH")) : undefined} />
-        <Metric label="Late arrivals" value={a?.late} tone={a?.late ? "warn" : undefined} onOpen={a ? () => open("Late arrivals", att("", "LATE")) : undefined} />
+        <Metric label="Late arrivals" value={a?.late} tone={a?.late ? "warn" : undefined} delta={dl("late", "down")} onOpen={a ? () => open("Late arrivals", att("", "LATE")) : undefined} />
         <Metric label="Sales workforce" value={w.synced ? sales.sales_workforce_pocket : "—"} hint="Active, Pocket HRMS category Sales"
           onOpen={w.synced ? () => open("Sales workforce", wf({ category: "Sales" })) : undefined} />
         <Metric label="Data sync" value={!sync.token_configured ? "Not set up" : syncFailed ? "Failed" : "OK"} tone={syncFailed ? "fail" : sync.token_configured ? "ok" : "warn"}

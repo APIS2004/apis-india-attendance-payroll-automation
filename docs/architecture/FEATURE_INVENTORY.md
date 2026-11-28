@@ -1,4 +1,4 @@
-# Feature inventory — APIS HR Command Centre (phases P3–P7, 2026-11-28)
+# Feature inventory — APIS HR Command Centre (phases P3–P9, 2026-11-28)
 
 Status words: **WORKING** (implemented and covered by automated tests on synthetic data), **NEEDS VALIDATION** (works in
 tests; must still be checked with real APIS data on the server), **PARTIALLY WORKING**, **NOT IMPLEMENTED**, **OUT OF SCOPE**.
@@ -43,12 +43,16 @@ No production data was available to this environment, so nothing is marked as va
 | HR attention list with source, rule, date and drill-down | WORKING | `command_centre/service.py: attention()` |
 | Data-quality checks (Pocket HRMS vs local masters) | WORKING | `workforce.conflicts()` |
 | HOD / Management data scoping (see only own department) | NOT IMPLEMENTED | the Management role currently sees all data read-only; needs a decision on how users map to HODs |
-| Global employee search in the top bar | WORKING | P7b: opens the Staff directory with the search (`p7.test.tsx`) |
+| Global employee search in the top bar | WORKING | P9: folded into Quick search (Ctrl+K) |
 | Notification centre | NOT IMPLEMENTED | the HR attention list plays this role |
 | Audit log page (Administration) | WORKING | P7b, `GET /api/v1/admin/audit` (Administrators); Module 2 changes now audited (SEC-05) |
 | Data-synchronisation and data-quality reports, Excel | WORKING | P7b, Reports → Data sync & quality (`test_p7_gaps.py`) |
 | Location-wise attendance, reporting-manager summary | WORKING / NEEDS VALIDATION | P7b, Command Centre; location from Pocket HRMS, manager from the routing master; drill-down to people |
 | Bizom file check before processing | WORKING / NEEDS VALIDATION | P7b, "Check files": report, date, rows, people, missing reports; saves nothing, no personal data |
+| Analytics & forecast (trends, period comparison, weekday, HOD heat-map, workforce movement, labelled projection with backtest) | WORKING / NEEDS VALIDATION | P9, `docs/analytics/ANALYTICS_AND_FORECAST.md`; projection quality to be judged on real history |
+| Quick search (Ctrl+K) for pages and employees | WORKING | P9, `p7.test.tsx`, UAT journey 6 |
+| Command Centre change vs previous day | WORKING | P9 |
+| Responsive layout (390 / 768 px) | WORKING | P9 audit: no horizontal overflow on 34 pages |
 | Performance at 2,500 employees × 31 days | MEASURED | P7c, `tools/perf_check.py`, `docs/quality/PERFORMANCE.md` |
 | Module 1 on the workforce service | WORKING / NEEDS VALIDATION | phase P6: each day checked against Pocket HRMS (identity + punches), Insights card, CSV, Command Centre item; counting unchanged (D2, golden test) — `docs/modules/MODULE_1_ON_MODULE_3.md` |
 | CDC / incremental sync | OUT OF SCOPE (not supported) | see `docs/pocket-hrms-integration/CDC_INVESTIGATION.md`; 15-minute fallback in place |

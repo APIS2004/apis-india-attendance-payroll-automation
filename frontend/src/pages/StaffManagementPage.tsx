@@ -178,11 +178,14 @@ function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) 
 export function StaffManagementPage() {
   const [tab, setTab] = useState<Tab>("directory");
   const [params] = useSearchParams();
-  const [f, setF] = useState<DirectoryFilters>({ ...DEFAULT_FILTERS, q: params.get("q") ?? "" });
-  useEffect(() => {                                     // the top-bar search opens this page with ?q=
-    const q = params.get("q");
-    if (q !== null) { setTab("directory"); setF((prev) => ({ ...DEFAULT_FILTERS, ...prev, q })); }
-  }, [params]);
+  const fromLink = (): Partial<DirectoryFilters> => {
+    const st = params.get("status");
+    return { q: params.get("q") ?? "", ...(st && ["ACTIVE", "INACTIVE", "ALL"].includes(st) ? { status: st } : {}) };
+  };
+  const [f, setF] = useState<DirectoryFilters>({ ...DEFAULT_FILTERS, ...fromLink() });
+  useEffect(() => {                                     // quick search opens this page with ?q= (and ?status=ALL)
+    if (params.get("q") !== null) { setTab("directory"); setF((prev) => ({ ...prev, ...fromLink() })); }
+  }, [params]); // eslint-disable-line react-hooks/exhaustive-deps
   const [breakdownKey, setBreakdownKey] = useState<BreakdownKey>("department");
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 

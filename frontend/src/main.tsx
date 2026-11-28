@@ -7,6 +7,7 @@ import { FeedbackProvider } from "./components/feedback";
 import "./styles.css";
 import "./interaction.css";
 import "./modules.css";
+import "./analytics.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
