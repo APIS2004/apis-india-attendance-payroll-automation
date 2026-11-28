@@ -36,3 +36,17 @@ test("reconciliation says when Pocket HRMS has nothing to compare", async () => 
   expect(screen.getByText(/No Pocket HRMS attendance synchronised/)).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "CSV" })).not.toBeInTheDocument();
 });
+
+test("day status shows the Module 1 x Pocket HRMS cross-tab and the per-person differences (P11)", async () => {
+  respond({ ...REC, day_status: { available: true, checked: 9, counts: { APPLICATION_ONLY_IN_POCKET: 1 }, api_only: 0,
+    status_matrix: [{ module1: "PRESENT", pocket: "Present", count: 7 }, { module1: "LEAVE", pocket: "Leave", count: 2 }],
+    application_matrix: [{ module1: "PRESENT", apply_type: "OD - FH", apply_status: "Approved", count: 1 }],
+    items: [{ code: "E2", name: "Late Arrival", kind: "APPLICATION_ONLY_IN_POCKET", explanation: "", status: "PRESENT", pocket_status: "Present",
+      file_shift: "General Shift", pocket_shift: "General Shift", file_application: null, pocket_application: "OD - FH Approved" }] } });
+  render(<MemoryRouter><ReconciliationCard date="2026-11-13" /></MemoryRouter>);
+  expect(await screen.findByText(/Day status \(Pocket HRMS Get Attendance\)/)).toBeInTheDocument();
+  expect(screen.getAllByText("OD - FH").length).toBeGreaterThan(0);
+  expect(screen.getByText("OD - FH Approved")).toBeInTheDocument();
+  expect(screen.getByText("Application only in Pocket HRMS")).toBeInTheDocument();
+  expect(screen.getByText(/nothing is mapped automatically/)).toBeInTheDocument();
+});

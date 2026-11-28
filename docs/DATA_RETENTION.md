@@ -20,6 +20,7 @@ Both screens now read the configured value (`GET /api/v1/sales/retention`); noth
 | **Never stored** | | | | | |
 | Phone numbers (`Phone No`), outlet mobile numbers | not read by the parser | — | — | — | — |
 | Raw IMEI | only its keyed hash | — | — | — | — |
+| Pocket HRMS Get Attendance: check-in / check-out location, latitude, longitude, device id, leave balance, free-text remarks | not read into the database (P11) | — | — | — | — |
 | Selfie images | only links + fingerprints | — | — | — | — |
 | Uploaded Bizom files | read in memory; only the file **name** is stored. Inbox files are deleted after a complete day | — | — | — | — |
 

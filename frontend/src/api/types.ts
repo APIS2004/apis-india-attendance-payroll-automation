@@ -457,6 +457,7 @@ export interface StaffEmployee {
   hod_name: string | null;
   /** HOD from the Module 1 routing master (local routing data), shown only when Pocket HRMS has none. */
   routing_hod?: string | null;
+  reporting_manager_source?: "pocket_hrms" | "local_routing_master" | null;
   reporting_manager: string | null;
   emp_status: string;
   is_active: boolean;
@@ -581,6 +582,12 @@ export interface StaffEmployeeProfile {
     reporting_manager: string | null;
     reporting_manager_source: string | null;
   };
+  /** Latest Pocket HRMS Get Attendance record (phase P11), as Pocket HRMS reports it. */
+  day_status?: {
+    date: string; status: string | null; planned_shift: string | null; shift_time: string | null; in_time: string | null;
+    out_time: string | null; total_working_hrs: string | null; apply_type: string | null; apply_status: string | null;
+    accepted_manager: string | null; accepted_date: string | null; synced_at: string;
+  } | null;
   attendance_overview: {
     from_date: string;
     to_date: string;

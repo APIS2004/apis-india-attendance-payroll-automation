@@ -1,8 +1,8 @@
 # Database schema
 
 Generated from the SQLAlchemy models (`database/models/`) on 2026-11-28 — it reflects the code, not a guess. One SQLite database
-(WAL mode); schema changes only through Alembic migrations (`database/migrations/versions/`, 22 migrations, latest `0022_user_session_controls`).
-All migrations added in this programme (0021, 0022) are additive. The Database page lists 36 tables: these 35 plus `alembic_version` (migration bookkeeping). Every table below lives in the application schema.
+(WAL mode); schema changes only through Alembic migrations (`database/migrations/versions/`, 23 migrations, latest `0023_pocket_day_status_holidays`).
+All migrations added in this programme (0021, 0022, 0023) are additive. The Database page lists 38 tables: these 37 plus `alembic_version` (migration bookkeeping). Every table below lives in the application schema.
 
 Identity rule everywhere: the employee code, trimmed and upper-cased. Pocket HRMS (`pocket_employee`) is the authoritative
 employee master; `employee` (Module 1 routing master) and `sales_employee` (Module 2 staff list) hold only routing data that
@@ -54,6 +54,19 @@ History of what Pocket HRMS changed: one row per new / changed / missing / retur
 | `occurred_at` | DATETIME | no |  |
 
 Indexes: `ix_pocket_change_code` (entity, employee_code); `ix_pocket_change_occurred` (occurred_at)
+
+### `pocket_day_status` (P11)
+
+Day status from Pocket HRMS Get Attendance: one row per employee code and date (`uq_pocket_day_status_code_date`). Columns:
+`employee_code`, `attendance_date`, `status`, `planned_shift`, `shift_time`, `shift_start`, `shift_end`, `in_time`, `out_time`,
+`total_working_hrs`, `reporting_manager_code`, `reporting_manager_name`, `apply_type`, `apply_date`, `apply_status`,
+`accepted_date`, `accepted_manager_code`, `accepted_manager_name`, `total_working_days`, `is_matched`, `synced_at`.
+Changes go to `pocket_change` (entity `DAY_STATUS`). Indexes: `ix_pocket_day_status_date`, `ix_pocket_day_status_rm`.
+
+### `pocket_holiday` (P11)
+
+Holiday calendar from Pocket HRMS Get Holidays: `year`, `location`, `holiday_date` (unique with location), `name`,
+`is_optional`, `missing_since` (no longer returned; never deleted), `synced_at`. Index: `ix_pocket_holiday_year`.
 
 ### `pocket_employee`
 

@@ -12,6 +12,10 @@ since" filter were found. The fallback in the brief is used: **automatic synchro
 | Change detection | content hash per employee: unchanged rows are not rewritten; new / changed / missing / returned recorded in `pocket_change` | per code + date upsert; changed punches recorded in `pocket_change` |
 | API calls / day | ≈ 24 | ≈ 60 (≈ 110 in total, vs ≈ 1,440 with the earlier 2-minute loop) |
 
+Phase P11 adds two more to the same job and lock: **day status** (Get Attendance, yesterday + today, after the punches,
+07:00–22:00 IST, ≈ 60 calls a day) and the **holiday calendar** of the current year (Get Holidays, once a day). Day-status
+changes are kept in `pocket_change` (entity `DAY_STATUS`); a holiday no longer returned keeps its row with `missing_since`.
+
 Job: `main.py pocket-sync` (`integrations/pockethrms/autosync.py`), registered by `deploy/scripts/register_pocket_sync.ps1`
 (every 15 minutes, least-privilege account). The web application does **not** run a sync thread, so the interactive app is
 never blocked by a sync.
