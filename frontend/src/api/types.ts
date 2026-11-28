@@ -427,3 +427,205 @@ export interface EmployeeReport {
 }
 
 
+
+// ---- Pocket HRMS Staff & Employee Management ----
+
+export interface StaffBreakdownItem {
+  name: string;
+  total: number;
+  active: number;
+  inactive: number;
+}
+
+export interface StaffEmployee {
+  code: string;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  grade: string | null;
+  category: string | null;
+  company: string | null;
+  branch: string | null;
+  location: string | null;
+  city: string | null;
+  state: string | null;
+  cost_centre: string | null;
+  hod_name: string | null;
+  reporting_manager: string | null;
+  emp_status: string;
+  is_active: boolean;
+  date_of_joining: string | null;
+  last_working_date: string | null;
+  synced_at: string;
+}
+
+export interface StaffSyncRun {
+  id: number;
+  sync_type: string;
+  target_from: string | null;
+  target_to: string | null;
+  status: "RUNNING" | "SUCCESS" | "FAILED";
+  records_fetched: number;
+  records_inserted: number;
+  records_updated: number;
+  records_unchanged: number;
+  duplicates_skipped: number;
+  partial_skipped: number;
+  unmatched_count: number;
+  error_kind: string | null;
+  error_message: string | null;
+  triggered_by: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface StaffSyncStatus {
+  token_configured: boolean;
+  last_employee_sync_at: string | null;
+  last_attendance_sync_at: string | null;
+  recent_runs: StaffSyncRun[];
+}
+
+export interface StaffDashboardResponse {
+  kpis: {
+    total_employees: number;
+    active_employees: number;
+    inactive_employees: number;
+    by_status: { name: string; count: number }[];
+    by_department: StaffBreakdownItem[];
+    by_location: StaffBreakdownItem[];
+    by_hod: StaffBreakdownItem[];
+    by_designation: StaffBreakdownItem[];
+  };
+  facets: {
+    departments: string[];
+    designations: string[];
+    hods: string[];
+    locations: string[];
+    categories: string[];
+    statuses: string[];
+  };
+  employees: StaffEmployee[];
+  pagination: {
+    page: number;
+    page_size: number;
+    total: number;
+    total_pages: number;
+  };
+  sync: StaffSyncStatus;
+}
+
+export interface StaffAttendanceRow {
+  employee_code: string;
+  employee_name: string | null;
+  department: string | null;
+  designation: string | null;
+  grade: string | null;
+  location: string | null;
+  hod_name: string | null;
+  attendance_date: string;
+  in_time: string | null;
+  out_time: string | null;
+  in_raw: string | null;
+  out_raw: string | null;
+  early_time: string | null;
+  late_time: string | null;
+  total_working_hrs: string | null;
+  ot_hours: string | null;
+  normal_working_hours: string | null;
+  normal_working_hours_woho: string | null;
+  punch_state: "PUNCHED" | "SINGLE_PUNCH_OUT_MISSING" | "SINGLE_PUNCH_IN_MISSING" | "NO_PUNCH" | string;
+  is_matched: boolean;
+  hr_status: string | null;
+  synced_at: string;
+}
+
+export interface StaffEmployeeProfile {
+  employee_info: {
+    code: string;
+    name: string;
+    first_name: string | null;
+    middle_name: string | null;
+    last_name: string | null;
+  };
+  employment_info: {
+    emp_status: string;
+    is_active: boolean;
+    date_of_joining: string | null;
+    confirmation_date: string | null;
+    resignation_date: string | null;
+    last_working_date: string | null;
+    grade: string | null;
+    category: string | null;
+    work_email: string | null;
+    synced_at: string;
+  };
+  organizational_info: {
+    company: string | null;
+    department: string | null;
+    designation: string | null;
+    branch: string | null;
+    location: string | null;
+    city: string | null;
+    state: string | null;
+    cost_centre: string | null;
+  };
+  reporting_structure: {
+    hod_name: string | null;
+    reporting_manager: string | null;
+    reporting_manager_source: string | null;
+  };
+  attendance_overview: {
+    from_date: string;
+    to_date: string;
+    summary: {
+      days_recorded: number;
+      punched_days: number;
+      single_punch_days: number;
+      no_punch_days: number;
+      missing_days: number;
+    };
+    missing_dates: string[];
+    records: StaffAttendanceRow[];
+  };
+}
+
+export interface StaffAttendanceOverviewResponse {
+  from_date: string;
+  to_date: string;
+  summary: {
+    total_records: number;
+    punched: number;
+    single_punch: number;
+    no_punch: number;
+    unmatched: number;
+    missing_active_employees: number;
+  };
+  records: StaffAttendanceRow[];
+  unmatched_records: StaffAttendanceRow[];
+  missing_employees: {
+    code: string;
+    name: string;
+    department: string | null;
+    designation: string | null;
+    location: string | null;
+    hod_name: string | null;
+  }[];
+}
+
+export interface StaffSyncResult {
+  run_id?: number;
+  sync_type?: string;
+  status: "SUCCESS" | "FAILED";
+  records_fetched?: number;
+  records_inserted?: number;
+  records_updated?: number;
+  records_unchanged?: number;
+  duplicates_skipped?: number;
+  partial_skipped?: number;
+  unmatched_count?: number;
+  error_kind?: string | null;
+  error_message?: string | null;
+  employee_sync?: StaffSyncResult;
+  attendance_sync?: StaffSyncResult | null;
+}

@@ -1,0 +1,115 @@
+"""Tables for Pocket HRMS Staff & Employee Management (isolated from daily/sales workflow tables)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, Date, Index, Integer, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from core.timeutils import now_utc
+from database.models.base import Base, BigId, UtcDateTime
+
+SCHEMA = "daily"
+
+
+class PocketEmployee(Base):
+    """Synchronized employee master sourced from Pocket HRMS GetEmployeeMasterfiltered."""
+
+    __tablename__ = "pocket_employee"
+    __table_args__ = (
+        Index("ix_pocket_employee_status", "emp_status"),
+        Index("ix_pocket_employee_dept", "department"),
+        Index("ix_pocket_employee_loc", "location"),
+        Index("ix_pocket_employee_hod", "hod_name"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    first_name: Mapped[str | None] = mapped_column(String(150))
+    middle_name: Mapped[str | None] = mapped_column(String(100))
+    last_name: Mapped[str | None] = mapped_column(String(100))
+    company: Mapped[str | None] = mapped_column(String(150))
+    category: Mapped[str | None] = mapped_column(String(100))
+    department: Mapped[str | None] = mapped_column(String(150))
+    designation: Mapped[str | None] = mapped_column(String(150))
+    grade: Mapped[str | None] = mapped_column(String(80))
+    branch: Mapped[str | None] = mapped_column(String(100))
+    location: Mapped[str | None] = mapped_column(String(200))
+    city: Mapped[str | None] = mapped_column(String(100))
+    state: Mapped[str | None] = mapped_column(String(100))
+    cost_centre: Mapped[str | None] = mapped_column(String(150))
+    hod_name: Mapped[str | None] = mapped_column(String(200))
+    emp_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    date_of_joining: Mapped[date | None] = mapped_column(Date)
+    confirmation_date: Mapped[date | None] = mapped_column(Date)
+    resignation_date: Mapped[date | None] = mapped_column(Date)
+    last_working_date: Mapped[date | None] = mapped_column(Date)
+    work_email: Mapped[str | None] = mapped_column(String(320))
+    raw_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc, onupdate=now_utc)
+
+
+class PocketAttendance(Base):
+    """Synchronized daily attendance punch/hours records from Pocket HRMS GetAttendanceAPI."""
+
+    __tablename__ = "pocket_attendance"
+    __table_args__ = (
+        UniqueConstraint("employee_code", "attendance_date", name="uq_pocket_att_code_date"),
+        Index("ix_pocket_att_date", "attendance_date"),
+        Index("ix_pocket_att_code", "employee_code"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    employee_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    employee_name: Mapped[str | None] = mapped_column(String(200))
+    designation: Mapped[str | None] = mapped_column(String(150))
+    grade: Mapped[str | None] = mapped_column(String(80))
+    attendance_date: Mapped[date] = mapped_column(Date, nullable=False)
+    in_time: Mapped[str | None] = mapped_column(String(16))
+    out_time: Mapped[str | None] = mapped_column(String(16))
+    in_raw: Mapped[str | None] = mapped_column(String(32))
+    out_raw: Mapped[str | None] = mapped_column(String(32))
+    early_time: Mapped[str | None] = mapped_column(String(16))
+    late_time: Mapped[str | None] = mapped_column(String(16))
+    total_working_hrs: Mapped[str | None] = mapped_column(String(16))
+    ot_hours: Mapped[str | None] = mapped_column(String(16))
+    normal_working_hours: Mapped[str | None] = mapped_column(String(16))
+    normal_working_hours_woho: Mapped[str | None] = mapped_column(String(16))
+    punch_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_matched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+
+
+class PocketSyncRun(Base):
+    """Synchronization audit log and latest status/timestamp for Pocket HRMS API syncs."""
+
+    __tablename__ = "pocket_sync_run"
+    __table_args__ = (
+        Index("ix_pocket_sync_started", "started_at"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    sync_type: Mapped[str] = mapped_column(String(30), nullable=False)  # EMPLOYEES | ATTENDANCE | FULL
+    target_from: Mapped[date | None] = mapped_column(Date)
+    target_to: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)     # RUNNING | SUCCESS | FAILED
+    records_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_inserted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_unchanged: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duplicates_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    partial_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    unmatched_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_kind: Mapped[str | None] = mapped_column(String(40))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    triggered_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 
-from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router
+from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router, staff as staff_router
 from api.sessions import resolve_secret
 from core.config import Settings, get_settings
 from core.exceptions import AppError, AuthorizationError
@@ -96,7 +96,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
         ready = db.reachable and db.schema_revision is not None
         return {"status": "ok" if ready else "not_ready"}
 
-    for router in (auth.router, overview_router.router, daily.router, mail_router.router, automation.router, database_router.router, reports_router.router, employees_router.router, settings_router.router, sales_router.router):
+    for router in (auth.router, overview_router.router, daily.router, mail_router.router, automation.router, database_router.router, reports_router.router, employees_router.router, settings_router.router, sales_router.router, staff_router.router):
         app.include_router(router, prefix=API_PREFIX)
     from api.routers import holidays as holidays_router          # HR's yearly holiday list (PDF), both modules
     app.include_router(holidays_router.router, prefix=API_PREFIX)

@@ -20,6 +20,7 @@ import { SalesPhotosPage } from "./sales/photos";
 import { SalesDayPage, SalesMailPage, SalesOverview, SalesSettingsPage, SalesStaffPage, SalesUpload } from "./sales/pages";
 import { SalesRoutingPage } from "./sales/routing";
 import { SettingsPage } from "./pages/SettingsPage";
+import { StaffManagementPage } from "./pages/StaffManagementPage";
 import { UploadPage } from "./pages/UploadPage";
 
 // Routes exist only for screens the API lists for this user; the API checks permissions on every call.
@@ -30,6 +31,7 @@ const SCREENS: Record<string, ComponentType> = {
   mail: MailPage,
   emails: EmailsPage,
   employees: EmployeesPage,
+  "staff-management": StaffManagementPage,
   automation: AutomationPage,
   reports: ReportsPage,
   "employee-report": EmployeeReportPage,
