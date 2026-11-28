@@ -130,3 +130,7 @@ Job output: `data\logs\<job>_YYYY-MM.log` via `common.ps1 Invoke-App`; exit code
 ## 8. Not present
 
 Docker, CI/CD, IaC, centralised log shipping, monitoring/alerting beyond job alert emails, secrets vault, HA/failover — all `NOT FOUND`. The design intentionally targets one Windows server.
+
+## 9. Update 2026-11-28 — automatic deployment from GitHub
+
+Commits `4b47ff4`…`2d296dd` (pushed directly to `main`) added `deploy/scripts/register_github_sync.ps1` and `sync_from_github.ps1`: a task "APIS GitHub Auto-Sync" polls `origin/main` every 5 minutes and, on any new commit, pulls, installs, builds, runs `check` + `init-db` and restarts the web task. **Every push or merge to `main` is therefore a production deployment.** Analysis, risks and the proposed hardened pipeline: `docs/devops/ENVIRONMENT_ARCHITECTURE.md` and `docs/devops/DEPLOYMENT_ARCHITECTURE.md`.
