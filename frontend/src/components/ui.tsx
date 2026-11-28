@@ -36,7 +36,7 @@ export function KpiCard({ label, value, tone, hint }: { label: string; value: Re
 export function Notice({ kind = "info", children }: { kind?: BadgeKind; children: ReactNode }) {
   return (
     <div className={`notice notice-${kind}`} role={kind === "fail" ? "alert" : "status"}>
-      {children}
+      <div className="notice-body">{children}</div>
     </div>
   );
 }
@@ -249,4 +249,20 @@ export function ActionMessages({ error, message }: { error: string | null; messa
 
 export function pct(v: number | null | undefined): string {
   return v === null || v === undefined ? "Pending HR approval" : `${v.toFixed(2)}%`;
+}
+
+/**
+ * Filter fields in a responsive grid. On phones the grid folds behind one "Filters (n active)" button, so the list
+ * the filters act on is not pushed a screen down; on larger screens it is always open.
+ */
+export function FilterGrid({ active = 0, children }: { active?: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`filter-wrap${open ? " open" : ""}`}>
+      <button type="button" className="btn btn-ghost btn-small filter-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        Filters{active ? ` (${active} active)` : ""} <span aria-hidden="true">{open ? "▲" : "▼"}</span>
+      </button>
+      <div className="filter-grid">{children}</div>
+    </div>
+  );
 }

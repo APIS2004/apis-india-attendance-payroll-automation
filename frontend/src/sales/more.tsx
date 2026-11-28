@@ -57,7 +57,7 @@ export function SalesReportPage() {
             <div className="sales-trend" role="img" aria-label="Attendance by day">
               {r.days.map((d) => (
                 <span key={d.date} title={`${formatDate(d.date)}: ${pctText(d.attendance_pct)} · ${d.absent} absent · ${d.flagged} to check`}>
-                  <i style={{ height: `${Math.max(4, d.attendance_pct ?? 0)}%`, background: (d.attendance_pct ?? 0) >= 90 ? "#16a34a" : (d.attendance_pct ?? 0) >= 75 ? "#d97706" : "#dc2626" }} />
+                  <i style={{ height: `${Math.max(4, d.attendance_pct ?? 0)}%`, background: (d.attendance_pct ?? 0) >= 90 ? "#15803d" : (d.attendance_pct ?? 0) >= 75 ? "#b45309" : "#b91c1c" }} />
                   <small>{d.date.slice(8)}</small>
                 </span>
               ))}

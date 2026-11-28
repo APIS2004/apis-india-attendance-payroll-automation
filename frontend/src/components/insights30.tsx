@@ -25,7 +25,7 @@ export const FS_LEGEND: StripLegend = {
 };
 
 export const pctColor30 = (v: number | null | undefined) =>
-  v === null || v === undefined ? "#e5e7eb" : v >= 90 ? "#16a34a" : v >= 80 ? "#65a30d" : v >= 70 ? "#d97706" : v >= 50 ? "#ea580c" : "#dc2626";
+  v === null || v === undefined ? "#e5e7eb" : v >= 90 ? "#15803d" : v >= 80 ? "#4d7c0f" : v >= 70 ? "#b45309" : v >= 50 ? "#c2410c" : "#b91c1c";
 
 /** Attendance % line (working days) over absent-people bars; off days shaded grey. */
 export function Trend30({ trend, title = "Last 30 report days" }: { trend: Trend30Day[]; title?: string }) {
