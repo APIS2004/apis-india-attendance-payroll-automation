@@ -6,6 +6,9 @@ param(
 )
 . "$PSScriptRoot\common.ps1"
 
+$env:PATH = "C:\Program Files\nodejs;C:\Program Files\Git\cmd;C:\Program Files\GitHub CLI;$env:PATH"
+$Npm = if (Test-Path "C:\Program Files\nodejs\npm.cmd") { "C:\Program Files\nodejs\npm.cmd" } else { "npm" }
+
 $LockDir = "C:\APIS_Attendance_Automation\data\files\locks"
 $LockFile = Join-Path $LockDir "github_sync.lock"
 New-Item -ItemType Directory -Force -Path $LockDir, $LogDir | Out-Null
@@ -63,7 +66,7 @@ try {
     $frontendChanged = $changed | Where-Object { $_ -like "frontend/*" -and $_ -notlike "frontend/dist/*" }
     if ($Force -or $frontendChanged) {
         Write-SyncLog "Building frontend..."
-        cmd.exe /c "npm --prefix frontend install --no-audit --no-fund >> `"$log`" 2>&1 && npm --prefix frontend run build >> `"$log`" 2>&1"
+        cmd.exe /c "`"$Npm`" --prefix frontend install --no-audit --no-fund >> `"$log`" 2>&1 && `"$Npm`" --prefix frontend run build >> `"$log`" 2>&1"
         if ($LASTEXITCODE -ne 0) {
             Write-SyncLog "ERROR: frontend build failed (exit $LASTEXITCODE)"
             exit 4
