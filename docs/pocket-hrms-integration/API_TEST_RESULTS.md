@@ -30,3 +30,11 @@ Executed read-only `GET` probes on `2026-11-28` using `POCKET_HRMS_AUTH_TOKEN` s
   - `2026-11-01` to `2026-11-02` (2 days): `1,384` rows
   - `EmployeeCode` query filter (`?EmployeeCode=A001`): `1` row (`200`)
   - Identifier overlap (`2026-11-26`): `698 / 698` attendance rows matched `Live` employees in Employee Master (`0` unmatched).
+
+## Re-running the discovery on the server
+
+`tools/pocket_hrms_probe.py` repeats these read-only GET checks from the server (standard library only; token from
+`POCKET_HRMS_AUTH_TOKEN` in the environment or `--env-file`). It prints response structure only (status, timing, field
+names, value types, counts, masked code/date shapes), never employee values or the token; `tests/unit/test_pocket_hrms_probe.py`
+enforces that. Example: `.\.venv\Scripts\python.exe tools\pocket_hrms_probe.py employee --env-file .env` (`--auth none|invalid`
+shows the failure responses; `--param name=value` adds query parameters).
