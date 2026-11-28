@@ -26,7 +26,8 @@ function Write-SyncLog([string]$msg) {
 Set-Content -Path $LockFile -Value "$PID $(Get-Date -Format o)" -Encoding ascii
 Push-Location $AppRoot
 try {
-    git fetch origin main 2>&1 | Out-Null
+    # PowerShell 5.1 treats native stderr under $ErrorActionPreference='Stop' as a terminating error; run git via cmd.exe.
+    cmd.exe /c "git fetch origin main > NUL 2>&1"
     if ($LASTEXITCODE -ne 0) {
         Write-SyncLog "ERROR: git fetch origin main failed (exit $LASTEXITCODE)"
         exit 1
@@ -40,7 +41,7 @@ try {
 
     Write-SyncLog "==== Updating from $($local.Substring(0,7)) to $($remote.Substring(0,7)) (Force=$Force)"
     if ($local -ne $remote) {
-        git pull --ff-only origin main 2>&1 | Out-File -Append -Encoding utf8 $log
+        cmd.exe /c "git pull --ff-only origin main >> `"$log`" 2>&1"
         if ($LASTEXITCODE -ne 0) {
             Write-SyncLog "ERROR: git pull --ff-only failed (exit $LASTEXITCODE)"
             exit 2
