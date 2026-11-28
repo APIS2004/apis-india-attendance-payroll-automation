@@ -3,7 +3,9 @@
 Runs as a separate process from Windows Task Scheduler (`main.py pocket-sync`, task "APIS Pocket HRMS Sync", every 15
 minutes) - never inside the web app:
   * attendance (yesterday + today) on every run between 07:00 and 22:00 IST;
-  * the employee master when the last successful master sync is older than EMPLOYEES_EVERY_MINUTES (hourly).
+  * the employee master when the last successful master sync is older than EMPLOYEES_EVERY_MINUTES (hourly);
+  * day status (Get Attendance: status, shift, applications) for yesterday + today, with the punches (phase P11);
+  * the holiday calendar of the current year once a day (HOLIDAYS_EVERY_MINUTES).
 One cross-process lock ("pocket_sync", shared with HR's "Sync now" buttons) guarantees two syncs never overlap.
 Failures are recorded in pocket_sync_run and picked up by `main.py monitor --alert`.
 """
@@ -20,6 +22,7 @@ from core.timeutils import IST, ensure_utc, now_utc
 from database.connection import session_scope
 from database.models.staff import PocketSyncRun
 from integrations.pockethrms.auth import AuthenticationManager
+from integrations.pockethrms.daysync import sync_day_status, sync_holidays
 from integrations.pockethrms.sync import sync_attendance, sync_employees
 
 log = logging.getLogger(__name__)
@@ -27,6 +30,7 @@ log = logging.getLogger(__name__)
 LOCK_NAME = "pocket_sync"
 EMPLOYEES_EVERY_MINUTES = 55          # task runs every 15 min; the master is refreshed about hourly
 ATTENDANCE_HOURS_IST = (7, 22)        # attendance is synced from 07:00 to 21:59 IST
+HOLIDAYS_EVERY_MINUTES = 24 * 60      # the holiday calendar changes rarely: once a day
 
 
 def last_success(session, sync_type: str) -> datetime | None:
@@ -59,8 +63,16 @@ def run_scheduled(settings: Settings, engine, *, now: datetime | None = None, fo
             today = local.date()
             out["attendance"] = _guarded(engine, lambda s: sync_attendance(s, today - timedelta(days=1), today, actor=actor).status,
                                          "attendance")
+            out["day_status"] = _guarded(engine, lambda s: sync_day_status(s, today - timedelta(days=1), today, actor=actor).status,
+                                         "day status")
         else:
-            out["attendance"] = "skipped (outside 07:00-22:00 IST)"
+            out["attendance"] = out["day_status"] = "skipped (outside 07:00-22:00 IST)"
+        with session_scope(engine) as s:
+            last_hol = last_success(s, "HOLIDAYS")
+        if force_attendance or last_hol is None or now - last_hol >= timedelta(minutes=HOLIDAYS_EVERY_MINUTES):
+            out["holidays"] = _guarded(engine, lambda s: sync_holidays(s, local.year, actor=actor).status, "holidays")
+        else:
+            out["holidays"] = "skipped (synced today)"
     log.info("pocket hrms scheduled sync", extra=out)
     return out
 

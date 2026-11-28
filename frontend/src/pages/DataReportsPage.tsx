@@ -7,7 +7,7 @@ interface SyncTotal { api: string; runs: number; SUCCESS: number; PARTIAL: numbe
 interface SyncRun { id: number; api: string; status: string; started_at: string | null; seconds: number | null; fetched: number; inserted: number; updated: number; rejected: number; error_kind: string | null }
 interface DqItem { area: string; source: string; code: string | null; kind: string; detail: string; date: string | null }
 
-const API_LABEL: Record<string, string> = { EMPLOYEES: "Employee Master API", ATTENDANCE: "Attendance API", FULL: "Full sync" };
+const API_LABEL: Record<string, string> = { EMPLOYEES: "Employee Master API", ATTENDANCE: "Attendance API", DAY_STATUS: "Get Attendance API (day status)", HOLIDAYS: "Get Holidays API", FULL: "Full sync" };
 
 /** Reports › Data sync & quality: Pocket HRMS synchronisation report and every open data-quality item, with Excel export. */
 export function DataReportsPage() {

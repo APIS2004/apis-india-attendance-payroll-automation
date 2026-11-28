@@ -136,3 +136,61 @@ class PocketChange(Base):
     changes: Mapped[str | None] = mapped_column(Text)
     run_id: Mapped[int | None] = mapped_column(BigId)
     occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+
+
+class PocketDayStatus(Base):
+    """Day status from Pocket HRMS GetAttendance (phase P11): status, planned shift, punches, reporting manager and the
+    day's leave / OD / WFH application. One row per employee code and date; a later sync updates the row and the old
+    values go to pocket_change (entity DAY_STATUS). Location, coordinates, device id and leave balance are never stored."""
+
+    __tablename__ = "pocket_day_status"
+    __table_args__ = (
+        UniqueConstraint("employee_code", "attendance_date", name="uq_pocket_day_status_code_date"),
+        Index("ix_pocket_day_status_date", "attendance_date"),
+        Index("ix_pocket_day_status_rm", "reporting_manager_code"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    employee_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    attendance_date: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str | None] = mapped_column(String(80))
+    planned_shift: Mapped[str | None] = mapped_column(String(120))
+    shift_time: Mapped[str | None] = mapped_column(String(40))
+    shift_start: Mapped[str | None] = mapped_column(String(5))
+    shift_end: Mapped[str | None] = mapped_column(String(5))
+    in_time: Mapped[str | None] = mapped_column(String(5))
+    out_time: Mapped[str | None] = mapped_column(String(5))
+    total_working_hrs: Mapped[str | None] = mapped_column(String(16))
+    reporting_manager_code: Mapped[str | None] = mapped_column(String(50))
+    reporting_manager_name: Mapped[str | None] = mapped_column(String(200))
+    apply_type: Mapped[str | None] = mapped_column(String(80))
+    apply_date: Mapped[date | None] = mapped_column(Date)
+    apply_status: Mapped[str | None] = mapped_column(String(30))
+    accepted_date: Mapped[date | None] = mapped_column(Date)
+    accepted_manager_code: Mapped[str | None] = mapped_column(String(50))
+    accepted_manager_name: Mapped[str | None] = mapped_column(String(200))
+    total_working_days: Mapped[str | None] = mapped_column(String(16))
+    is_matched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+
+
+class PocketHoliday(Base):
+    """Holiday calendar from Pocket HRMS GetHolidays (phase P11), by year and location. A holiday no longer returned for its
+    year keeps its row with missing_since set (never deleted)."""
+
+    __tablename__ = "pocket_holiday"
+    __table_args__ = (
+        UniqueConstraint("location", "holiday_date", name="uq_pocket_holiday_loc_date"),
+        Index("ix_pocket_holiday_year", "year"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    year: Mapped[int] = mapped_column(Integer, nullable=False)
+    location: Mapped[str] = mapped_column(String(200), nullable=False)
+    holiday_date: Mapped[date] = mapped_column(Date, nullable=False)
+    name: Mapped[str | None] = mapped_column(String(200))
+    is_optional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    missing_since: Mapped[date | None] = mapped_column(Date)
+    synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)

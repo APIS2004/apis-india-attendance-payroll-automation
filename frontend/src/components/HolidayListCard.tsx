@@ -14,6 +14,46 @@ interface HolidayYear { year: number; file: string | null; uploaded_by: string |
 interface Preview { year: number; file: string; regions: HolidayRegion[]; open_issues: number;
   issues: (HolidayLine & { region: string })[] }
 
+interface PocketHolidays { year: number; synced: boolean; hr_list_uploaded: boolean; head_office_list: number;
+  locations: { location: string; holidays: { date: string; name: string | null; optional: boolean; missing_since: string | null }[];
+    only_in_pocket: string[]; only_in_hr_list: string[] }[] }
+
+/** Pocket HRMS Get Holidays (phase P11) next to HR's list. HR's list stays the one the modules use. */
+function PocketHolidaysPart({ year }: { year: number }) {
+  const p = useApi<PocketHolidays>(`/v1/holidays/pocket?year=${year}`);
+  if (p.loading || !p.data) return null;
+  const d = p.data;
+  return (
+    <details className="small" style={{ marginTop: 8 }}>
+      <summary><b>Pocket HRMS holiday calendar {d.year}</b> <span className="muted">
+        ({d.synced ? `${d.locations.length} location(s)` : "not synchronised yet"})</span></summary>
+      {!d.synced ? <p className="muted">The Get Holidays sync runs once a day; use Sync Centre › Sync holidays to run it now.</p> : (
+        <>
+          <p className="muted">Compared with the Head Office page of HR's list ({d.head_office_list} holidays). HR's list is still the one
+            both modules use; a difference means one of the two needs correcting.</p>
+          {d.locations.map((l) => (
+            <div key={l.location} style={{ marginTop: 6 }}>
+              <b>{l.location}</b> <span className="muted">({l.holidays.length} holidays)</span>
+              {d.hr_list_uploaded && (l.only_in_pocket.length || l.only_in_hr_list.length
+                ? <Notice kind="warn">
+                    {l.only_in_pocket.length > 0 && <div>Only in Pocket HRMS: {l.only_in_pocket.map(formatDate).join(", ")}</div>}
+                    {l.only_in_hr_list.length > 0 && <div>Only in HR's list: {l.only_in_hr_list.map(formatDate).join(", ")}</div>}
+                  </Notice>
+                : <span className="badge badge-ok">same dates as HR's list</span>)}
+              <DataTable rows={l.holidays} rowKey={(h) => h.date} columns={[
+                { header: "Date", render: (h) => formatDate(h.date), value: (h) => h.date },
+                { header: "Holiday", render: (h) => h.name ?? "—" },
+                { header: "Optional", render: (h) => (h.optional ? "yes" : "no") },
+                { header: "Note", render: (h) => (h.missing_since ? `no longer in Pocket HRMS since ${formatDate(h.missing_since)}` : "") },
+              ]} />
+            </div>
+          ))}
+        </>
+      )}
+    </details>
+  );
+}
+
 const statusOf = (h: HolidayLine) => (h.issue && !h.fixed ? "Needs HR" : h.issue ? "Corrected" : "OK");
 
 export function HolidayListCard({ module }: { module: "head-office" | "field-sales" }) {
@@ -83,6 +123,7 @@ export function HolidayListCard({ module }: { module: "head-office" | "field-sal
                 </li>); })}</ul>
             </Notice>
           )}
+          {module === "head-office" && <PocketHolidaysPart year={cur.year} />}
           {regions.map((r) => (
             <details key={r.name} open={module === "head-office"} className="small" style={{ marginTop: 8 }}>
               <summary><b>{r.name}</b> <span className="muted">({r.holidays.length} holidays · {r.states.join(", ")})</span></summary>
