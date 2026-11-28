@@ -220,7 +220,7 @@ export function StaffManagementPage() {
     : null;
   const att = useApi<StaffAttendanceOverviewResponse>(attUrl);
 
-  // Auto-refresh data every 2 minutes to reflect background syncs
+  // Re-read stored data every 2 minutes so the page shows the scheduled 15-minute syncs without a manual refresh
   useEffect(() => {
     const timer = setInterval(() => {
       dash.reload();
@@ -261,7 +261,7 @@ export function StaffManagementPage() {
         subtitle="Centralized Pocket HRMS employee directory, organization KPIs, profile view, and attendance telemetry."
         actions={
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <Badge kind="ok">Auto-sync: Every 2 min</Badge>
+            <Badge kind="ok">Auto-sync: every 15 min</Badge>
           </div>
         }
       />
@@ -284,7 +284,7 @@ export function StaffManagementPage() {
 
       {data.kpis.total_employees === 0 && (
         <Notice kind="info">
-          No synchronized Pocket HRMS employees yet. Background synchronization runs automatically every 2 minutes.
+          No synchronized Pocket HRMS employees yet. The scheduled synchronisation runs every 15 minutes (attendance 07:00-22:00 IST, employee master about hourly) - see the Sync centre.
         </Notice>
       )}
 
