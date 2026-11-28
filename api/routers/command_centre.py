@@ -29,7 +29,8 @@ def command_centre(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Sess
 
 @router.get("/command-centre/attendance")
 def attendance_people(day: date | None = Query(None, alias="date"), status_: str = Query("", alias="status"), flag: str = "",
-                      hod: str = "", _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+                      hod: str = "", location: str = "", manager: str = "", _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
+                      db: Session = Depends(get_db)) -> dict:
     """The people behind a Module 1 number (e.g. Absent, Missing punch, Late) for one processed day."""
     if status_ and status_ not in M1_STATUSES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown status.")
@@ -48,16 +49,22 @@ def attendance_people(day: date | None = Query(None, alias="date"), status_: str
         q = q.where(EmployeeDay.status == status_)
     if hod:
         q = q.where(EmployeeDay.hod_name == hod)
+    if manager:
+        q = q.where(EmployeeDay.reporting_manager == manager) if manager != cc.NO_MANAGER else \
+            q.where((EmployeeDay.reporting_manager.is_(None)) | (EmployeeDay.reporting_manager == ""))
+    locs = {e.code: e.location for e in db.scalars(select(PocketEmployee))} if location else {}
     rows = []
     for e in db.scalars(q.order_by(EmployeeDay.hod_name, EmployeeDay.employee_code)):
         flags = (e.flags or "").split(",") if e.flags else []
         if flag and flag not in flags:
             continue
+        if location and (locs.get(e.employee_code.strip().upper()) or cc.NO_LOCATION) != location:
+            continue
         rows.append({"code": e.employee_code, "name": e.employee_name, "department": e.department, "hod": e.hod_name,
                      "status": e.status, "in": e.in_time, "out": e.out_time, "late_minutes": e.late_minutes,
                      "early_minutes": e.early_minutes, "flags": flags, "permission": e.permission, "on_duty": e.on_duty})
     return {"date": day.isoformat(), "source": cc.M1_SOURCE, "filter": {"status": status_ or None, "flag": flag or None,
-            "hod": hod or None}, "total": len(rows), "rows": rows[:MAX_ROWS]}
+            "hod": hod or None, "location": location or None, "manager": manager or None}, "total": len(rows), "rows": rows[:MAX_ROWS]}
 
 
 @router.get("/command-centre/workforce")

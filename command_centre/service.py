@@ -80,7 +80,40 @@ def m1_attendance(s: Session) -> dict | None:
             "permission_file": bool(up.permission_path), "onduty_file": bool(up.onduty_path),
             "by_hod": sorted(({"name": h["name"], "employees": h["employees"], "attendance_pct": h["attendance_pct"]}
                               for h in ins.get("hods", [])), key=lambda h: (h["attendance_pct"] is None, h["attendance_pct"] or 0)),
-            "trend": list(reversed(trend)), "reconciliation": _m1_reconciliation(s, up)}
+            "trend": list(reversed(trend)), "reconciliation": _m1_reconciliation(s, up), **_m1_breakdowns(s, up)}
+
+
+NO_LOCATION = "Not in Pocket HRMS"
+NO_MANAGER = "Not set"
+
+
+def _m1_breakdowns(s: Session, up: DayUpload) -> dict:
+    """Attendance by location (Pocket HRMS employee master, joined by code) and by reporting manager (routing master),
+    counted with the day's own Module 1 rules - the same attendance % as everywhere else in Module 1."""
+    from collections import defaultdict
+
+    from core.config import Rules
+    from daily import analysis
+
+    rules = Rules(**json.loads(up.rules))
+    loc = {e.code: e.location for e in s.scalars(select(PocketEmployee))}
+    by_loc: dict[str, Counter] = defaultdict(Counter)
+    by_mgr: dict[str, Counter] = defaultdict(Counter)
+    for code, status, mgr in s.execute(select(EmployeeDay.employee_code, EmployeeDay.status, EmployeeDay.reporting_manager)
+                                       .where(EmployeeDay.upload_id == up.upload_id)):
+        by_loc[loc.get(workforce.norm_code(code)) or NO_LOCATION][status] += 1
+        by_mgr[(mgr or "").strip() or NO_MANAGER][status] += 1
+
+    def rows(groups: dict[str, Counter]) -> list[dict]:
+        out = []
+        for name, c in groups.items():
+            tracked = sum(c.values()) - sum(c[x] for x in analysis.UNCOUNTED)
+            pct = round(100 * analysis._present_equivalent(c, rules) / tracked, 1) if tracked else None
+            out.append({"name": name, "employees": sum(c.values()), "tracked": tracked, "attendance_pct": pct,
+                        "absent": c["ABSENT"], "missing_punch": c["MISSING_PUNCH"]})
+        return sorted(out, key=lambda r: (r["attendance_pct"] is None, r["attendance_pct"] or 0, r["name"]))
+    return {"by_location": rows(by_loc) if loc else [], "location_source": "Pocket HRMS employee master" if loc else None,
+            "by_manager": rows(by_mgr), "manager_source": "Module 1 routing master (reporting manager)"}
 
 
 def _m1_reconciliation(s: Session, up: DayUpload) -> dict:

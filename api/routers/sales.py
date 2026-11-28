@@ -95,6 +95,52 @@ async def upload(files: list[UploadFile] = File(...), replace: bool = Form(False
     return _day(db, up)
 
 
+@router.post("/upload/check")
+async def upload_check(files: list[UploadFile] = File(...), _: Principal = Depends(require(Perm.UPLOAD_AND_SEND)),
+                       db: Session = Depends(get_db)) -> dict:
+    """Preview before processing (brief §6): which report each file is, its date, rows and people, and what is missing -
+    using the same reader and checks as processing. Saves nothing and returns no personal data (no names, phones,
+    locations or photo links)."""
+    if len(files) > 3:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Check at most three Bizom reports at a time.")
+    out, kinds, dates = [], set(), set()
+    for f in files:
+        name = f.filename or "bizom.csv"
+        data = await f.read(service.MAX_MB * 1024 * 1024 + 1)
+        res = {"file": name, "bytes": len(data), "report_id": None, "report": None, "date": None, "rows": 0, "people": 0, "problems": []}
+        try:
+            if len(data) > service.MAX_MB * 1024 * 1024:
+                raise bizom.BizomError(f"larger than {service.MAX_MB} MB.")
+            rows = bizom.read_rows(data, name)
+            kind = bizom.kind_of(rows)
+            if kind is None or kind == bizom.HISTORY:
+                raise bizom.BizomError("not a Bizom Attendance, Attendance & EOD or Call Variance report (columns not recognised).")
+            parsed = bizom.parse(rows)
+            people = {r.code for r in parsed.attendance} if kind == bizom.ATTENDANCE else \
+                {r.name for r in parsed.eod} if kind == bizom.EOD else set(parsed.calls)
+            res.update(report_id=bizom.REPORT_ID[kind], report=bizom.LABEL[kind], date=parsed.report_date.isoformat(),
+                       rows=len(parsed.attendance) + len(parsed.eod) + sum(c.calls for c in parsed.calls.values()),
+                       people=len(people), skipped=parsed.skipped)
+            if kind in kinds:
+                res["problems"].append(f"a second {bizom.LABEL[kind]} - upload one of each")
+            kinds.add(kind)
+            dates.add(parsed.report_date)
+        except bizom.BizomError as exc:
+            res["problems"].append(str(exc))
+        out.append(res)
+    missing = service.missing_reports(kinds)
+    problems = []
+    if len(dates) > 1:
+        problems.append("The files are for different days: " + ", ".join(sorted(d.isoformat() for d in dates)) + ".")
+    existing = None
+    if len(dates) == 1:
+        up = service.current_upload(db, next(iter(dates)))
+        if up is not None:
+            existing = {"complete": service.is_complete(up), "uploaded_by": up.uploaded_by, "uploaded_at": up.uploaded_at.isoformat()}
+    return {"files": out, "missing_reports": missing, "complete": not missing and not problems and all(not f["problems"] for f in out),
+            "problems": problems, "already_uploaded": existing}
+
+
 @router.get("/days/{report_date}")
 def day(report_date: date, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
     return _day(db, _upload_or_404(db, report_date))

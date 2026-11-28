@@ -15,7 +15,8 @@ interface Summary {
     by_category: Named[]; by_department: Named[]; by_location: Named[]; by_hod: Named[] };
   attendance: null | { source: string; date: string; employees: number; tracked: number; attendance_pct: number | null; present: number; absent: number;
     half_day: number; leave: number; on_duty: number; wfh: number; missing_punch: number; late: number; left_early: number;
-    by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: { date: string; attendance_pct: number | null }[] };
+    by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: { date: string; attendance_pct: number | null }[];
+    by_location?: GroupRow[]; location_source?: string | null; by_manager?: GroupRow[]; manager_source?: string };
   punches: null | { source: string; date: string; records: number; both_punches: number; single_punch: number; no_punch: number; unmatched: number };
   sales: { source: string; sales_workforce_pocket: number; latest: null | { date: string; people: number; attendance_pct: number | null; present: number;
     absent: number; needs_checking: number; complete: boolean; missing_reports: string[];
@@ -101,6 +102,8 @@ function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => void }) {
     </div>
   );
 }
+
+interface GroupRow { name: string; employees: number; tracked: number; attendance_pct: number | null; absent: number; missing_punch: number }
 
 export function CommandCentrePage() {
   const { data, error, loading, reload } = useApi<Summary>("/v1/command-centre");
@@ -233,7 +236,37 @@ export function CommandCentrePage() {
         </section>
       </div>
 
+      {a && (
+        <div className="cc-grid">
+          <GroupPanel id="loc-h" title="Location-wise attendance" date={a.date} rows={a.by_location ?? []} source={a.location_source}
+            label="Location" empty="Locations come from the Pocket HRMS employee master - not synchronised yet."
+            onOpen={(n) => open(`Location: ${n}`, withQuery("/v1/command-centre/attendance", { date: a.date, location: n }))} />
+          <GroupPanel id="mgr-h" title="Reporting-manager summary" date={a.date} rows={a.by_manager ?? []} source={a.manager_source}
+            label="Reporting manager" empty="No reporting managers in the routing master."
+            onOpen={(n) => open(`Reporting manager: ${n}`, withQuery("/v1/command-centre/attendance", { date: a.date, manager: n }))} />
+        </div>
+      )}
+
       {drill && <DrillPanel drill={drill} onClose={() => setDrill(null)} />}
     </div>
+  );
+}
+
+function GroupPanel({ id, title, date, rows, source, label, empty, onOpen }: {
+  id: string; title: string; date: string; rows: GroupRow[]; source?: string | null; label: string; empty: string; onOpen: (name: string) => void;
+}) {
+  return (
+    <section className="panel" aria-labelledby={id}>
+      <div className="panel-head"><h2 id={id}>{title}</h2><span className="muted small">{fmtDate(date)} · lowest first{source ? ` · ${source}` : ""}</span></div>
+      {rows.length === 0 ? <p className="muted small">{empty}</p> : (
+        <DataTable rows={rows} rowKey={(r) => r.name} pageSize={8} columns={[
+          { header: label, render: (r) => <button type="button" className="link-btn" onClick={() => onOpen(r.name)}>{r.name}</button>, value: (r) => r.name },
+          { header: "Employees", render: (r) => r.employees, value: (r) => r.employees },
+          { header: "Attendance %", render: (r) => (r.attendance_pct === null ? "—" : `${r.attendance_pct}%`), value: (r) => r.attendance_pct ?? -1 },
+          { header: "Absent", render: (r) => r.absent, value: (r) => r.absent },
+          { header: "Missing punch", render: (r) => r.missing_punch, value: (r) => r.missing_punch },
+        ]} />
+      )}
+    </section>
   );
 }

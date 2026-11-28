@@ -26,6 +26,8 @@ const PATHS: Record<string, string> = {
   payroll: "M3 7h18v12H3zM3 11h18M7 15h3",
   "sync-centre": "M20 11a8 8 0 00-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0014.3 4.9L20 16M20 20v-4h-4",
   users: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6zM12 11a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM8 16c.8-1.8 2.2-2.7 4-2.7s3.2.9 4 2.7",
+  "audit-log": "M7 3h8l4 4v14H7zM15 3v4h4M10 12h6M10 16h6M10 8h2",
+  "data-reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 100-7 3.5 3.5 0 000 7z",
   check: "M4 12l5 5L20 6",
   alert: "M12 3l10 18H2zM12 10v5M12 18h.01",

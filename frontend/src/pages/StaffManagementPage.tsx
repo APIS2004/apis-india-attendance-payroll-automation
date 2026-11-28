@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useApi, withQuery } from "../api/useApi";
 import type {
   StaffAttendanceOverviewResponse,
@@ -176,7 +177,12 @@ function ProfilePanel({ code, onClose }: { code: string; onClose: () => void }) 
 
 export function StaffManagementPage() {
   const [tab, setTab] = useState<Tab>("directory");
-  const [f, setF] = useState<DirectoryFilters>(DEFAULT_FILTERS);
+  const [params] = useSearchParams();
+  const [f, setF] = useState<DirectoryFilters>({ ...DEFAULT_FILTERS, q: params.get("q") ?? "" });
+  useEffect(() => {                                     // the top-bar search opens this page with ?q=
+    const q = params.get("q");
+    if (q !== null) { setTab("directory"); setF((prev) => ({ ...DEFAULT_FILTERS, ...prev, q })); }
+  }, [params]);
   const [breakdownKey, setBreakdownKey] = useState<BreakdownKey>("department");
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 

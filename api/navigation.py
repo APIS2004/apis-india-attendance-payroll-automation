@@ -19,7 +19,8 @@ M4 = "Payroll Management"
 SYNC = "Data Synchronization"
 REPORTS = "Reports"
 SETTINGS = "Settings"
-SECTIONS = (OVERVIEW, M1, M2, M3, M4, SYNC, REPORTS, SETTINGS)
+ADMIN = "Administration"
+SECTIONS = (OVERVIEW, M1, M2, M3, M4, SYNC, REPORTS, ADMIN, SETTINGS)
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,12 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(REPORTS, "Sales attendance report", "sales-report", Perm.VIEW_INSIGHTS, path="/sales/report"),
     PageSpec(REPORTS, "Sales employee report", "sales-employee", Perm.VIEW_INSIGHTS, path="/sales/employee"),
     PageSpec(REPORTS, "Sales email log", "sales-emails", Perm.VIEW_INSIGHTS, path="/sales/emails"),
+    PageSpec(REPORTS, "Data sync & quality", "data-reports", Perm.VIEW_INSIGHTS),
     PageSpec(SETTINGS, "Head Office settings", "settings", Perm.MANAGE_SETTINGS),
     PageSpec(SETTINGS, "Sales settings", "sales-settings", Perm.MANAGE_SETTINGS, path="/sales/settings"),
-    PageSpec(SETTINGS, "Users", "users", Perm.ADMIN_USERS),
-    PageSpec(SETTINGS, "Database", "database", Perm.MANAGE_SETTINGS),
+    PageSpec(ADMIN, "Users", "users", Perm.ADMIN_USERS),
+    PageSpec(ADMIN, "Audit log", "audit-log", Perm.ADMIN_USERS),
+    PageSpec(ADMIN, "Database", "database", Perm.MANAGE_SETTINGS),
 )
 
 

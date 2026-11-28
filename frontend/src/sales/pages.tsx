@@ -118,12 +118,47 @@ const SALES_BOXES = [
   { kind: "CALLS", id: "6472", title: "Call Variance report", required: true, what: "Outlet-visit checks and the day map. Export the whole team, not one person." },
 ] as const;
 
+interface UploadCheck {
+  files: { file: string; report_id: string | null; report: string | null; date: string | null; rows: number; people: number; problems: string[] }[];
+  missing_reports: string[]; complete: boolean; problems: string[];
+  already_uploaded: { complete: boolean; uploaded_by: string; uploaded_at: string } | null;
+}
+
+/** Result of "Check files": what each file is, before anything is saved (no personal data is shown). */
+export function UploadCheckResult({ check }: { check: UploadCheck }) {
+  const ok = check.complete;
+  return (
+    <div className="upload-check">
+      <Notice kind={ok ? "ok" : "warn"}>
+        {ok ? "All three reports are for the same day and readable." : "Not ready yet:"}
+        {check.missing_reports.length > 0 && <> missing report {check.missing_reports.join(", ")} (the day would be saved as incomplete, no emails).</>}
+        {check.problems.map((p) => <> {p}</>)}
+        {check.already_uploaded && <> This day is already uploaded ({check.already_uploaded.complete ? "complete - tick Replace to recount it" : "incomplete - processing completes it"}).</>}
+      </Notice>
+      <DataTable rows={check.files} rowKey={(f) => f.file} pageSize={0} columns={[
+        { header: "File", render: (f) => f.file }, { header: "Report", render: (f) => (f.report_id ? `${f.report_id} · ${f.report}` : "—") },
+        { header: "Date", render: (f) => (f.date ? formatDate(f.date) : "—") }, { header: "Rows", render: (f) => f.rows },
+        { header: "People", render: (f) => f.people },
+        { header: "Check", render: (f) => (f.problems.length ? <span className="badge badge-fail">{f.problems.join(" ")}</span> : <span className="badge badge-ok">OK</span>) },
+      ]} />
+    </div>
+  );
+}
+
 export function SalesUpload() {
   const [picked, setPicked] = useState<Record<string, File | null>>({ ATTENDANCE: null, EOD: null, CALLS: null });
   const [replace, setReplace] = useState(false);
   const { busy, error, message, run } = useAction();
   const navigate = useNavigate();
   const files = SALES_BOXES.filter((b) => picked[b.kind]);
+  const [check, setCheck] = useState<UploadCheck | null>(null);
+  const checker = useAction();
+  useEffect(() => setCheck(null), [picked]);
+  async function checkFiles() {
+    const form = new FormData();
+    files.forEach((b) => form.append("files", picked[b.kind] as File));
+    setCheck(await checker.run(() => api.upload<UploadCheck>("/v1/sales/upload/check", form)) ?? null);
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
     const form = new FormData();
@@ -160,8 +195,13 @@ export function SalesUpload() {
           </div>
           <label className="check"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace a complete day that is already uploaded (an incomplete day is completed without this)</label>
           <p className="muted">Locations and photo links are kept for 6 months for the location checks, then deleted. Phone numbers are never stored.</p>
-          <ActionMessages error={error} message={message} />
-          <button type="submit" className="btn btn-primary btn-auto" disabled={busy || !picked.ATTENDANCE}>{busy ? "Processing…" : "Process the day"}</button>
+          {check && <UploadCheckResult check={check} />}
+          <ActionMessages error={error ?? checker.error} message={message} />
+          <div className="toolbar">
+            <button type="button" className="btn btn-ghost btn-auto" disabled={checker.busy || files.length === 0} onClick={() => void checkFiles()}>
+              {checker.busy ? "Checking…" : "Check files"}</button>
+            <button type="submit" className="btn btn-primary btn-auto" disabled={busy || !picked.ATTENDANCE}>{busy ? "Processing…" : "Process the day"}</button>
+          </div>
         </form>
       </Card>
       <HistoryImportCard />
