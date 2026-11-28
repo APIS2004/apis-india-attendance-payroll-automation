@@ -22,6 +22,44 @@ Detailed evidence and field maps: `docs/pocket-hrms-integration/` — `API_INTEG
 | Get Employee Data | `…/GetEmployeeMasterSP` | `EmployeeFields`, `Take`/`OffSet` paging, `ModifiedDate` ("changed since"), `ShiftList` | probe only: a possible incremental master sync later; the current full sync stays (it is what detects employees no longer returned) |
 | Get Employee Config | `…/GetEmployeeConfig` | the company's employee field names | probe only |
 
+### Vendor catalogue "Pocket HRMS API" v1.4 (generated from their OpenAPI specification)
+
+The full catalogue has 28 endpoints. It changes or adds these facts:
+
+- **`GetAttendance` is labelled "legacy"**: it "remains available for existing integrations", and `GetAttendanceAPI` is
+  the recommended attendance endpoint. The catalogue lists no response fields for either. Day status (status, shift,
+  applications) is documented only for the legacy endpoint, in the 25-Nov reference. **Question for Pocket HRMS:** will
+  `GetAttendance` stay, or can `GetAttendanceAPI` return the same status / shift / application fields?
+- **Employee master:** `GetEmployeeMasterFiltered`, the endpoint already used, takes these headers:
+  - `EmployeeCode`
+  - `Filter` (an expression)
+  - `ModifiedDate` (`>=dd/MM/yyyy`: "changed since")
+  - `Take` / `OffSet`
+
+  `GetEmployeeMasterSP` is the recommended one, with a `FilterParams` JSON filter that includes
+  `POCKETREPORTINGMANAGER`. The hourly full sync stays: it is one call, and the full list is what detects people no
+  longer returned. "Changed since" is noted as an option, not needed at this size.
+- **Staging server:** `https://essapistaging.pockethrms.com/`. The probe takes `--staging`.
+- **Errors:**
+  - 400 has a `message` field.
+  - 401 means the key is missing.
+  - 404 means not found.
+  - 500 means a server error *or a missing or invalid key*.
+
+  The client already treats a 500 as "server error or rejected token" and never retries a 401.
+- **Lookups:** `GetCategories` and `GetComboValues` return dropdown IDs and names. They are probe only.
+
+**Not used, by decision.** The application and the probe never call these endpoints; the probe refuses them by name:
+
+| Endpoint | Why it is never called |
+|---|---|
+| `GetESSPassword` | Returns an employee's self-service password. |
+| `GetEmployeeLending` | Returns bank account, PAN, address, mobile number and six salary slips. |
+| `GetLastMonthSalary` | Returns salary figures. Module 4 may need it later, only with HR's approval and a data-protection review. |
+| `EmployeeCreation`, `UpdateMultipleEmployeeFields`, `UploadEmployeeDocument`, `saveMonthlyInput`, `SaveSeparation` | They write to Pocket HRMS. This application is read-only (decision D1). |
+
+Timesheets, projects, clients and expense reports are outside the attendance programme and are not used.
+
 The reference gives field names and samples, not a schema. Parsing is tolerant (letter case, a wrapped list) and every
 new endpoint is checked on the server with `tools/pocket_hrms_probe.py` before HR relies on it (see
 `docs/pocket-hrms-integration/P11_NEW_ENDPOINTS.md`). A failure of a P11 endpoint is a **warning** in the Sync Centre,

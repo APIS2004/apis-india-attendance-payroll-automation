@@ -90,3 +90,8 @@ def test_new_endpoints_and_only_safe_headers(capsys):
     with pytest.raises(SystemExit):
         probe.main(["employee-sp", "--header", "Authorization=x"])
     assert "--header must be" in capsys.readouterr().err
+
+
+def test_sensitive_and_write_endpoints_are_never_reachable():
+    assert not probe.BLOCKED & set(probe.ENDPOINTS.values())
+    assert probe.STAGING_BASE.startswith("https://essapistaging.pockethrms.com/")

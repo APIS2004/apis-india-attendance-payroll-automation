@@ -42,14 +42,20 @@ import urllib.request
 from collections import Counter
 
 BASE = "https://api.pockethrms.com/api/EmployeeMaster/"
+STAGING_BASE = "https://essapistaging.pockethrms.com/api/EmployeeMaster/"   # vendor catalogue v1.4
 ENDPOINTS = {"employee": "GetEmployeeMasterfiltered", "attendance": "GetAttendanceAPI",
              # phase P11
              "day-status": "GetAttendance", "holidays": "GetHolidays", "holidays-simple": "GetHolidayAPI",
              "punch-status": "GetPunchStatus", "leave": "GetLeaveData", "employee-sp": "GetEmployeeMasterSP",
-             "employee-config": "GetEmployeeConfig"}
+             "employee-config": "GetEmployeeConfig",
+             # vendor catalogue v1.4 - read-only lookups
+             "employee-filtered-v2": "GetEmployeeMasterFiltered", "categories": "GetCategories", "combo-values": "GetComboValues"}
+# Never called by this tool or the application: they return secrets or bank / salary data, or they write to Pocket HRMS.
+BLOCKED = frozenset({"GetESSPassword", "GetEmployeeLending", "GetLastMonthSalary", "EmployeeCreation",
+                     "UpdateMultipleEmployeeFields", "UploadEmployeeDocument", "saveMonthlyInput", "SaveSeparation"})
 VALUE_FIELDS = {"status", "applytype", "plannedshift", "plannedshifttime", "location", "isoptional", "daytype", "type"}
 STATUS_WORDS = {"approved", "pending", "applied", "rejected", "cancelled", "canceled", "withdrawn", "partially approved"}
-SAFE_HEADERS = {"employeefields", "take", "offset", "empstatus", "modifieddate", "filterparams"}
+SAFE_HEADERS = {"employeefields", "take", "offset", "empstatus", "modifieddate", "filterparams", "filter", "employeecode"}
 TOKEN_VAR = "POCKET_HRMS_AUTH_TOKEN"
 INVALID_TOKEN = "invalid-token-for-probe"
 MAX_BYTES = 200 * 1024 * 1024
@@ -178,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--values", action="store_true", help="also print distinct values of category-like fields (no personal data)")
     ap.add_argument("--auth", choices=("token", "none", "invalid"), default="token")
     ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--staging", action="store_true", help="call the vendor's staging server instead of production")
     args = ap.parse_args(argv)
 
     params = []
@@ -192,7 +199,10 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"--header must be name=value with one of {sorted(SAFE_HEADERS)}: {h}")
         k, v = h.split("=", 1)
         extra[k.strip()] = v.strip()
-    url = BASE + ENDPOINTS[args.endpoint] + (("?" + urllib.parse.urlencode(params)) if params else "")
+    base = STAGING_BASE if args.staging else BASE
+    if ENDPOINTS[args.endpoint] in BLOCKED:
+        raise SystemExit("refusing a blocked endpoint")
+    url = base + ENDPOINTS[args.endpoint] + (("?" + urllib.parse.urlencode(params)) if params else "")
     headers = {"Accept": "application/json", "User-Agent": "apis-hr-portal-probe/1.0", **extra}
     if args.auth == "token":
         token = read_token(args.env_file)
@@ -207,9 +217,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         auth_note = "no Authorization header"
 
-    out = [f"GET {BASE}{ENDPOINTS[args.endpoint]}", f"query parameters: {[k for k, _ in params] or 'none'}",
+    out = [f"GET {base}{ENDPOINTS[args.endpoint]}", f"query parameters: {[k for k, _ in params] or 'none'}",
            f"extra headers: {sorted(extra) or 'none'}", f"auth: {auth_note}"]
-    if urllib.parse.urlparse(url).scheme != "https" or not url.startswith(BASE):     # fixed Pocket HRMS https base only
+    if urllib.parse.urlparse(url).scheme != "https" or not url.startswith((BASE, STAGING_BASE)):   # fixed Pocket HRMS https bases only
         raise SystemExit("refusing to call a non-Pocket HRMS URL")
     req = urllib.request.Request(url, headers=headers, method="GET")
     started = time.monotonic()

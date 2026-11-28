@@ -4,6 +4,12 @@ Source: the vendor document "Pocket HRMS Attendance APIs - Reference" (Pocket HR
 GET endpoints. They use the same key as before, sent as `authorization: <key>` with no `Bearer` prefix. This app already
 called two of them; P11 adds the rest.
 
+> **Update from the vendor catalogue v1.4:** the catalogue labels `GetAttendance` as "legacy". It still "remains
+> available for existing integrations", and `GetAttendanceAPI` is the recommended endpoint. Day status relies on the
+> legacy endpoint because only it is documented with status, shift and application fields. Ask Pocket HRMS whether it
+> stays, or whether `GetAttendanceAPI` can return those fields. If it is withdrawn, only the P11 day-status sync stops
+> (shown as a warning). Punches, the employee master and Module 1 are unaffected.
+
 ## What the app does with each endpoint
 
 | Endpoint | In the app | Where HR sees it |
