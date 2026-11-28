@@ -20,19 +20,19 @@ Classification used (as requested): **Fatal architectural flaw · Critical produ
 
 | ID | Issue | Class | Impact |
 |---|---|---|---|
-| CQ-01 | External side effects (Gmail sends, file writes/deletes) inside uncommitted DB transactions | **Critical production risk** | Duplicate or unrecorded emails after a late failure |
+| CQ-01 | **FIXED 2026-11-28 (P7a):** each email's outcome is committed before the next send. External side effects (Gmail sends, file writes/deletes) inside uncommitted DB transactions | **Critical production risk** | Duplicate or unrecorded emails after a late failure |
 | CQ-02 | Long-running work inside synchronous HTTP requests | Solvable engineering problem | Timeouts via IIS, SQLite write lock held for minutes |
-| CQ-03 | Cleanup leaves `onduty_path` and superseded rows behind | Solvable engineering problem (bug) | `recalculate` 500 on cleaned days; retention gap |
-| CQ-04 | Gmail retry can double-send; new OAuth token per message | Solvable engineering problem | Duplicate emails on timeouts; extra latency/quota |
+| CQ-03 | **FIXED 2026-11-28 (P7a):** superseded rows and every path cleaned, files removed after commit, clear 409 on recalculate. Cleanup leaves `onduty_path` and superseded rows behind | Solvable engineering problem (bug) | `recalculate` 500 on cleaned days; retention gap |
+| CQ-04 | **FIXED 2026-11-28 (P7a):** token reused; a possibly delivered send is never retried automatically. Gmail retry can double-send; new OAuth token per message | Solvable engineering problem | Duplicate emails on timeouts; extra latency/quota |
 | CQ-05 | Module 2 diverges from Module 1 safety patterns (audit, send-time duplicate guard, test semantics, file inspection) | Solvable engineering problem | Inconsistent guarantees between modules |
 | CQ-06 | Documentation drift | Solvable engineering problem | Operators follow wrong ports/paths/assumptions |
 | CQ-07 | JSON-in-TEXT aggregates and per-day snapshots | Optimization opportunity | No SQL-level querying; recompute requires raw files |
 | CQ-08 | Very large modules with mixed concerns (HTML in f-strings, Excel layout, business logic) | Optional improvement | Harder review/change |
 | CQ-09 | Duplicate implementations across `daily` and `sales` | Optional improvement | Fixes must be made twice |
 | CQ-10 | Dead / unused code and dependencies | Optional improvement | Noise; install weight |
-| CQ-11 | No lint/format/type-check config for Python; no CI | Solvable engineering problem | Regressions caught only by manual test runs |
+| CQ-11 | **FIXED:** CI pipeline. No lint/format/type-check config for Python; no CI | Solvable engineering problem | Regressions caught only by manual test runs |
 | CQ-12 | SQLite single-writer + single process | Optimization opportunity (scalability ceiling) | Adequate for current size; limits concurrency |
-| CQ-13 | "Monthly" scheduled tasks are registered with a **daily** trigger; no day-of-month guard in code | Solvable engineering problem (ops) | Previous month regenerated every day: archive rewritten, `generated_at` reset, unsent month-end emails superseded/re-planned (sent ones stay DUPLICATE — no re-send) |
+| CQ-13 | **FIXED 2026-11-28 (P7a):** scripts register a monthly day-1 trigger and a scheduled run skips a month already generated. "Monthly" scheduled tasks are registered with a **daily** trigger; no day-of-month guard in code | Solvable engineering problem (ops) | Previous month regenerated every day: archive rewritten, `generated_at` reset, unsent month-end emails superseded/re-planned (sent ones stay DUPLICATE — no re-send) |
 
 No **fatal architectural flaw** was found: the monolith + SQLite + scheduled-CLI design is appropriate for a one-operator intranet tool of this size.
 
