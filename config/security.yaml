@@ -6,11 +6,12 @@ permissions:
   MANAGE_SETTINGS: Change counting rules, recipients and email settings
   MANAGE_EMPLOYEES: Add, edit, mark Left / restore and import employees
   ADMIN_USERS: Manage users (sign-in mode only)
+  VIEW_PAYROLL: See salary figures and expense claims from Pocket HRMS (Module 4)
 
 roles:
   ADMIN:
     description: Administrator - everything, including users, synchronisation control and settings.
-    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_SETTINGS, MANAGE_EMPLOYEES, ADMIN_USERS]
+    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_SETTINGS, MANAGE_EMPLOYEES, ADMIN_USERS, VIEW_PAYROLL]
   HR:
     description: HR Operator - attendance operations, Bizom uploads, reports, emails and employee maintenance.
     permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_EMPLOYEES]

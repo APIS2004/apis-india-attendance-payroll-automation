@@ -60,6 +60,7 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(M3, "Staff directory", "staff-management", Perm.VIEW_INSIGHTS),
     # Module 4 - reserved: no payroll processing until APIS approves rules and data
     PageSpec(M4, "Payroll", "payroll", Perm.VIEW_INSIGHTS, implemented=False),
+    PageSpec(M4, "Latest salary (Pocket HRMS)", "payroll-salary", Perm.VIEW_PAYROLL, path="/payroll/salary"),
     PageSpec(SYNC, "Sync centre", "sync-centre", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Analytics & forecast", "analytics", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Attendance report", "reports", Perm.VIEW_INSIGHTS),
@@ -69,6 +70,8 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(REPORTS, "Sales employee report", "sales-employee", Perm.VIEW_INSIGHTS, path="/sales/employee"),
     PageSpec(REPORTS, "Sales email log", "sales-emails", Perm.VIEW_INSIGHTS, path="/sales/emails"),
     PageSpec(REPORTS, "Data sync & quality", "data-reports", Perm.VIEW_INSIGHTS),
+    PageSpec(REPORTS, "Timesheets & projects", "timesheets", Perm.VIEW_INSIGHTS),
+    PageSpec(REPORTS, "Expense claims", "expenses", Perm.VIEW_PAYROLL),
     PageSpec(SETTINGS, "Head Office settings", "settings", Perm.MANAGE_SETTINGS),
     PageSpec(SETTINGS, "Sales settings", "sales-settings", Perm.MANAGE_SETTINGS, path="/sales/settings"),
     PageSpec(ADMIN, "Users", "users", Perm.ADMIN_USERS),
