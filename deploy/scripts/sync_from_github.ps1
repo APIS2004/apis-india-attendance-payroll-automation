@@ -206,7 +206,7 @@ try {
             Write-SyncLog "ERROR at $step after migrations ran: NOT rolling back automatically - escalate (BACKUP_ROLLBACK_GUIDE.md)"
             Save-Record "failed" $step "migrations applied; manual decision needed"; exit $code
         }
-        Write-SyncLog "ERROR at $step: rolling back to $($local.Substring(0,7))"
+        Write-SyncLog "ERROR at ${step}: rolling back to $($local.Substring(0,7))"
         if ((Invoke-Native "git reset --keep $local") -ne 0) {
             Write-SyncLog "ERROR: could not return the checkout to $($local.Substring(0,7)) - escalate"
             Save-Record "failed" $step "rollback of the checkout failed"; exit $code
