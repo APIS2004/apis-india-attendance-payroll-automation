@@ -90,7 +90,8 @@ def data_quality_report(fmt: str = Query("json", alias="format", pattern="^(json
     sl = db.scalar(select(SalesDayUpload).where(SalesDayUpload.is_current.is_(True)).order_by(SalesDayUpload.report_date.desc()))
     if sl is not None:
         sm = json.loads(sl.summary or "{}")
-        for e in (sm.get("pocket_match") or {}).get("exceptions", []):
+        from sales import pocket_match
+        for e in pocket_match.for_upload(db, sl.upload_id).get("exceptions", []):
             items.append({"area": "Sales (Bizom) vs Pocket HRMS", "source": "Bizom + Pocket HRMS", "code": e["code"], "kind": e["reason"],
                           "detail": e["explanation"] + (f" (Bizom: {e['bizom_name']}; Pocket HRMS: {e['pocket_name']})" if e.get("pocket_name") else ""),
                           "date": sl.report_date.isoformat()})

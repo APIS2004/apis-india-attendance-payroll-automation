@@ -152,6 +152,7 @@ export function SalesUpload() {
   const navigate = useNavigate();
   const files = SALES_BOXES.filter((b) => picked[b.kind]);
   const [drag, setDrag] = useState<string | null>(null);
+  const ret = useApi<{ keep_months: number }>("/v1/sales/retention");
   const [check, setCheck] = useState<UploadCheck | null>(null);
   const checker = useAction();
   useEffect(() => setCheck(null), [picked]);
@@ -199,7 +200,8 @@ export function SalesUpload() {
             })}
           </div>
           <label className="check"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace a complete day that is already uploaded (an incomplete day is completed without this)</label>
-          <p className="muted">Locations and photo links are kept for 6 months for the location checks, then deleted. Phone numbers are never stored.</p>
+          <p className="muted">Locations and photo links are kept for {ret.data ? `${ret.data.keep_months} months` : "the period set in Sales settings"} for
+            the location checks, then deleted. Phone numbers are never stored.</p>
           {check && <UploadCheckResult check={check} />}
           <ActionMessages error={error ?? checker.error} message={message} />
           <div className="toolbar">

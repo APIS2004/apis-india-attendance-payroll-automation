@@ -1,7 +1,7 @@
 """Tables of Module 2 - Field Sales attendance (Bizom). Separate from Module 1 (Head Office, Pocket HRMS) tables.
 
 Location checks (2026-11-21): attendance / day-end / call / outlet coordinates, attendance photo links and a scrambled phone
-code ARE stored, for 6 months (then deleted by sales.geo.purge). Phone numbers, outlet mobiles and raw IMEI are never stored.
+code ARE stored, for keep_months (Sales settings, default 12; then deleted by sales.geo.purge). Phone numbers, outlet mobiles and raw IMEI are never stored.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ class SalesEmployeeDay(Base):
     flags: Mapped[str | None] = mapped_column(String(300))                             # comma-separated warning codes
     geo_flags: Mapped[str | None] = mapped_column(String(300))                         # location warning codes (app only for now)
     geo_evidence: Mapped[str | None] = mapped_column(Text)                             # JSON {code: "why, with distances"}
-    photo_url: Mapped[str | None] = mapped_column(String(500))                         # attendance selfie link (6 months)
+    photo_url: Mapped[str | None] = mapped_column(String(500))                         # attendance selfie link (keep_months)
     present_type: Mapped[str | None] = mapped_column(String(40))                       # Bizom Present_Type (HQ / EX-HQ work)
 
 

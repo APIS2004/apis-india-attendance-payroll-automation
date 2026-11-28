@@ -479,6 +479,8 @@ def _groups(photos: list[SalesPhoto], attr: str) -> dict[str, list[int]]:
 
 
 def purge(session: Session, before: date) -> int:
+    old = select(SalesPhoto.id).where(SalesPhoto.day < before)
+    session.execute(delete(SalesPhotoPair).where(SalesPhotoPair.a_id.in_(old) | SalesPhotoPair.b_id.in_(old)))   # no orphan pairs
     return session.execute(delete(SalesPhoto).where(SalesPhoto.day < before)).rowcount
 
 

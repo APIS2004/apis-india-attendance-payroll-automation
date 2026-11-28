@@ -264,7 +264,7 @@ export function StaffManagementPage() {
         subtitle="Every employee from Pocket HRMS: directory, profiles, daily punches and synchronisation status."
         actions={
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <Badge kind="ok">Auto-sync: every 15 min</Badge>
+            <Badge kind="ok">Auto-sync: punches 15 min · master hourly</Badge>
           </div>
         }
       />
@@ -457,7 +457,9 @@ export function StaffManagementPage() {
                           </td>
                           <td>{valOrDash(e.department)}</td>
                           <td>{valOrDash(e.designation)}</td>
-                          <td>{valOrDash(e.hod_name)}</td>
+                          <td>{e.hod_name ? e.hod_name : e.routing_hod
+                            ? <span title="Not in Pocket HRMS - from the Module 1 routing master">{e.routing_hod} <span className="muted small">(routing master)</span></span>
+                            : "—"}</td>
                           <td>{valOrDash(e.reporting_manager)}</td>
                           <td>{valOrDash(e.location)}</td>
                           <td>

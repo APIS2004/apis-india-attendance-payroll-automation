@@ -51,6 +51,7 @@ export function SalesPhotosPage() {
   const f = { start: p.get("start") ?? "", end: p.get("end") ?? "", sign: p.get("sign") ?? "" };
   const set = (o: Partial<typeof f>) => setP(qs({ ...f, ...o }));
   const data = useApi<PhotosOverview>(`/v1/sales/photos?${qs(f)}`);
+  const ret = useApi<{ keep_months: number }>("/v1/sales/retention");
   const { busy, error, message, run } = useAction();
   const { hasPermission } = useAuth();
   const d = data.data;
@@ -67,7 +68,7 @@ export function SalesPhotosPage() {
           <label className="field inline"><span className="field-label">To</span><input type="date" value={f.end || d?.to || ""} onChange={(e) => set({ end: e.target.value })} /></label>
           {hasPermission("UPLOAD_AND_SEND") && <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void checkNow()}>{busy ? "Checking…" : "Check waiting photos now"}</button>}
         </Toolbar>} />
-      <Notice kind="info">Photos are shown from Bizom's server; the HR Portal keeps only a fingerprint of each, for 6 months. A sign is something to check, not proof.</Notice>
+      <Notice kind="info">Photos are shown from Bizom's server; the HR Portal keeps only a fingerprint of each, for {ret.data ? `${ret.data.keep_months} months` : "the period set in Sales settings"}. A sign is something to check, not proof.</Notice>
       <ActionMessages error={error} message={message} />
       {data.error && <ErrorNotice error={data.error} />}
       {data.loading || !d ? <Loading /> : (

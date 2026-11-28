@@ -14,7 +14,7 @@ const INPUTS: { key: string; label: string; detail: string; check: (r: Readiness
     check: (r) => r.workforce.synced },
   { key: "attendance", label: "Monthly attendance", detail: "Present, half-day, leave, week-off and holiday days per employee (Module 1 / Module 2)",
     check: (r) => r.attendance !== null },
-  { key: "sync", label: "Automatic synchronisation", detail: "Pocket HRMS employee master and punches every 15 minutes", check: (r) => r.sync.token_configured },
+  { key: "sync", label: "Automatic synchronisation", detail: "Pocket HRMS: punches every 15 minutes (07:00-22:00 IST), employee master about hourly", check: (r) => r.sync.token_configured },
   { key: "structures", label: "Salary structures", detail: "Not available - to be provided and approved by APIS", check: () => null },
   { key: "statutory", label: "Statutory rules (PF, ESI, PT, TDS)", detail: "Not available - to be approved by APIS finance", check: () => null },
   { key: "policy", label: "Payroll policy and approvals", detail: "Cut-off dates, LOP rules, approvers - to be approved by APIS", check: () => null },

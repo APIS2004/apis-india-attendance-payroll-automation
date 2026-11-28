@@ -455,6 +455,8 @@ export interface StaffEmployee {
   state: string | null;
   cost_centre: string | null;
   hod_name: string | null;
+  /** HOD from the Module 1 routing master (local routing data), shown only when Pocket HRMS has none. */
+  routing_hod?: string | null;
   reporting_manager: string | null;
   emp_status: string;
   is_active: boolean;
