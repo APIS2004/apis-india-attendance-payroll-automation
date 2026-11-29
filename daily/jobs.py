@@ -189,6 +189,19 @@ def _daily(s: Session, settings: Settings, day: date, inbox: Path, mode: str | N
         new.append(perm[-1])
     if od and (existing is None or existing.onduty_sha256 != od[-1].sha):
         new.append(od[-1])
+    from daily import apimode
+    if apimode.is_on(s) and not att and (existing is None or existing.data_source == apimode.API):
+        # P13 API mode: no Attendance Summary in the inbox - build (or rebuild, to pick up late approvals) the day from
+        # Pocket HRMS, unless its emails already went out. A dropped Permission Report is applied below as usual (the
+        # day is rebuilt from the API with it). Emails always wait for HR's approval.
+        if existing is None or not any(i.status == mail.SENT for i in mail.items_for(s, day)):
+            try:
+                existing, built = apimode.build_day(s, settings, day, actor, plan_emails=False)
+            except apimode.NotReady as exc:
+                summary["problem"] = f"API mode: {exc}"
+                return FAILED, summary
+            summary["built_from_api"] = {k: v for k, v in built.items() if k != "pending_applications"}
+        mode = service.MANUAL
     if existing is None and not att:
         summary["problem"] = f"No Pocket HRMS Attendance Summary for {day:%d-%b-%Y} in {inbox}."
         return FAILED, summary
@@ -211,7 +224,7 @@ def _daily(s: Session, settings: Settings, day: date, inbox: Path, mode: str | N
         return FAILED, summary
 
     items = mail.items_for(s, day)
-    if new or not items:
+    if new or not items or summary.get("built_from_api"):
         items = mail.build_plan(s, settings, up, actor)
     # unsent emails (in live mode also those only saved to the outbox in test mode); test-address sends wait for approval
     to_send = [i for i in items if i.status in mail.sendable_statuses(cfg) and i.status != mail.TEST_SENT]

@@ -44,6 +44,7 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(M1, "Approve emails", "mail", Perm.VIEW_INSIGHTS),
     PageSpec(M1, "Automation", "automation", Perm.VIEW_INSIGHTS),
     PageSpec(M1, "Routing master", "employees", Perm.VIEW_INSIGHTS),
+    PageSpec(M1, "API mode (Pocket HRMS)", "api-mode", Perm.VIEW_INSIGHTS),
     # Module 2 - field sales attendance (Bizom 20447 / 4218 / 6472)
     PageSpec(M2, "Overview", "sales", Perm.VIEW_INSIGHTS, path="/sales"),
     PageSpec(M2, "Upload centre", "sales-upload", Perm.UPLOAD_AND_SEND, path="/sales/upload"),
@@ -61,6 +62,7 @@ PAGES: tuple[PageSpec, ...] = (
     # Module 4 - reserved: no payroll processing until APIS approves rules and data
     PageSpec(M4, "Payroll", "payroll", Perm.VIEW_INSIGHTS, implemented=False),
     PageSpec(M4, "Latest salary (Pocket HRMS)", "payroll-salary", Perm.VIEW_PAYROLL, path="/payroll/salary"),
+    PageSpec(M4, "Payroll check", "payroll-check", Perm.VIEW_PAYROLL, path="/payroll/check"),
     PageSpec(SYNC, "Sync centre", "sync-centre", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Analytics & forecast", "analytics", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Attendance report", "reports", Perm.VIEW_INSIGHTS),

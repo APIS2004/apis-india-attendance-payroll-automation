@@ -39,6 +39,7 @@ class DayUpload(Base):
     rules: Mapped[str] = mapped_column(Text, nullable=False)             # JSON of the rules used
     uploaded_by: Mapped[str] = mapped_column(String(100), nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+    data_source: Mapped[str] = mapped_column(String(10), nullable=False, default="FILES")   # FILES | API (P13 API mode)
 
 
 class EmployeeDay(Base):
