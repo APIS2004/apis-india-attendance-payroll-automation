@@ -15,7 +15,8 @@ import { HomePage } from "./pages/HomePage";
 import { InsightsPage } from "./pages/InsightsPage";
 import { LoginPage, UnavailablePage } from "./pages/LoginPage";
 import { PayrollPage } from "./pages/PayrollPage";
-import { ExpensesPage, PayrollSalaryPage, TimesheetsPage } from "./pages/PocketReportsPages";
+import { ExpensesPage, PayrollCheckPage, PayrollSalaryPage, TimesheetsPage } from "./pages/PocketReportsPages";
+import { ApiModePage } from "./pages/ApiModePage";
 import { SalesAutomationPage, SalesEmailLogPage, SalesEmployeePage, SalesReportPage } from "./sales/more";
 import { SalesCalibrationPage, SalesCasesPage, SalesMapPage } from "./sales/geo";
 import { SalesPhotosPage } from "./sales/photos";
@@ -47,6 +48,8 @@ const SCREENS: Record<string, ComponentType> = {
   "staff-management": StaffManagementPage,
   payroll: PayrollPage,
   "payroll-salary": PayrollSalaryPage,
+  "payroll-check": PayrollCheckPage,
+  "api-mode": ApiModePage,
   timesheets: TimesheetsPage,
   expenses: ExpensesPage,
   "sync-centre": SyncCentrePage,

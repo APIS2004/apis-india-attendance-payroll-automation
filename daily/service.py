@@ -253,11 +253,20 @@ def process_files(session: Session, settings: Settings, files: list[tuple[str, b
 
     hrms, perm, od = use("HRMS"), use("PERMISSION"), use("ONDUTY")
     rules = get_rules(session, settings)
+    from daily import apimode as _am
+    from_api = hrms is None and ((existing is not None and getattr(existing, "data_source", "FILES") == "API")
+                                 or (existing is None and _am.is_on(session)))
+    if from_api:                      # P13: a Permission Report for a day built from Pocket HRMS - rebuild it from the API
+        from daily import apimode
+        try:
+            hrms, _ = apimode.incoming(session, report_date, rules)
+        except apimode.NotReady as exc:
+            raise FileError(str(exc)) from None
     _, results, insights = _analyse(session, hrms, perm, rules, od)
     if existing:
         existing.is_current = False
     upload = DayUpload(report_date=report_date, is_current=True, employees=len(results), insights=json.dumps(insights),
-                       rules=rules.model_dump_json(), uploaded_by=actor)
+                       rules=rules.model_dump_json(), uploaded_by=actor, data_source="API" if from_api else "FILES")
     for kind, (name_col, path_col, sha_col) in FILE_COLS.items():
         if kind in by_kind:
             path, sha = _store_file(settings, by_kind[kind])
@@ -325,6 +334,12 @@ def recalculate(session: Session, settings: Settings, report_date: date, actor: 
     upload = current_upload(session, report_date)
     if upload is None:
         raise LookupError("No upload for that date.")
+    if getattr(upload, "data_source", "FILES") == "API":          # P13: rebuilt from Pocket HRMS with today's settings
+        from daily import apimode
+        try:
+            return apimode.build_day(session, settings, report_date, actor, plan_emails=False, require_on=False)[0]
+        except apimode.NotReady as exc:
+            raise FileError(str(exc)) from None
     paths = [(name_col, Path(getattr(upload, path_col))) for name_col, path_col, _ in FILE_COLS.values() if getattr(upload, path_col)]
     if not paths or any(not p.is_file() for _, p in paths):
         raise StoredFilesGone(f"The uploaded files of {report_date:%d-%b-%Y} are no longer stored (removed by the monthly "
@@ -338,7 +353,7 @@ class StoredFilesGone(LookupError):
 
 
 def has_both(upload: DayUpload) -> bool:
-    return bool(upload.stored_path and upload.permission_path)
+    return bool((upload.stored_path or getattr(upload, "data_source", "FILES") == "API") and upload.permission_path)
 
 
 def rows_for(session: Session, upload_id: int) -> list[dict]:
