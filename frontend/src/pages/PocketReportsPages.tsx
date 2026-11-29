@@ -201,3 +201,77 @@ export function ExpensesPage() {
     </>
   );
 }
+
+// ------------------------------------------------------------------ Payroll check (P13)
+interface CheckRow { code: string; name: string | null; department: string | null; category: string | null; active: boolean;
+  last_working_date: string | null; days_recorded: number; attendance: Record<string, number>; sales_attendance: Record<string, number>;
+  gross: number | null; net_pay: number | null; total_deductions: number | null; has_payroll: boolean; previous_gross: number | null;
+  gross_change: number | null; checks: string[] }
+interface PayrollCheck { month: string; days_in_month: number; head_office_days: number; field_sales_days: number;
+  salary_month: string | null; previous_salary_month: string | null; salary_months: string[]; employees: CheckRow[];
+  checks: Record<string, number>; check_labels: Record<string, string>; to_check: number; note: string }
+
+const prevMonth = () => { const d = new Date(Date.now() + 5.5 * 3600 * 1000); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); };
+const attText = (a: Record<string, number>) => Object.entries(a).map(([k, v]) => `${k.replace(/_/g, " ").toLowerCase()} ${v}`).join(", ") || "—";
+
+export function PayrollCheckPage() {
+  const [month, setMonth] = useState(prevMonth());
+  const [salaryMonth, setSalaryMonth] = useState("");
+  const [only, setOnly] = useState("");
+  const data = useApi<PayrollCheck>(withQuery("/v1/payroll/check", { month, salary_month: salaryMonth || undefined }));
+  const d = data.data;
+  const rows = (d?.employees ?? []).filter((r) => (only === "__any" ? r.checks.length > 0 : !only || r.checks.includes(only)));
+  return (
+    <>
+      <PageHeader title="Payroll check" subtitle="Attendance (Modules 1 and 2) next to what Pocket HRMS paid · facts only, nothing is calculated" />
+      <Toolbar>
+        <Field label="Attendance month"><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></Field>
+        <Field label="Salary snapshot" hint="fetched in month (Latest salary page)">
+          <select value={salaryMonth || d?.salary_month || ""} onChange={(e) => setSalaryMonth(e.target.value)}>
+            {(d?.salary_months.length ? d.salary_months : [""]).map((m) => <option key={m} value={m}>{m || "none fetched yet"}</option>)}
+          </select>
+        </Field>
+        <Field label="Show">
+          <select value={only} onChange={(e) => setOnly(e.target.value)}>
+            <option value="">Everyone</option><option value="__any">Only "to check"</option>
+            {d && Object.entries(d.check_labels).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </Field>
+      </Toolbar>
+      {data.error && <ErrorNotice error={data.error} />}
+      {data.loading && !d && <Loading lines={4} />}
+      {d && (
+        <>
+          <div className="kpi-grid kpi-grid-4">
+            <KpiCard label="To check" value={d.to_check} tone={d.to_check ? "warn" : "ok"} hint={`of ${d.employees.length} people`} />
+            <KpiCard label="Head Office days recorded" value={d.head_office_days} hint={`of ${d.days_in_month} days`} />
+            <KpiCard label="Field Sales days recorded" value={d.field_sales_days} hint={`of ${d.days_in_month} days`} />
+            <KpiCard label="Salary snapshot" value={d.salary_month ?? "—"} hint={d.previous_salary_month ? `compared with ${d.previous_salary_month}` : "no earlier snapshot"} />
+          </div>
+          {!d.salary_month && <Notice kind="warn">No salary fetched from Pocket HRMS yet: run <code>python main.py pocket-salary</code> on the server after payroll is processed.</Notice>}
+          {Object.keys(d.checks).length > 0 && (
+            <Card title="What to check">
+              <ul className="plain-list">{Object.entries(d.checks).map(([k, n]) => (
+                <li key={k}><button type="button" className="chip" onClick={() => setOnly(k)}>{d.check_labels[k]}: {n}</button></li>))}</ul>
+            </Card>
+          )}
+          <Card title={`Employees · ${d.month}`}>
+            <DataTable rows={rows} rowKey={(r) => r.code} search pageSize={25} exportName={`payroll-check-${d.month}`} empty="Nobody matches."
+              columns={[
+                { header: "Code", render: (r) => r.code }, { header: "Name", render: (r) => r.name ?? "—" },
+                { header: "Department", render: (r) => r.department ?? "—" },
+                { header: "Days recorded", render: (r) => r.days_recorded, value: (r) => r.days_recorded },
+                { header: "Head Office attendance", render: (r) => attText(r.attendance), value: (r) => attText(r.attendance) },
+                { header: "Field Sales", render: (r) => attText(r.sales_attendance), value: (r) => attText(r.sales_attendance) },
+                { header: "Gross", render: (r) => (r.has_payroll ? money(r.gross) : "no payroll"), value: (r) => r.gross ?? -1 },
+                { header: "Change vs previous", render: (r) => (r.gross_change === null ? "—" : money(r.gross_change)), value: (r) => r.gross_change ?? 0 },
+                { header: "To check", render: (r) => (r.checks.length ? r.checks.map((c) => d.check_labels[c]).join("; ") : "—"),
+                  value: (r) => r.checks.join(",") },
+              ]} />
+          </Card>
+          <p className="muted small">{d.note}</p>
+        </>
+      )}
+    </>
+  );
+}

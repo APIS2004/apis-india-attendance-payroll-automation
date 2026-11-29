@@ -189,3 +189,20 @@ def refresh(body: RefreshIn, principal: Principal = Depends(require(Perm.VIEW_PA
         outcome = refresh_salaries(db, principal.username, codes, client=_client())
     record_activity(db, "PAYROLL_SALARY_REFRESH", outcome.status, username=principal.username, detail={"employees": len(codes)})
     return outcome.to_dict()
+
+
+# ---------------------------------------------------------------- payroll check (P13, VIEW_PAYROLL)
+@router.get("/payroll/check")
+def payroll_check(month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
+                  salary_month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
+                  principal: Principal = Depends(require(Perm.VIEW_PAYROLL)), db: Session = Depends(get_db)) -> dict:
+    """Attendance for a month (Modules 1 and 2) next to what Pocket HRMS paid. Facts only; no pay is calculated."""
+    from payroll.check import check
+
+    if month is None:
+        first = today_ist().replace(day=1)
+        month = (first - timedelta(days=1)).strftime("%Y-%m")            # default: the previous month
+    out = check(db, month, salary_month)
+    record_activity(db, "PAYROLL_CHECK_VIEW", "SUCCESS", username=principal.username,
+                    detail={"month": month, "salary_month": out["salary_month"], "to_check": out["to_check"]})
+    return out

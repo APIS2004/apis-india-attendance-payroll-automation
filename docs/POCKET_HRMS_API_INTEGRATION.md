@@ -108,8 +108,9 @@ per code and date; raw and parsed punches; factual `punch_state` only — the AP
 
 The two original endpoints have no leave, shift, permission, half-day or attendance-status field. **Get Attendance** (P11)
 adds day status, planned shift, the day's leave / OD / WFH application with its approval, and the reporting manager.
-Module 1 still counts from the uploaded files (decision D2) until HR approves how Pocket HRMS's values map to the counting
-rules; the day check (`daily/reconcile.py`) shows the evidence for that decision as a cross-tab. Still unknown: whether
+Since P13, Module 1 has an **API mode** (`docs/modules/MODULE_1_API_MODE.md`): once HR maps every Pocket HRMS value, a
+day can be built from Get Attendance instead of the Attendance Summary and On Duty uploads. Until then, or with API mode
+off, Module 1 counts from the uploaded files (decision D2); the day check (`daily/reconcile.py`) shows the evidence for that decision as a cross-tab. Still unknown: whether
 **permissions** (short leave with a time window) and the exact time window of a part-day OD come through the API, how a
 week off appears, and what the API returns when one person has two applications on one day.
 
