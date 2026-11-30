@@ -43,3 +43,10 @@ test("without MANAGE_EMPLOYEES the suggestions are shown but cannot be applied",
   expect(await screen.findByText("Sales One")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Apply/ })).not.toBeInTheDocument();
 });
+
+test("an unexpected answer shows nothing instead of breaking the page", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(json([{ code: "E1", name: "Not suggestions" }]));
+  const { container } = render(<RoutingSuggestionsCard master="HO" canApply />);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(container).toBeEmptyDOMElement();
+});

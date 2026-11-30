@@ -29,10 +29,12 @@ export function RoutingSuggestionsCard({ master, canApply }: { master: "HO" | "S
   const [onlyGaps, setOnlyGaps] = useState(true);
   const act = useAction();
   const [result, setResult] = useState<ApplyResult | null>(null);
-  const items = useMemo(() => (data.data?.items ?? []).filter((i) => i.master === master && (!onlyGaps || i.kind !== "differs")),
-    [data.data, master, onlyGaps]);
-  if (data.error || !data.data) return null;
-  const all = data.data.items.filter((i) => i.master === master);
+  // anything but a list of suggestions (an error, an older server) shows nothing: this card must never break the page
+  const list = Array.isArray(data.data?.items) ? data.data!.items : [];
+  const items = useMemo(() => list.filter((i) => i.master === master && (!onlyGaps || i.kind !== "differs")),
+    [list, master, onlyGaps]);
+  if (data.error || !list.length) return null;
+  const all = list.filter((i) => i.master === master);
   if (!all.length) return null;
 
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
