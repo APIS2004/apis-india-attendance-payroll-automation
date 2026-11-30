@@ -9,6 +9,7 @@ from enum import StrEnum
 class Role(StrEnum):
     ADMIN = "ADMIN"
     HR = "HR"
+    PAYROLL = "PAYROLL"
     VIEWER = "VIEWER"
 
 
@@ -20,6 +21,8 @@ class Perm(StrEnum):
     ADMIN_USERS = "ADMIN_USERS"
     VIEW_PAYROLL = "VIEW_PAYROLL"          # P12: salary figures and expense claims from Pocket HRMS (Admin by default)
     USE_AI = "USE_AI"                      # HR Assistant (Groq / Gemini); Admin and HR by default
+    RUN_PAYROLL = "RUN_PAYROLL"            # Module 4: salary master, prepare / calculate / submit payroll runs
+    APPROVE_PAYROLL = "APPROVE_PAYROLL"    # Module 4: approve / lock runs, payroll policy, share payslips
 
 
 @dataclass(frozen=True)

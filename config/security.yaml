@@ -8,14 +8,20 @@ permissions:
   ADMIN_USERS: Manage users (sign-in mode only)
   VIEW_PAYROLL: See salary figures and expense claims from Pocket HRMS (Module 4)
   USE_AI: Use the HR Assistant (Groq / Gemini drafting help; no portal data is sent)
+  RUN_PAYROLL: Keep the salary master and prepare, calculate and submit monthly payroll (Module 4)
+  APPROVE_PAYROLL: Approve and lock payroll, record APIS approval of the payroll policy, share payslips (Module 4)
 
 roles:
   ADMIN:
     description: Administrator - everything, including users, synchronisation control and settings.
-    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_SETTINGS, MANAGE_EMPLOYEES, ADMIN_USERS, VIEW_PAYROLL, USE_AI]
+    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_SETTINGS, MANAGE_EMPLOYEES, ADMIN_USERS, VIEW_PAYROLL, USE_AI,
+                  RUN_PAYROLL, APPROVE_PAYROLL]
   HR:
     description: HR Operator - attendance operations, Bizom uploads, reports, emails and employee maintenance.
     permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_EMPLOYEES, USE_AI]
+  PAYROLL:
+    description: Payroll Officer - salary master, monthly payroll preparation and submission (approval by an Administrator).
+    permissions: [VIEW_INSIGHTS, VIEW_PAYROLL, RUN_PAYROLL]
   VIEWER:
     description: Management / HOD - dashboards, reports and exports, read-only.
     permissions: [VIEW_INSIGHTS]

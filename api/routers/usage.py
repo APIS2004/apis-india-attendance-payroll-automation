@@ -36,7 +36,7 @@ class PageViewIn(BaseModel):
 
 def role_of(principal: Principal) -> str:
     """One word per user for the counts: the strongest role held."""
-    for role in (Role.ADMIN, Role.HR, Role.VIEWER):
+    for role in (Role.ADMIN, Role.PAYROLL, Role.HR, Role.VIEWER):
         if role.value in principal.roles:
             return role.value
     return "OTHER"

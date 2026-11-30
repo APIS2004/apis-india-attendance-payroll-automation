@@ -206,13 +206,24 @@ test("first sign-in with the bootstrap account shows only the change-password sc
   expect(JSON.parse(body)).toEqual({ current_password: "root", new_password: "Strong-Passw0rd-2026!" });
 });
 
-test("payroll shows pending configuration and data readiness - never salary figures", async () => {
-  mockFetch(api(CC_ME, (url) => (url.endsWith("/v1/command-centre") ? json(200, CC) : json(404, { detail: "nope" }))));
+test("payroll dashboard: draft policy keeps payslips back, readiness and runs by month", async () => {
+  const overview = {
+    policy: { approved: false, version: 1, approved_by: null, approved_at: null, approval_reference: null, cutoff_day: 0,
+      payslips_enabled: true, auto_send: false, approvers: [{ step: "Payroll approval", usernames: [] }] },
+    master: { employees: 3, active: 3, monthly_ctc: 361000, no_email: 1, no_bank: 1, no_pan: 1, pocket_without_master: null, last_change: null },
+    runs: [{ id: 7, month: "2026-10", month_name: "October 2026", status: "DRAFT", policy_version: 1, policy_approved: false,
+      attendance_to: "2026-10-31", notes: null, created_by: "payroll1", created_at: "2026-11-01T04:00:00Z", calculated_at: "2026-11-01T04:00:00Z",
+      submitted_by: null, submitted_at: null, approved_by: null, approved_at: null, locked_by: null, locked_at: null,
+      totals: { employees: 3, errors: 0, amounts: { net_pay: 194450, gross_earned: 236450, reimbursement_earned: 35600, total_deductions: 68000 } },
+      payslips: {} }],
+  };
+  mockFetch(api(CC_ME, (url) => (url.endsWith("/v1/payroll/overview") ? json(200, overview) : json(404, { detail: "nope" }))));
   renderApp("/payroll");
-  expect(await screen.findByText(/Payroll processing is/)).toHaveTextContent("not active");
-  expect(await screen.findByText("Employee master")).toBeInTheDocument();
-  expect(screen.getAllByText("Awaiting APIS").length).toBe(3);
-  expect(document.body.textContent).not.toMatch(/₹|net salary|payslip generated/i);
+  expect(await screen.findByText(/payroll policy is a/)).toHaveTextContent("not shared with employees");
+  expect(screen.getByText("Awaiting APIS")).toBeInTheDocument();
+  expect(screen.getByText("Salary master")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "October 2026" })).toHaveAttribute("href", "/payroll/run?id=7");
+  expect(screen.getAllByText("₹1,94,450").length).toBeGreaterThan(0);
 });
 
 test("sync centre shows each API, the last error and runs a manual sync", async () => {
