@@ -149,3 +149,30 @@ def export(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = De
     wb.close()
     return Response(buf.getvalue(), media_type=XLSX,
                     headers={"Content-Disposition": f'attachment; filename="APIS_Employees_{date.today():%Y-%m-%d}.xlsx"'})
+
+
+# ---------------------------------------------------------------- routing from the API (suggestions HR applies)
+class ApplyIn(BaseModel):
+    ids: list[str]
+
+
+@router.get("/routing/suggestions")
+def routing_suggestions(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """What Pocket HRMS says about each person's manager, manager email and HOD, next to the routing masters.
+    Nothing is changed here."""
+    from workforce.routing_suggest import suggestions
+    return suggestions(db)
+
+
+@router.post("/routing/suggestions/apply")
+def apply_routing_suggestions(body: ApplyIn, principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
+                              db: Session = Depends(get_db)) -> dict:
+    """Apply the suggestions HR picked (by id), through the masters' own validation; each change is in the history."""
+    from workforce.routing_suggest import apply
+    if not body.ids:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Pick at least one suggestion.")
+    out = apply(db, body.ids[:2000], principal.username)
+    record_activity(db, "ROUTING_FROM_API", "SUCCESS" if not out["failed"] else "FAILED", username=principal.username,
+                    detail={"applied": len(out["applied"]), "failed": len(out["failed"]),
+                            "fields": sorted({i.split(":")[-1] for i in out["applied"]})})
+    return out
