@@ -12,6 +12,7 @@ import { HistoryImportCard, RiskBadge } from "./geo";
 import type { SalesDay, SalesDayMail, SalesDayRow, SalesEmailSettings, SalesJobs, SalesPerson, SalesPocketMatch, SalesReport, SalesRules, SalesStaff, SalesStaffIssues, SalesStaffRow, SalesStates, SalesStatus } from "./types";
 import { STATUS_COLOR } from "./types";
 import { FS_LEGEND, Person30, Strip30, Trend30, WeekdayHeat, pctColor30, type Pack30 } from "../components/insights30";
+import { RoutingSuggestionsCard } from "../pages/RoutingSuggestionsCard";
 
 interface FsPerson30 { strip: string; pct30: number | null; late30: number; absent30: number; leave30: number; worked30: number; usual_start: string | null; avg_market: number | null }
 interface FsPack extends Pack30 { people: Record<string, FsPerson30>; teams: Record<string, { pct30: number | null; late30_pct: number; absent30: number; heat: (number | null)[] }> }
@@ -602,6 +603,7 @@ export function SalesStaffPage() {
         actions={<Toolbar>
           {canEdit && <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditing("new")}>Add a person</button>}
           {canEdit && <label className="btn btn-primary btn-auto">{busy ? "Importing…" : "Import staff list"}<input type="file" accept=".xlsx,.csv" hidden onChange={(e) => void importFile(e.target.files?.[0])} /></label>}
+      <RoutingSuggestionsCard master="SALES" canApply={canEdit} />
           <a className="btn btn-ghost btn-small" href={apiUrl("/v1/sales/staff/export")}>Export</a>
         </Toolbar>} />
       <ActionMessages error={error} message={message} />

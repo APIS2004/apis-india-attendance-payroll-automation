@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import { Link } from "react-router-dom";
 import { ActionMessages, Card, DataTable, ErrorNotice, Field, Loading, Notice, PageHeader, Toolbar, FilterGrid } from "../components/ui";
 import { formatDate, formatDateTime } from "../format";
+import { RoutingSuggestionsCard } from "./RoutingSuggestionsCard";
 
 type StatusFilter = "ACTIVE" | "LEFT" | "ALL";
 interface Filters {
@@ -237,7 +238,8 @@ export function EmployeesPage() {
 
   return (
     <>
-      <PageHeader title="Employees" subtitle="Employee master · HOD → Team → Reporting manager → Employee" />
+      <PageHeader title="Routing master" subtitle="HO/Plant employee master · HOD → Team → Reporting manager → Employee" />
+      <RoutingSuggestionsCard master="HO" canApply={canEdit} />
       <Toolbar>
         <div className="toolbar-actions">
           {canEdit && <button className="btn btn-primary btn-inline" onClick={() => { setEditing("new"); setSaved(null); }}>Add employee</button>}
