@@ -4,7 +4,8 @@
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  /** `code` and `requestId` come from the API's error body (api/errors.py); older responses may lack them. */
+  constructor(public status: number, message: string, public code?: string, public requestId?: string) {
     super(message);
   }
 }
@@ -45,13 +46,17 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
+    let code: string | undefined;
+    let requestId = response.headers.get("X-Request-ID") ?? undefined;
     try {
       const body = await response.json();
       if (typeof body?.detail === "string") detail = body.detail;
+      if (typeof body?.code === "string") code = body.code;
+      if (typeof body?.request_id === "string") requestId = body.request_id;
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, detail, code, requestId);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;

@@ -23,9 +23,9 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 
 from api.routers import auth, automation, daily, database as database_router, employees as employees_router, mail as mail_router, overview as overview_router, reports as reports_router, sales as sales_router, settings as settings_router, staff as staff_router, users as users_router, command_centre as command_centre_router, admin as admin_router, data_reports as data_reports_router, analytics as analytics_router
+from api import errors
 from api.sessions import resolve_secret
 from core.config import LOOPBACK_HOSTS, Settings, get_settings
-from core.exceptions import AppError, AuthorizationError
 from core.logging_setup import configure_logging
 from core.paths import PROJECT_ROOT
 from database.connection import check_database, create_db_engine
@@ -130,9 +130,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
         path = request.url.path
         if hosts is not None and host_name(request.headers.get("host", "")) not in hosts:
             log.warning("request refused: unexpected Host header", extra={"path": path})
-            return JSONResponse({"detail": "Invalid host"}, status_code=status.HTTP_400_BAD_REQUEST)
+            return errors.envelope(request, status.HTTP_400_BAD_REQUEST, "Invalid host")
         if path.startswith("/api/") and request.method in _UNSAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
-            return JSONResponse({"detail": "Missing request header"}, status_code=status.HTTP_403_FORBIDDEN)
+            return errors.envelope(request, status.HTTP_403_FORBIDDEN, "Missing request header")
         response = await call_next(request)
         if request.method in _UNSAFE_METHODS and path.startswith(_AUDITED_PREFIXES):
             # own thread: the request's DB session commits only after the response is sent, so the entry waits for
@@ -152,15 +152,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
             response.headers["Cache-Control"] = "no-store"   # HR data must not be cached
         return response
 
-    @app.exception_handler(AuthorizationError)
-    async def _forbidden(request: Request, exc: AuthorizationError):
-        log.warning("authorization denied", extra={"path": request.url.path})
-        return JSONResponse({"detail": "Not authorised"}, status_code=status.HTTP_403_FORBIDDEN)
-
-    @app.exception_handler(AppError)
-    async def _app_error(request: Request, exc: AppError):
-        log.error("application error", extra={"path": request.url.path, "error": type(exc).__name__})
-        return JSONResponse({"detail": "Request could not be completed"}, status_code=status.HTTP_400_BAD_REQUEST)
+    errors.install(app)   # after the middleware above, so the request id is set first (outermost)
 
     @app.get("/api/health", tags=["meta"])
     def liveness() -> JSONResponse:
@@ -200,9 +192,9 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
     root = dist.resolve()
 
     @app.get("/{full_path:path}", include_in_schema=False)
-    def spa(full_path: str):
+    def spa(full_path: str, request: Request):
         if full_path.startswith("api/"):
-            return JSONResponse({"detail": "Not Found"}, status_code=404)
+            return errors.envelope(request, 404, "Not Found")
         candidate = (dist / full_path).resolve()
         if full_path and candidate.is_file() and candidate.is_relative_to(root):
             return FileResponse(candidate)
