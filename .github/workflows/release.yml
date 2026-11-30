@@ -1,0 +1,80 @@
+# Continuous delivery, step 1 of 2 (docs/devops/CD_PIPELINE.md):
+#   a commit on develop whose CI is fully green is promoted to main automatically - no release PR.
+# Step 2 is on the production PC: deploy/scripts/sync_from_github.ps1 pulls main every few minutes and deploys a
+# commit only when ALL its CI checks are green (database backup first, rollback if no migration ran).
+#
+# How main moves:
+#   * fast-forward to the green develop commit when possible: the very commit CI tested is deployed, nothing re-runs;
+#   * otherwise (main has its own commits, e.g. a hotfix) a merge commit is made, CI is started on it, and develop is
+#     fast-forwarded to it so the next promotion is a fast-forward again. The server deploys it once that CI is green.
+# Nothing is promoted when CI failed, when the commit is no longer develop's head (a newer one will be promoted), or
+# when the commit message contains [skip deploy].
+#
+# This workflow runs from the default branch (main): it starts working once this file has reached main.
+
+name: Release (develop -> main)
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [develop]
+
+permissions:
+  contents: write      # push main (and fast-forward develop after a merge release)
+  actions: write       # start CI on a merge commit (pushes made with GITHUB_TOKEN start no workflow by themselves)
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: promote green develop to main
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          git config user.name  "apis-release-bot"
+          git config user.email "apis-release-bot@users.noreply.github.com"
+          git fetch origin develop main
+
+          head=$(git rev-parse origin/develop)
+          if [ "$head" != "$SHA" ]; then
+            echo "::notice::$SHA is no longer the head of develop ($head); the newer commit will be promoted after its CI."
+            exit 0
+          fi
+          if git log -1 --format=%B "$SHA" | grep -qi '\[skip deploy\]'; then
+            echo "::notice::[skip deploy] in the commit message: not promoted."
+            exit 0
+          fi
+          if git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::notice::main already contains $SHA."
+            exit 0
+          fi
+
+          if git merge-base --is-ancestor origin/main "$SHA"; then
+            git push origin "$SHA:refs/heads/main"
+            echo "::notice::main fast-forwarded to $SHA (CI already green on this commit): the server deploys it within minutes."
+            echo "### Promoted to production: fast-forward to \`${SHA:0:7}\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            git checkout -q -B main origin/main
+            git merge --no-ff --no-edit -m "Release: merge develop ${SHA:0:7} into main (automatic, CI green)" "$SHA"
+            git push origin main
+            gh workflow run ci.yml --ref main
+            # develop now contains main again, so the next release is a fast-forward (skipped if develop moved meanwhile)
+            git push origin main:refs/heads/develop || echo "::warning::develop moved on; the next release will merge again."
+            echo "::notice::main merged with $SHA; CI started on $(git rev-parse --short HEAD). The server deploys it once green."
+            echo "### Promoted to production: merge commit \`$(git rev-parse --short HEAD)\` (CI started on it)" >> "$GITHUB_STEP_SUMMARY"
+          fi

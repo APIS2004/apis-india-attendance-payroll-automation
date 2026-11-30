@@ -9,7 +9,7 @@
 # (gh auth login) with READ-ONLY access to this repository (fine-grained token: Contents read + Actions read) so the
 # CI gate can work. See docs/devops/SECURITY_PIPELINE.md.
 param(
-    [int]$IntervalMinutes = 5,
+    [int]$IntervalMinutes = 2,              # how often main is checked; a check with nothing new is only a git fetch
     [string]$User,
     [string]$TaskName = "APIS GitHub Auto-Sync",
     [string]$SyncArgs = ""

@@ -57,13 +57,20 @@ $StateFile = Join-Path $LockDir "github_sync_state.json"
 $Record = Join-Path $LogDir "deployments.jsonl"
 New-Item -ItemType Directory -Force -Path $LockDir, $LogDir | Out-Null
 
-if ((Test-Path $LockFile) -and (((Get-Date) - (Get-Item $LockFile).LastWriteTime).TotalMinutes -gt 30)) {
-    Remove-Item $LockFile -Force -ErrorAction SilentlyContinue
-}
-if (Test-Path $LockFile) { exit 0 }
-
 $log = Join-Path $LogDir ("github_sync_{0:yyyy-MM}.log" -f (Get-Date))
 function Write-SyncLog([string]$msg) { "{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $msg | Out-File -Append -Encoding utf8 $log }
+
+# Another sync holds the lock: wait for it - unless its process is gone (killed run) or the lock is over 30 minutes old.
+# A lock left by a killed run used to block every deploy for 30 minutes without a word in the log.
+if (Test-Path $LockFile) {
+    $holder = 0
+    try { $holder = [int]((Get-Content $LockFile -Raw -ErrorAction Stop).Trim().Split(" ")[0]) } catch { $holder = 0 }
+    $age = ((Get-Date) - (Get-Item $LockFile).LastWriteTime).TotalMinutes
+    $alive = $holder -gt 0 -and [bool](Get-Process -Id $holder -ErrorAction SilentlyContinue)
+    if ($alive -and $age -le 30) { exit 0 }
+    Remove-Item $LockFile -Force -ErrorAction SilentlyContinue
+    Write-SyncLog ("Cleared a stale deploy lock (PID {0}, {1:N0} min old, process {2})" -f $holder, $age, $(if ($alive) { "still running" } else { "gone" }))
+}
 
 # Log a waiting reason only when it changes (the task runs every 5 minutes).
 function Write-Waiting([string]$sha, [string]$reason) {

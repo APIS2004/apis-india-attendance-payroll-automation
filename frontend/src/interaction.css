@@ -111,3 +111,10 @@
 .pw-wrap input { flex: 1; padding-right: 4.2rem; }
 .pw-toggle { all: unset; position: absolute; right: .7rem; top: 50%; transform: translateY(-50%); cursor: pointer; font-size: .8rem; font-weight: 600; color: var(--navy-700); }
 .wrap-any { overflow-wrap: anywhere; display: inline-block; min-width: 200px; max-width: 280px; }
+
+/* ---------- a new version is live (UpdateNotice, continuous delivery) ---------- */
+.update-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
+  margin: 0 0 1rem; padding: .6rem .9rem; border-radius: var(--radius-sm);
+  background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--line-strong); font-weight: 600;
+}
