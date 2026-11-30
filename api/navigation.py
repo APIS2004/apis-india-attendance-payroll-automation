@@ -78,6 +78,7 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(SETTINGS, "Sales settings", "sales-settings", Perm.MANAGE_SETTINGS, path="/sales/settings"),
     PageSpec(ADMIN, "Users", "users", Perm.ADMIN_USERS),
     PageSpec(ADMIN, "Audit log", "audit-log", Perm.ADMIN_USERS),
+    PageSpec(ADMIN, "Page use", "page-use", Perm.ADMIN_USERS),
     PageSpec(ADMIN, "Database", "database", Perm.MANAGE_SETTINGS),
 )
 
