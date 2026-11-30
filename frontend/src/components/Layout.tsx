@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { api } from "../api/client";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
 import { CommandPalette } from "./CommandPalette";
@@ -65,6 +66,11 @@ export function Layout() {
     const link = document.getElementById("favicon") as HTMLLinkElement | null;
     if (link) link.href = inSales ? "/favicon-fs.svg" : "/favicon-ho.svg";
   }, [inSales]);
+  // Page-use count (roadmap step 0): the page's slug only, once each time a page is opened. Never blocks or fails a page.
+  const viewed = !me ? undefined : location.pathname === "/account" ? "account" : currentPage(me.navigation, location.pathname)?.slug;
+  useEffect(() => {
+    if (viewed) api.post("/v1/usage/page-view", { slug: viewed }).catch(() => { /* counting is best effort */ });
+  }, [viewed]);
   if (!me) return null;
   const signInMode = me.auth_mode === "local";
   const current = currentPage(me.navigation, location.pathname);
