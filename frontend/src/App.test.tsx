@@ -90,9 +90,9 @@ const api = (me: Me, extra: Handler = () => json(404, { detail: "nope" })): Hand
 const CC_NAV = [
   { section: "Overview", title: "Command Centre", slug: "command-centre", implemented: true, phase: null },
   { section: "Attendance Automation", title: "Insights", slug: "insights", implemented: true, phase: null },
-  { section: "Sales Attendance", title: "Overview", slug: "sales", implemented: true, phase: null, path: "/sales" },
-  { section: "Sales Attendance", title: "Upload centre", slug: "sales-upload", implemented: true, phase: null, path: "/sales/upload" },
-  { section: "Sales Attendance", title: "Day map", slug: "sales-map", implemented: true, phase: null, path: "/sales/map", hidden: true },
+  { section: "Attendance Automation", title: "Overview", slug: "sales", implemented: true, phase: null, path: "/sales" },
+  { section: "Attendance Automation", title: "Upload centre", slug: "sales-upload", implemented: true, phase: null, path: "/sales/upload" },
+  { section: "Attendance Automation", title: "Day map", slug: "sales-map", implemented: true, phase: null, path: "/sales/map", hidden: true },
   { section: "Staff & Attendance", title: "Staff directory", slug: "staff-management", implemented: true, phase: null },
   { section: "Payroll Management", title: "Payroll", slug: "payroll", implemented: false, phase: null },
   { section: "Data Synchronization", title: "Sync centre", slug: "sync-centre", implemented: true, phase: null },
@@ -142,7 +142,7 @@ test("one Command Centre shell: opens on the Command Centre, all modules in one 
   }
   expect(within(nav).getByRole("link", { name: /Payroll/ })).toHaveTextContent("Soon");
   expect(within(nav).queryByRole("link", { name: "Day map" })).not.toBeInTheDocument();          // hidden detail page
-  expect(within(nav).getByText("M1")).toBeInTheDocument();
+  expect(within(nav).getByText("M1·M2")).toBeInTheDocument();
   expect(within(nav).getByText("M4")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Switch module/ })).not.toBeInTheDocument();
 });

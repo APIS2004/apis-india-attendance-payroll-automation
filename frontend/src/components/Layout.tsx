@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
@@ -7,6 +7,7 @@ import type { AiStatus } from "../features/assistant/AssistantDrawer";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
 import { CommandPalette } from "./CommandPalette";
+import { EntryFrame, SIDE_LABEL, entryKey, entryTarget, menuEntries, pagePath, preferredSide, rememberSide, type MenuEntry, type Side } from "./EntryFrame";
 import { ErrorBoundary, PageCrashed } from "./ErrorBoundary";
 import { Icon, PAGE_ICON } from "./icons";
 
@@ -15,17 +16,15 @@ const AssistantDrawer = lazy(() => import("../features/assistant/AssistantDrawer
 
 /** Module tag shown next to a menu section (the four modules of the Command Centre). */
 const MODULE_TAG: Record<string, string> = {
-  "Attendance Automation": "M1",
-  "Sales Attendance": "M2",
+  "Attendance Automation": "M1·M2",
   "Staff & Attendance": "M3",
   "Payroll Management": "M4",
 };
 
-export function pagePath(page: NavPage): string {
-  return page.path ?? `/${page.slug}`;
-}
+export { pagePath };
 
-function groupBySection(pages: NavPage[]): [string, NavPage[]][] {
+/** Menu sections in order, each with its entries (pages that share an entry are listed once). */
+function groupBySection(pages: NavPage[]): [string, MenuEntry[]][] {
   const groups = new Map<string, NavPage[]>();
   for (const page of pages) {
     if (page.hidden) continue;
@@ -33,7 +32,7 @@ function groupBySection(pages: NavPage[]): [string, NavPage[]][] {
     list.push(page);
     groups.set(page.section, list);
   }
-  return [...groups.entries()];
+  return [...groups.entries()].map(([section, list]) => [section, menuEntries(list)]);
 }
 
 function initials(name: string): string {
@@ -82,9 +81,16 @@ export function Layout() {
   const aiStatus = useApi<AiStatus>(canAi ? "/v1/ai/status" : null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiUsed, setAiUsed] = useState(false);     // mounted from the first open on, so the conversation survives closing
+  // Head Office or Field Sales: remembered from the last page of either side, so shared menu entries open that side
+  const [side, setSide] = useState<Side>(preferredSide);
+  const currentSide = !me ? undefined : currentPage(me.navigation, location.pathname)?.side;
+  useEffect(() => {
+    if (currentSide) { rememberSide(currentSide); setSide(currentSide); }
+  }, [currentSide]);
   if (!me) return null;
   const signInMode = me.auth_mode === "local";
   const current = currentPage(me.navigation, location.pathname);
+  const currentEntry = current && !current.hidden ? entryKey(current) : undefined;
   const roleText = (me.role_labels?.length ? me.role_labels : me.roles).join(" · ");
 
   return (
@@ -104,14 +110,19 @@ export function Layout() {
                 {MODULE_TAG[section] && <span className="nav-module">{MODULE_TAG[section]}</span>}
                 {section}
               </div>
-              {pages.map((page) => (
-                <NavLink key={page.slug} to={pagePath(page)} end={page.slug === "sales"}
-                  className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
-                  <Icon name={PAGE_ICON[page.slug] ?? page.slug} />
-                  <span>{page.title}</span>
-                  {!page.implemented && <span className="nav-phase">Soon</span>}
-                </NavLink>
-              ))}
+              {pages.map((entry) => {
+                const target = entryTarget(entry, side);
+                const first = entry.pages[0]!;
+                const active = entry.key === currentEntry;
+                return (
+                  <Link key={entry.key} to={pagePath(target)} className={active ? "nav-link active" : "nav-link"}
+                    aria-current={active ? "page" : undefined}>
+                    <Icon name={PAGE_ICON[first.slug] ?? first.slug} />
+                    <span>{entry.title}</span>
+                    {!first.implemented && <span className="nav-phase">Soon</span>}
+                  </Link>
+                );
+              })}
             </div>
           ))}
         </nav>
@@ -131,7 +142,8 @@ export function Layout() {
           <nav className="crumbs" aria-label="Breadcrumb">
             <span className="section">{current?.section ?? "Overview"}</span>
             <span className="sep" aria-hidden="true">/</span>
-            <strong>{current?.title ?? "APIS HR Command Centre"}</strong>
+            <strong>{current?.entry_title ?? current?.title ?? "APIS HR Command Centre"}</strong>
+            {current?.side && current.entry && <span className="crumb-side">{current.side_label ?? SIDE_LABEL[current.side]}</span>}
           </nav>
           <button type="button" className="palette-trigger" onClick={() => setPaletteOpen(true)} aria-label="Quick search (Ctrl+K)">
             <Icon name="search" /><span className="hide-sm">Quick search</span><kbd className="hide-sm">Ctrl K</kbd>
@@ -162,6 +174,7 @@ export function Layout() {
         </header>
         <main className="content">
           {/* a crash in one page leaves the menu working; a new path starts with a fresh boundary */}
+          <EntryFrame navigation={me.navigation} current={current} search={location.search} />
           <ErrorBoundary key={location.pathname} fallback={(retry) => <PageCrashed retry={retry} />}>
             <Outlet />
           </ErrorBoundary>
