@@ -7,6 +7,7 @@ import { Card, KpiCard, Notice, PageHeader } from "../components/ui";
 import { Icon } from "../components/icons";
 import { HighlightList } from "./InsightsPage";
 import { formatDate } from "../format";
+import { PermissionEntryCard } from "./PermissionEntryCard";
 
 type Slot = "master" | "hrms" | "permission" | "onduty";
 type Mode = "auto" | "manual";
@@ -226,6 +227,7 @@ export function UploadPage() {
           </Card>
         </>
       )}
+      <PermissionEntryCard canEdit />
     </>
   );
 }

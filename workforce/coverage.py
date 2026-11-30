@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from core.timeutils import today_ist
 from daily import apimode
-from database.models.daily import DayUpload, Employee
+from database.models.daily import DayUpload, Employee, PermissionDayStatus
 from database.models.sales import SalesDayUpload, SalesEmployee
 from database.models.staff import (PocketAttendance, PocketDayStatus, PocketEmployee, PocketHoliday,
                                    PocketReportingLine, PocketSyncRun)
@@ -109,11 +109,15 @@ def coverage(s: Session, *, today: date | None = None, now: datetime | None = No
                      note=f"{approved} approved application(s) in the last 7 days. "
                           + (f"{n_unmapped} Pocket HRMS value(s) still need HR's mapping in API mode settings."
                              if n_unmapped else "Every value seen is mapped.")))
-    perm_days = s.scalar(select(func.count()).select_from(DayUpload).where(
-        DayUpload.is_current.is_(True), DayUpload.report_date >= week, DayUpload.permission_path.is_not(None))) or 0
+    file_days = {d for (d,) in s.execute(select(DayUpload.report_date).where(
+        DayUpload.is_current.is_(True), DayUpload.report_date >= week, DayUpload.permission_path.is_not(None)))}
+    typed_days = {d for (d,) in s.execute(select(PermissionDayStatus.report_date).where(
+        PermissionDayStatus.complete.is_(True), PermissionDayStatus.report_date >= week))}
+    perm_days = len(file_days | typed_days)
     rows.append(_row("ho_permissions", "HO/Plant attendance", "Permissions (late-coming / early-going time windows)",
                      "Permission Report upload", "None - not in any Pocket HRMS API", manual=True,
-                     note=f"Entered manually. Permission data on {perm_days} of the last 7 days. "
+                     note=f"Typed in or uploaded by HR: permissions complete on {perm_days} of the last 7 days "
+                          f"({len(typed_days)} typed in). "
                           "Ask Pocket HRMS for a permissions endpoint."))
 
     # --- People and organisation

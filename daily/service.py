@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.config import Rules, Settings
-from daily import analysis, employees, onduty, permissions
+from daily import analysis, employees, onduty, permission_entries, permissions
 from daily.analysis import FileError
 from daily.excel_report import build_excel
 from daily.render import dashboard_html
@@ -155,9 +155,18 @@ def _analyse(session: Session, hrms: Incoming | None, perm: Incoming | None, rul
         raise FileError("Upload the Pocket HRMS Attendance Summary of this day first (the Permission Report and the "
                         "On Duty Report go with it).")
     report_date, results, excluded = analysis.classify(hrms.hrms_rows or [], rules)
-    sources: dict = {"hrms": True, "permission_file": perm is not None, "onduty_file": od is not None}
-    if perm is not None:
-        sources["permissions"] = analysis.apply_permissions(results, perm.permission_day, report_date, rules)
+    # Permissions typed in by HR (no Pocket HRMS permission API) join the file's rows; with none, nothing changes.
+    entered = permission_entries.permission_day(session, report_date)
+    entered_complete = permission_entries.is_complete(session, report_date)
+    perm_day = perm.permission_day if perm is not None else None
+    if entered is not None:
+        perm_day = permissions.PermissionDay((perm_day.permissions if perm_day else []) + entered.permissions)
+    sources: dict = {"hrms": True, "permission_file": perm is not None or entered is not None or entered_complete,
+                     "onduty_file": od is not None}
+    if entered is not None or entered_complete:
+        sources["permission_entered"] = {"entries": len(entered.permissions) if entered else 0, "complete": entered_complete}
+    if perm_day is not None:
+        sources["permissions"] = analysis.apply_permissions(results, perm_day, report_date, rules)
     if od is not None:
         sources["onduty"] = analysis.apply_onduty(results, od.onduty_day, report_date, rules)
     from daily import holiday_list
@@ -352,8 +361,10 @@ class StoredFilesGone(LookupError):
     """recalculate() on a day whose files were cleaned up (CQ-03): a clear message instead of a server error."""
 
 
-def has_both(upload: DayUpload) -> bool:
-    return bool((upload.stored_path or getattr(upload, "data_source", "FILES") == "API") and upload.permission_path)
+def has_both(upload: DayUpload, session: Session | None = None) -> bool:
+    """Attendance and permissions are both in: a Permission Report file, or HR marked the typed-in permissions complete."""
+    perms = bool(upload.permission_path) or (session is not None and permission_entries.is_complete(session, upload.report_date))
+    return bool((upload.stored_path or getattr(upload, "data_source", "FILES") == "API") and perms)
 
 
 def rows_for(session: Session, upload_id: int) -> list[dict]:
@@ -410,7 +421,7 @@ def plan_and_maybe_send(session: Session, settings: Settings, upload: DayUpload,
     if mode not in (None, AUTO, MANUAL):
         raise FileError("Email sending must be 'auto' or 'manual'.")
     mode = mode or default_send_mode(cfg)
-    if cfg.wait_for_permission and not has_both(upload):
+    if cfg.wait_for_permission and not has_both(upload, session):
         return [], ("Waiting for the Permission Report of this day; the emails are prepared once it is uploaded "
                     "(or switch this off in Settings).")
     items = mail.build_plan(session, settings, upload, actor)
