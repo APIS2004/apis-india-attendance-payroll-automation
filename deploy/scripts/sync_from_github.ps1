@@ -27,7 +27,16 @@ if ($AppDir) { $env:APIS_APP_ROOT = $AppDir }
 . "$PSScriptRoot\common.ps1"
 
 $env:PATH = "C:\Program Files\nodejs;C:\Program Files\Git\cmd;C:\Program Files\GitHub CLI;$env:PATH"
-$Npm = if (Test-Path "C:\Program Files\nodejs\npm.ps1") { "C:\Program Files\nodejs\npm.ps1" } else { "npm" }
+# Unattended: git must never wait for a sign-in prompt (the repository is public; a prompt would hang the task).
+$env:GIT_TERMINAL_PROMPT = "0"; $env:GCM_INTERACTIVE = "never"
+# npm via node + npm-cli.js: works even when the npm.cmd / npm.ps1 launchers are missing (seen on the server, where
+# "npm" then resolved to the bash-only shim and PowerShell refused to run it).
+$NpmCli = "C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js"
+function Invoke-Npm {
+    if (Test-Path $NpmCli) { & node $NpmCli @args }
+    elseif (Test-Path "C:\Program Files\nodejs\npm.cmd") { & "C:\Program Files\nodejs\npm.cmd" @args }
+    else { & npm.cmd @args }
+}
 
 function Get-EnvValue([string]$Name, [string]$Default) {
     $file = Join-Path $AppRoot ".env"
@@ -123,15 +132,35 @@ function Test-CiGreen([string]$sha) {
     $url = (git remote get-url origin).Trim()
     if ($url -notmatch 'github\.com[:/]+([^/]+/[^/]+?)(\.git)?$') { return "unavailable: origin is not a GitHub URL" }
     $repo = $Matches[1]
-    $out = cmd.exe /c "gh api `"repos/$repo/commits/$sha/check-runs?per_page=100`" --jq `".check_runs[] | .name + `"|`" + .status + `"|`" + (.conclusion // `"`")`" 2>&1"
-    if ($LASTEXITCODE -ne 0) { return "unavailable: gh api failed (is GitHub CLI installed and signed in with read access?)" }
-    $runs = @($out | Where-Object { $_ -match '\|' })
+    # Call gh directly and parse its JSON here: passing a --jq filter through cmd.exe broke on the "|" characters
+    # (cmd treated them as pipes), so the gate always reported "unavailable" and nothing was ever deployed.
+    # PowerShell 5.1 turns native stderr into errors under 'Stop', so relax it for this call only.
+    $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try {
+        $raw = & gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>$null
+        $code = $LASTEXITCODE
+    } catch { $code = 1 } finally { $ErrorActionPreference = $prev }
+    $result = $null
+    if ($code -eq 0 -and $raw) {
+        try { $result = ($raw -join "`n") | ConvertFrom-Json } catch { $result = $null }
+    }
+    if (-not $result) {
+        # Public repository: the check runs can be read without signing in (GitHub allows 60 anonymous requests an
+        # hour; this runs only when there is a new commit). Lets the task run with nobody signed in to GitHub CLI.
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $result = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Headers @{ "User-Agent" = "apis-deploy-sync"; "Accept" = "application/vnd.github+json" } `
+                -Uri "https://api.github.com/repos/$repo/commits/$sha/check-runs?per_page=100"
+        } catch {
+            return "unavailable: GitHub check runs could not be read (gh not signed in and anonymous API access failed)"
+        }
+    }
+    $runs = @($result.check_runs)
     if (-not $runs.Count) { return "pending" }
     $bad = @(); $waiting = $false
     foreach ($r in $runs) {
-        $name, $st, $concl = $r -split '\|'
-        if ($st -ne "completed") { $waiting = $true }
-        elseif ($concl -notin @("success", "skipped", "neutral")) { $bad += "$name=$concl" }
+        if ($r.status -ne "completed") { $waiting = $true }
+        elseif ($r.conclusion -notin @("success", "skipped", "neutral")) { $bad += "$($r.name)=$($r.conclusion)" }
     }
     if ($bad.Count) { return "failed: " + ($bad -join ", ") }
     if ($waiting) { return "pending" }
@@ -214,8 +243,8 @@ try {
         if ($changed -contains "requirements.txt") { Invoke-Native "`"$Python`" -m pip install -r requirements.txt" | Out-Null }
         if ($changed | Where-Object { $_ -like "frontend/*" }) {
             $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-            & $Npm --prefix frontend ci --no-audit --no-fund 2>&1 | Out-File -Append -Encoding utf8 $log
-            & $Npm --prefix frontend run build 2>&1 | Out-File -Append -Encoding utf8 $log
+            Invoke-Npm --prefix frontend ci --no-audit --no-fund 2>&1 | Out-File -Append -Encoding utf8 $log
+            Invoke-Npm --prefix frontend run build 2>&1 | Out-File -Append -Encoding utf8 $log
             $ErrorActionPreference = $prev
         }
         Write-BuildInfo $local
@@ -235,9 +264,9 @@ try {
     if ($Force -or ($changed | Where-Object { $_ -like "frontend/*" })) {
         Write-SyncLog "Building frontend (npm ci from the lockfile)..."
         $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-        & $Npm --prefix frontend ci --no-audit --no-fund 2>&1 | Out-File -Append -Encoding utf8 $log
+        Invoke-Npm --prefix frontend ci --no-audit --no-fund 2>&1 | Out-File -Append -Encoding utf8 $log
         $ok = ($LASTEXITCODE -eq 0)
-        if ($ok) { & $Npm --prefix frontend run build 2>&1 | Out-File -Append -Encoding utf8 $log; $ok = ($LASTEXITCODE -eq 0) }
+        if ($ok) { Invoke-Npm --prefix frontend run build 2>&1 | Out-File -Append -Encoding utf8 $log; $ok = ($LASTEXITCODE -eq 0) }
         $ErrorActionPreference = $prev
         if (-not $ok) { Undo "frontend" 4 }
     }
