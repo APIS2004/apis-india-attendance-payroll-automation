@@ -110,3 +110,7 @@ table.heat30 tr.click:hover td.nm { text-decoration: underline; }
 .fs-pick { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: auto; }
 .fs-box .fs-file { color: var(--ok-fg); font-weight: 600; font-size: .85rem; overflow-wrap: anywhere; }
 .fs-box-single { max-width: 460px; }
+
+/* ---------- permissions typed in (PermissionEntryCard) ---------- */
+.perm-table input, .perm-table select { min-height: 32px; }
+.perm-table input:not([type]) { width: 9rem; text-transform: uppercase; }

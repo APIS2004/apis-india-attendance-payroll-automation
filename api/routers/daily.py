@@ -238,3 +238,53 @@ def emails(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = De
     return [{"id": e.id, "report_date": d.isoformat(), "scope": e.scope, "recipients": e.recipients, "subject": e.subject,
              "mode": e.mode, "status": e.status, "error": e.error, "sent_by": e.sent_by, "sent_at": e.sent_at.isoformat()}
             for e, d in rows]
+
+
+# ---------------------------------------------------------------- permissions typed in by HR (no Pocket HRMS permission API)
+class PermissionRow(BaseModel):
+    employee_code: str
+    start: str
+    end: str
+    status: str = "APPROVED"
+
+
+class PermissionsIn(BaseModel):
+    entries: list[PermissionRow] = []
+    complete: bool = False
+
+
+@router.get("/days/{report_date}/permissions")
+def get_permissions(report_date: date, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    from daily import permission_entries as pe
+
+    up = service.current_upload(db, report_date)
+    return {"date": report_date.isoformat(), "entries": [pe.as_dict(r) for r in pe.entries(db, report_date)],
+            "complete": pe.is_complete(db, report_date), "day_uploaded": up is not None,
+            "permission_file": up.permission_filename if up else None}
+
+
+@router.put("/days/{report_date}/permissions")
+def put_permissions(report_date: date, body: PermissionsIn, principal: Principal = Depends(require(Perm.UPLOAD_AND_SEND)),
+                    settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
+    """Save the day's permissions. If the day's attendance is in, it is recounted with them, and its emails are prepared
+    to WAIT on Approve emails (never sent from here)."""
+    from daily import permission_entries as pe
+
+    try:
+        saved = pe.save(db, report_date, [r.model_dump() for r in body.entries], body.complete, principal.username)
+    except pe.EntryError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    note = "Saved. The attendance of this day is not in yet; the permissions are applied when it is."
+    mail_count = 0
+    if service.current_upload(db, report_date) is not None:
+        try:
+            up = service.recalculate(db, settings, report_date, principal.username)
+        except service.StoredFilesGone as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+        except FileError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+        items, waiting = service.plan_and_maybe_send(db, settings, up, principal.username, service.MANUAL)
+        mail_count = len(items)
+        note = ("Saved and applied: the day was recounted with these permissions. "
+                + (waiting or f"{mail_count} email(s) are waiting on Approve emails."))
+    return {**saved, "note": note, "emails_waiting": mail_count}
