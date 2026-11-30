@@ -7,14 +7,15 @@ permissions:
   MANAGE_EMPLOYEES: Add, edit, mark Left / restore and import employees
   ADMIN_USERS: Manage users (sign-in mode only)
   VIEW_PAYROLL: See salary figures and expense claims from Pocket HRMS (Module 4)
+  USE_AI: Use the HR Assistant (Groq / Gemini drafting help; no portal data is sent)
 
 roles:
   ADMIN:
     description: Administrator - everything, including users, synchronisation control and settings.
-    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_SETTINGS, MANAGE_EMPLOYEES, ADMIN_USERS, VIEW_PAYROLL]
+    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_SETTINGS, MANAGE_EMPLOYEES, ADMIN_USERS, VIEW_PAYROLL, USE_AI]
   HR:
     description: HR Operator - attendance operations, Bizom uploads, reports, emails and employee maintenance.
-    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_EMPLOYEES]
+    permissions: [VIEW_INSIGHTS, UPLOAD_AND_SEND, MANAGE_EMPLOYEES, USE_AI]
   VIEWER:
     description: Management / HOD - dashboards, reports and exports, read-only.
     permissions: [VIEW_INSIGHTS]

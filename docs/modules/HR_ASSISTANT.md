@@ -1,0 +1,59 @@
+# HR Assistant (Groq + Google Gemini)
+
+A drafting and policy helper for the HR team, opened from **HR Assistant** in the top bar. Administrators and HR
+Operators have it (permission `USE_AI`); Management / HOD users do not. It is **off** until switched on on the server.
+
+## What it can and cannot see
+
+| Sent to the AI provider | Never sent |
+|---|---|
+| What the user types in the assistant (after masking, below) | Anything from the portal's employee, attendance, routing, salary or email data |
+| The earlier questions and answers of the same conversation (up to 20 messages) | API keys (they stay on the server) |
+| The holiday calendar from Pocket HRMS (dates, names, locations) | |
+| HR policy files placed in `config/hr_policies/` (`.md` / `.txt`) | |
+
+Before sending, the server masks PAN, Aadhaar, phone numbers, email addresses, bank account numbers, IFSC codes and
+employee codes (`ai/redact.py`). Names cannot be detected and are not masked; the screen asks users not to paste
+personal details. Conversations are kept only in the open browser tab and are not stored anywhere.
+
+## Modes and providers
+
+| Mode | Asked first | Then, if that fails before the first word |
+|---|---|---|
+| ⚡ Quick Assist | Groq, `openai/gpt-oss-120b` | Gemini |
+| 🧠 Deep Analyst | Gemini, `gemini-3.8-flash` | Groq |
+
+The answer shows when the other provider stepped in. If a provider fails after it has started answering, the answer
+stops with a message (no silent switch half-way). Model names checked against the providers' pages on 30-Nov-2026: the
+Groq `llama-3.x` models were shut down on 16-Aug-2026 and Gemini 2.5 models shut down on 01-Dec-2026.
+
+Both providers are called over HTTPS with `httpx` (already used by the app). The `google-genai` SDK was not added: it
+would bring 15 more packages (cryptography, requests, google-auth, ...) to the server. `ai/providers/gemini.py` is the
+only file to change to use it later.
+
+## Switching it on (server `.env`, then restart the app)
+
+```
+AI_ENABLED=true
+GROQ_API_KEY=...
+GEMINI_API_KEY=...          # from a billing-enabled Google Cloud project
+# optional: AI_GROQ_MODEL=..., AI_GEMINI_MODEL=..., AI_POLICY_DIR=...
+```
+
+- Use a Gemini key from a **paid (billing-enabled)** project: Google's terms allow prompts sent on the free tier to be
+  used to improve its products and read by reviewers.
+- One key is enough to start; the other mode then falls back to the configured provider.
+- Keys are refused in `config/settings.yaml` (environment only) and never reach the browser or the logs.
+- Check: `GET /api/v1/ai/status` (signed in as HR) shows `"enabled": true` and both providers `configured`.
+
+## Limits and audit
+
+- 150 questions per user per day (`ai.daily_requests_per_user`), 8,000 characters per message, 2,048-token answers.
+- Every question is in the audit log as `AI_CHAT`: user, mode, provider, model, usage counts, fallback, masked counts,
+  stopped or failed. **Never the question or the answer text.**
+
+## Adding company policies (RAG-ready)
+
+Put each policy as a Markdown or text file in `config/hr_policies/` on the server (e.g. `leave_policy.md`). Deep Analyst
+receives up to 60,000 characters of them with every question; Quick Assist up to 12,000. To move to retrieval later,
+add a source class in `ai/context.py` that returns only the matching passages; the API and screen do not change.
