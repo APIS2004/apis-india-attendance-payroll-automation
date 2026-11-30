@@ -72,6 +72,13 @@ def put_api_mode(body: ApiModeIn, principal: Principal = Depends(require(Perm.MA
     return out
 
 
+@router.get("/coverage")
+def api_coverage(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """What Pocket HRMS (and other APIs) deliver right now for each attendance input, and what is still manual."""
+    from workforce.coverage import coverage
+    return coverage(db)
+
+
 @router.get("/compare")
 def compare(day: date, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
             db: Session = Depends(get_db)) -> dict:

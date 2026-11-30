@@ -8,6 +8,11 @@ export interface NavPage {
   phase: number | null;
   path?: string | null;      // web route; default /<slug>
   hidden?: boolean;          // routable but not in the menu
+  entry?: string | null;     // menu entry shared with other pages (api/navigation.py ENTRIES)
+  entry_title?: string | null;
+  side?: "HO" | "FS" | null; // Head Office / Plant or Field Sales
+  side_label?: string | null; // what the switch says for that side (e.g. "HO/Plant", "Bizom")
+  tab?: string | null;       // tab label inside the entry, when one side has several views
 }
 
 export interface Me {
