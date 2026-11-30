@@ -28,6 +28,7 @@ import { SyncCentrePage } from "./pages/SyncCentrePage";
 import { UploadPage } from "./pages/UploadPage";
 import { UsersPage } from "./pages/UsersPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
+import { PageUsePage } from "./pages/PageUsePage";
 import { DataReportsPage } from "./pages/DataReportsPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 
@@ -55,6 +56,7 @@ const SCREENS: Record<string, ComponentType> = {
   "sync-centre": SyncCentrePage,
   users: UsersPage,
   "audit-log": AuditLogPage,
+  "page-use": PageUsePage,
   "data-reports": DataReportsPage,
   analytics: AnalyticsPage,
   sales: SalesOverview,

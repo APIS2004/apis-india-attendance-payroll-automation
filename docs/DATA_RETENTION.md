@@ -38,6 +38,7 @@ Both screens now read the configured value (`GET /api/v1/sales/retention`); noth
 |---|---|---|
 | Module 1 daily rows (`employee_day`) and stored upload files | current + previous month (`jobs.keep_months` = 2), then archived to the month-end Excel | guarded cleanup (`main.py cleanup --month … --confirm`) after the archive and a backup exist |
 | Module 1 month-end summary and archive | kept | — |
+| Page-use counts (`page_view_daily`: day, page, role, number of opens - **no user id or name**) | kept; about 120 small rows a day at most | not deleted automatically; Administrators see the totals under Administration › Page use |
 | Pocket HRMS employees and punches | kept (`missing_since` instead of deleting) | — |
 | Pocket HRMS change history (`pocket_change`) | kept | — |
 | Pocket HRMS sync run log | 30 days | `prune_run_log` after each sync |

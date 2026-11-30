@@ -18,7 +18,7 @@ VIEW_PAGES = {"command-centre", "home", "insights", "mail", "automation", "emplo
               "staff-management", "payroll", "sync-centre", "reports", "employee-report", "emails", "sales-report",
               "sales-employee", "sales-emails", "data-reports", "analytics", "timesheets", "api-mode"}
 HR_PAGES = VIEW_PAGES | {"upload", "sales-upload"}
-ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "users", "audit-log", "database", "payroll-salary", "payroll-check", "expenses"}
+ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "users", "audit-log", "page-use", "database", "payroll-salary", "payroll-check", "expenses"}
 
 
 def with_auth_mode(settings, mode: str):
