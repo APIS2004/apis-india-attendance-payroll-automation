@@ -99,6 +99,7 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(ATTENDANCE, "Routing check", "sales-routing", Perm.VIEW_INSIGHTS, path="/sales/routing",
              entry="att-routing", side=FS),
     PageSpec(ATTENDANCE, "API mode (Pocket HRMS)", "api-mode", Perm.VIEW_INSIGHTS),
+    PageSpec(ATTENDANCE, "API mode settings", "api-mode-settings", Perm.VIEW_INSIGHTS, path="/api-mode/settings", hidden=True),
     PageSpec(ATTENDANCE, "Needs checking", "sales-cases", Perm.VIEW_INSIGHTS, path="/sales/cases", entry="att-review",
              side=FS, tab="Needs checking"),
     PageSpec(ATTENDANCE, "Calibration review", "sales-calibration", Perm.VIEW_INSIGHTS, path="/sales/calibration",
