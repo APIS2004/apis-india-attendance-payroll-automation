@@ -1,6 +1,7 @@
 // Module 1 API mode (P13): HR maps Pocket HRMS values to Module 1 meanings, compares an API-built day with the uploaded
 // day (parallel run), switches the mode, and builds a day from Pocket HRMS. Nothing is mapped automatically.
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useAction, useApi, withQuery } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
@@ -88,7 +89,8 @@ export function ApiModePage() {
 
   return (
     <>
-      <PageHeader title="API mode (Pocket HRMS)" subtitle="Build the Head Office day from Pocket HRMS instead of the Attendance Summary and On Duty uploads" />
+      <PageHeader title="API mode settings" subtitle="Map Pocket HRMS values, compare with uploaded days, and build HO/Plant days from Pocket HRMS"
+        actions={<Link className="btn btn-ghost btn-small" to="/api-mode">Back to API coverage</Link>} />
       <Notice kind="info">Nothing is mapped automatically. You choose what each Pocket HRMS value means for Module 1; a day that
         contains a value you have not mapped is not built. Only <strong>approved</strong> applications are applied. The
         <strong> Permission Report is still uploaded</strong> (Pocket HRMS has no permission data in its APIs). In API mode the

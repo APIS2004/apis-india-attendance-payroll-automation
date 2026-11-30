@@ -39,7 +39,7 @@ def _app(settings, engine):
 
 
 def test_navigation_has_a_separate_administration_section():
-    assert SECTIONS[-2:] == (ADMIN, SETTINGS) and len(SECTIONS) == 9
+    assert SECTIONS[-2:] == (ADMIN, SETTINGS) and len(SECTIONS) == 7
     by = {p.slug: p.section for p in PAGES}
     assert by["users"] == by["audit-log"] == by["database"] == ADMIN
     assert by["settings"] == by["sales-settings"] == SETTINGS and by["data-reports"] == "Reports"
