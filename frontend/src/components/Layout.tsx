@@ -4,6 +4,7 @@ import { useAuth } from "../auth/AuthContext";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
 import { CommandPalette } from "./CommandPalette";
+import { ErrorBoundary, PageCrashed } from "./ErrorBoundary";
 import { Icon, PAGE_ICON } from "./icons";
 
 /** Module tag shown next to a menu section (the four modules of the Command Centre). */
@@ -139,7 +140,10 @@ export function Layout() {
           </div>
         </header>
         <main className="content">
-          <Outlet />
+          {/* a crash in one page leaves the menu working; a new path starts with a fresh boundary */}
+          <ErrorBoundary key={location.pathname} fallback={(retry) => <PageCrashed retry={retry} />}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
         <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "staff-management")}
           open={paletteOpen} onClose={() => setPaletteOpen(false)} />

@@ -16,6 +16,8 @@ from typing import Any
 from core.timeutils import now_utc
 
 run_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("run_id", default=None)
+# set per web request by api/errors.py; the same id is in the X-Request-ID header and in error bodies
+request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
 _SENSITIVE_KEYS = re.compile(r"(pass(word|wd)?|pwd|secret|token|api[_-]?key|authorization|credential)", re.I)
 _INLINE_SECRET = re.compile(
@@ -53,6 +55,8 @@ class RedactingFilter(logging.Filter):
 class RunContextFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.run_id = run_id_var.get()
+        if getattr(record, "request_id", None) is None:      # a caller may pass it explicitly (extra=...)
+            record.request_id = request_id_var.get()
         return True
 
 
@@ -65,7 +69,9 @@ class JsonFormatter(logging.Formatter):
             "msg": record.getMessage(),
             "run_id": getattr(record, "run_id", None),
         }
-        extras = {k: v for k, v in vars(record).items() if k not in _STD_ATTRS and k != "run_id"}
+        if getattr(record, "request_id", None):
+            payload["request_id"] = record.request_id
+        extras = {k: v for k, v in vars(record).items() if k not in _STD_ATTRS and k not in ("run_id", "request_id")}
         if extras:
             payload["extra"] = extras
         if record.exc_info:
