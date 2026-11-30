@@ -1,0 +1,65 @@
+/* HR Assistant drawer: same tokens as the rest of the portal (styles.css). */
+.ai-scrim { position: fixed; inset: 0; background: rgba(11, 20, 40, .35); z-index: 60; }
+.ai-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); z-index: 61; display: flex; flex-direction: column;
+  background: var(--surface); box-shadow: var(--shadow-lg); border-left: 1px solid var(--line);
+}
+.ai-head { display: flex; align-items: center; gap: .5rem; padding: .9rem 1rem .6rem; border-bottom: 1px solid var(--line); }
+.ai-head h2 { margin: 0; flex: 1; font-size: 1.05rem; }
+.ai-close { border: 0; background: transparent; color: var(--muted); width: 36px; height: 36px; border-radius: var(--radius-sm); cursor: pointer; display: grid; place-items: center; }
+.ai-close:hover { background: var(--surface-2); color: var(--navy); }
+.ai-close svg { width: 18px; height: 18px; }
+
+.ai-modes { display: flex; gap: 2px; margin: .8rem 1rem 0; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.ai-modes button {
+  flex: 1; min-height: 36px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+}
+.ai-modes button:hover { background: var(--blue-50); }
+.ai-modes button.on { background: var(--navy); color: #fff; }
+.ai-hint { margin: .4rem 1rem 0; font-size: .84rem; color: var(--muted); }
+
+.ai-body { flex: 1; overflow-y: auto; padding: .9rem 1rem; }
+.ai-empty p { color: var(--muted); margin: 0 0 .6rem; }
+.ai-chips { display: flex; flex-wrap: wrap; gap: .45rem; }
+.ai-chip {
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--navy); border-radius: 999px; padding: .4rem .85rem;
+  font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; min-height: 32px;
+}
+.ai-chip:hover { background: var(--blue-50); border-color: var(--blue); }
+
+.ai-log { display: flex; flex-direction: column; gap: .8rem; }
+.ai-msg { border-radius: var(--radius); padding: .65rem .85rem; max-width: 100%; overflow-wrap: anywhere; }
+.ai-msg-user { align-self: flex-end; background: var(--blue-50); color: var(--ink); white-space: pre-wrap; max-width: 88%; }
+.ai-msg-assistant { background: var(--surface-2); border: 1px solid var(--line); }
+.ai-msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; margin-top: .5rem; border-top: 1px solid var(--line); padding-top: .4rem; }
+.ai-msg-foot .btn { margin-left: auto; }
+.ai-note { font-size: .8rem; color: var(--muted); }
+.ai-error { color: var(--fail-fg); margin: .25rem 0 0; font-weight: 600; }
+
+.ai-typing { display: inline-flex; gap: 4px; padding: .3rem 0; }
+.ai-typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .35; animation: ai-blink 1.2s infinite; }
+.ai-typing span:nth-child(2) { animation-delay: .2s; }
+.ai-typing span:nth-child(3) { animation-delay: .4s; }
+@keyframes ai-blink { 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ai-typing span { animation: none; opacity: .7; } }
+
+.ai-md { font-size: .92rem; line-height: 1.55; }
+.ai-md > :first-child { margin-top: 0; }
+.ai-md > :last-child { margin-bottom: 0; }
+.ai-md h1, .ai-md h2, .ai-md h3 { font-size: 1rem; margin: 1rem 0 .4rem; display: block; }
+.ai-md ul, .ai-md ol { padding-left: 1.3rem; }
+.ai-md pre { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .6rem; overflow-x: auto; }
+.ai-table-wrap { overflow-x: auto; margin: .5rem 0; }
+.ai-md table { border-collapse: collapse; font-size: .86rem; }
+.ai-md th, .ai-md td { border: 1px solid var(--line-strong); padding: .3rem .5rem; text-align: left; vertical-align: top; }
+.ai-md th { background: var(--surface); }
+
+.ai-compose { border-top: 1px solid var(--line); padding: .7rem 1rem .9rem; display: flex; flex-direction: column; gap: .45rem; }
+.ai-privacy { margin: 0; font-size: .78rem; color: var(--muted); }
+.ai-compose textarea {
+  width: 100%; resize: vertical; min-height: 64px; max-height: 40vh; font: inherit; color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: .5rem .6rem;
+}
+.ai-compose-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+
+.ai-open { white-space: nowrap; }
