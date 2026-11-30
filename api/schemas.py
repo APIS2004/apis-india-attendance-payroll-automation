@@ -20,6 +20,11 @@ class NavPage(BaseModel):
     phase: int | None
     path: str | None = None          # route in the web app (default /<slug>)
     hidden: bool = False             # routable but not shown in the menu (e.g. a detail page)
+    entry: str | None = None         # menu entry shared with other pages (Head Office / Field Sales pairs, tabs)
+    entry_title: str | None = None   # the title of that menu entry
+    side: str | None = None          # "HO" (Head Office / Plant) or "FS" (Field Sales)
+    side_label: str | None = None    # what the switch says for that side ("HO/Plant", "Sales", "Pocket HRMS", "Bizom")
+    tab: str | None = None           # tab label inside the entry, when one side has several views
 
 
 class ChangePasswordRequest(BaseModel):

@@ -110,3 +110,24 @@ table.heat30 tr.click:hover td.nm { text-decoration: underline; }
 .fs-pick { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: auto; }
 .fs-box .fs-file { color: var(--ok-fg); font-weight: 600; font-size: .85rem; overflow-wrap: anywhere; }
 .fs-box-single { max-width: 460px; }
+
+/* ---------- shared Attendance Automation entries: Head Office | Field Sales switch and view tabs (EntryFrame) ---------- */
+.entry-frame { display: flex; align-items: center; gap: .75rem 1.25rem; flex-wrap: wrap; margin: -.25rem 0 1rem; }
+.side-switch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); padding: 2px; }
+.side-switch a { padding: .35rem .9rem; border-radius: 5px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: .88rem; min-height: 32px; display: inline-flex; align-items: center; }
+.side-switch a:hover { background: var(--blue-50); }
+.side-switch a.on { background: var(--navy); color: #fff; }
+.side-only { font-size: .82rem; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: .2rem .7rem; }
+.entry-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.entry-tabs a { padding: .45rem .8rem; color: var(--muted); text-decoration: none; font-weight: 600; font-size: .9rem; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; min-height: 32px; display: inline-flex; align-items: center; }
+.entry-tabs a:hover { color: var(--navy); }
+.entry-tabs a.on { color: var(--navy); border-bottom-color: var(--blue); }
+.crumb-side { font-size: .78rem; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .55rem; white-space: nowrap; }
+
+/* ---------- API mode: live coverage (ApiCoveragePage) ---------- */
+.cov-table td { vertical-align: top; }
+.cov-sub { display: block; font-size: .8rem; color: var(--muted); margin-top: .15rem; }
+.cov-bad { color: var(--warn-fg); font-weight: 600; }
+.cov-meter { display: flex; flex-direction: column; gap: .25rem; min-width: 120px; }
+.cov-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.cov-bar > span { display: block; height: 100%; background: var(--blue); }
