@@ -95,7 +95,7 @@ def test_viewer_cannot_upload_or_change_settings(client, make_user):
     assert client.get("/api/v1/settings").status_code == 403
     assert client.put("/api/v1/settings/rules", json={}, headers=H).status_code == 403
     r = client.post("/api/v1/days/upload", files={"file": ("a.xlsx", b"x")}, headers=H)
-    assert r.status_code == 403 and r.json() == {"detail": "Not authorised"}
+    assert r.status_code == 403 and r.json()["detail"] == "Not authorised" and r.json()["code"] == "forbidden"
 
 
 def test_no_login_mode_acts_as_local_admin(open_client, settings):
