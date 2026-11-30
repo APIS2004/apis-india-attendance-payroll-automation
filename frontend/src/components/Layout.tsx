@@ -9,6 +9,7 @@ import { BrandMark } from "./Brand";
 import { CommandPalette } from "./CommandPalette";
 import { EntryFrame, SIDE_LABEL, entryKey, entryTarget, menuEntries, pagePath, preferredSide, rememberSide, type MenuEntry, type Side } from "./EntryFrame";
 import { ErrorBoundary, PageCrashed } from "./ErrorBoundary";
+import { UpdateNotice } from "./UpdateNotice";
 import { Icon, PAGE_ICON } from "./icons";
 
 // loaded on first use: keeps the Markdown renderer out of the main bundle
@@ -173,6 +174,7 @@ export function Layout() {
           </div>
         </header>
         <main className="content">
+          <UpdateNotice />
           {/* a crash in one page leaves the menu working; a new path starts with a fresh boundary */}
           <EntryFrame navigation={me.navigation} current={current} search={location.search} />
           <ErrorBoundary key={location.pathname} fallback={(retry) => <PageCrashed retry={retry} />}>
