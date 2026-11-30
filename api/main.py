@@ -176,6 +176,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
     app.include_router(apimode_router.router, prefix=API_PREFIX)
     from api.routers import usage as usage_router               # roadmap step 0: page-use counts (no user ids)
     app.include_router(usage_router.router, prefix=API_PREFIX)
+    from api.routers import ai as ai_router                     # HR Assistant (Groq + Gemini), USE_AI
+    app.include_router(ai_router.router, prefix=API_PREFIX)
     from api.routers import feedback as feedback_router          # signed 'Was this right?' links from the emails (outside /api)
     app.include_router(feedback_router.router)
 

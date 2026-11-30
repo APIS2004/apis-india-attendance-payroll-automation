@@ -1,12 +1,17 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../api/client";
+import { useApi } from "../api/useApi";
+import type { AiStatus } from "../features/assistant/AssistantDrawer";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
 import { CommandPalette } from "./CommandPalette";
 import { ErrorBoundary, PageCrashed } from "./ErrorBoundary";
 import { Icon, PAGE_ICON } from "./icons";
+
+// loaded on first use: keeps the Markdown renderer out of the main bundle
+const AssistantDrawer = lazy(() => import("../features/assistant/AssistantDrawer").then((m) => ({ default: m.AssistantDrawer })));
 
 /** Module tag shown next to a menu section (the four modules of the Command Centre). */
 const MODULE_TAG: Record<string, string> = {
@@ -72,6 +77,11 @@ export function Layout() {
   useEffect(() => {
     if (viewed) api.post("/v1/usage/page-view", { slug: viewed }).catch(() => { /* counting is best effort */ });
   }, [viewed]);
+  // HR Assistant: only for USE_AI users, and only once it is switched on on the server (GET /ai/status)
+  const canAi = !!me?.permissions.includes("USE_AI");
+  const aiStatus = useApi<AiStatus>(canAi ? "/v1/ai/status" : null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiUsed, setAiUsed] = useState(false);     // mounted from the first open on, so the conversation survives closing
   if (!me) return null;
   const signInMode = me.auth_mode === "local";
   const current = currentPage(me.navigation, location.pathname);
@@ -126,6 +136,11 @@ export function Layout() {
           <button type="button" className="palette-trigger" onClick={() => setPaletteOpen(true)} aria-label="Quick search (Ctrl+K)">
             <Icon name="search" /><span className="hide-sm">Quick search</span><kbd className="hide-sm">Ctrl K</kbd>
           </button>
+          {aiStatus.data?.enabled && (
+            <button type="button" className="btn btn-ghost btn-small ai-open" onClick={() => { setAiUsed(true); setAiOpen(true); }} aria-haspopup="dialog" aria-label="HR Assistant">
+              <Icon name="assistant" className="btn-icon" /><span className="hide-sm">HR Assistant</span>
+            </button>
+          )}
           <div className="topbar-right">
             {me.environment !== "production" && <span className="env-chip">{me.environment}</span>}
             <div className="user-chip" title={roleText}>
@@ -151,6 +166,11 @@ export function Layout() {
             <Outlet />
           </ErrorBoundary>
         </main>
+        {aiStatus.data?.enabled && aiUsed && (
+          <Suspense fallback={null}>
+            <AssistantDrawer open={aiOpen} onClose={() => setAiOpen(false)} status={aiStatus.data} onAsked={aiStatus.reload} />
+          </Suspense>
+        )}
         <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "staff-management")}
           open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       </div>

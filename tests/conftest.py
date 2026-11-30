@@ -42,7 +42,8 @@ def isolated_env(tmp_path, monkeypatch) -> dict[str, str]:
         monkeypatch.setenv(key, value)
     for key in ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_TRUSTED_CONNECTION", "DB_DRIVER", "AI_ENDPOINT", "APP_SECRET_KEY", "API_HOST", "API_PORT", "AUTH_MODE",
                 "GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET",
-                "GMAIL_REFRESH_TOKEN", "POCKET_HRMS_AUTH_TOKEN"):
+                "GMAIL_REFRESH_TOKEN", "POCKET_HRMS_AUTH_TOKEN", "AI_ENABLED", "GROQ_API_KEY", "GEMINI_API_KEY",
+                "AI_GROQ_MODEL", "AI_GEMINI_MODEL", "AI_POLICY_DIR"):
         monkeypatch.delenv(key, raising=False)
     # Never read the developer's real .env (mail secrets) during tests.
     import core.config

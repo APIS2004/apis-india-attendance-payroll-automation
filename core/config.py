@@ -196,6 +196,28 @@ class ApiSection(_Strict):
         return v
 
 
+class AiSection(_Strict):
+    """HR Assistant (Groq + Google Gemini). Off unless env AI_ENABLED=true; keys only from env GROQ_API_KEY / GEMINI_API_KEY.
+
+    Nothing from the database about a person is ever sent: only what the user types (personal identifiers masked first)
+    and non-personal reference material (the holiday calendar, HR policy files in `policy_dir`)."""
+
+    enabled: bool = False
+    groq_model: str = "openai/gpt-oss-120b"            # Quick Assist
+    groq_reasoning_effort: Literal["low", "medium", "high"] | None = "low"
+    gemini_model: str = "gemini-3.8-flash"             # Deep Analyst
+    connect_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    first_token_timeout_seconds: float = Field(default=30, gt=0, le=180)   # no first word by then: try the other provider
+    max_output_tokens: int = Field(default=2048, ge=128, le=16384)
+    max_message_chars: int = Field(default=8000, ge=200, le=100000)
+    max_history_messages: int = Field(default=20, ge=1, le=100)
+    daily_requests_per_user: int = Field(default=150, ge=1, le=10000)
+    policy_dir: Path = Path("config/hr_policies")
+    policy_max_chars: int = Field(default=60000, ge=0, le=2000000)     # policy text sent with each Deep Analyst question
+    groq_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
+
+
 class DefaultUser(_Strict):
     username: str = Field(min_length=1, max_length=100)
     display_name: str
@@ -259,6 +281,7 @@ class Settings(_Strict):
     database: DatabaseProfile
     security: SecurityConfig
     config_dir: Path
+    ai: AiSection = AiSection()
 
     @property
     def environment(self) -> Environment:
@@ -355,6 +378,19 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
         api_cfg["allowed_hosts"] = [h for h in env["API_ALLOWED_HOSTS"].split(",") if h.strip()]
     if env.get("API_COOKIE_SECURE"):
         api_cfg["cookie_secure"] = env["API_COOKIE_SECURE"].strip().lower() in {"1", "yes", "true"}
+    ai_cfg = dict(raw.get("ai", {}))
+    if {"groq_api_key", "gemini_api_key"} & set(ai_cfg):
+        raise ConfigurationError("settings.yaml must not contain AI keys; use env GROQ_API_KEY / GEMINI_API_KEY")
+    if env.get("AI_ENABLED"):
+        ai_cfg["enabled"] = env["AI_ENABLED"].strip().lower() in {"1", "yes", "true"}
+    for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
+        if env.get(key, "").strip():
+            ai_cfg[key.lower()] = env[key].strip()
+    if env.get("AI_GROQ_MODEL"):
+        ai_cfg["groq_model"] = env["AI_GROQ_MODEL"].strip()
+    if env.get("AI_GEMINI_MODEL"):
+        ai_cfg["gemini_model"] = env["AI_GEMINI_MODEL"].strip()
+    ai_cfg["policy_dir"] = resolve_path(env.get("AI_POLICY_DIR") or ai_cfg.get("policy_dir") or "config/hr_policies")
     auth_cfg = dict(raw.get("auth", {}))
     if env.get("AUTH_MODE"):
         auth_cfg["mode"] = env["AUTH_MODE"].strip().lower()
@@ -364,7 +400,7 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
         "uploads": raw.get("uploads", {}), "session": raw.get("session", {}),
         "rules": raw.get("rules", {}), "email": raw.get("email", {}),
         "api": api_cfg, "auth": auth_cfg, "database": profile,
-        "security": _read_yaml(config_dir / "security.yaml"), "config_dir": config_dir,
+        "security": _read_yaml(config_dir / "security.yaml"), "config_dir": config_dir, "ai": ai_cfg,
     }
     try:
         return Settings.model_validate(data)
