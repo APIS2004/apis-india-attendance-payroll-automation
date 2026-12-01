@@ -14,7 +14,11 @@ import { EmployeeReportPage, ReportsPage } from "./pages/ReportsPage";
 import { HomePage } from "./pages/HomePage";
 import { InsightsPage } from "./pages/InsightsPage";
 import { LoginPage, UnavailablePage } from "./pages/LoginPage";
-import { PayrollPage } from "./pages/PayrollPage";
+import { PayrollDashboardPage } from "./pages/payroll/PayrollDashboardPage";
+import { PayrollPolicyPage } from "./pages/payroll/PayrollPolicyPage";
+import { PayrollRunPage } from "./pages/payroll/PayrollRunPage";
+import { PayslipsPage } from "./pages/payroll/PayslipsPage";
+import { SalaryMasterPage } from "./pages/payroll/SalaryMasterPage";
 import { ExpensesPage, PayrollCheckPage, PayrollSalaryPage, TimesheetsPage } from "./pages/PocketReportsPages";
 import { ApiModePage } from "./pages/ApiModePage";
 import { ApiCoveragePage } from "./pages/ApiCoveragePage";
@@ -48,7 +52,11 @@ const SCREENS: Record<string, ComponentType> = {
   settings: SettingsPage,
   database: DatabasePage,
   "staff-management": StaffManagementPage,
-  payroll: PayrollPage,
+  payroll: PayrollDashboardPage,
+  "payroll-run": PayrollRunPage,
+  "payroll-master": SalaryMasterPage,
+  "payroll-payslips": PayslipsPage,
+  "payroll-policy": PayrollPolicyPage,
   "payroll-salary": PayrollSalaryPage,
   "payroll-check": PayrollCheckPage,
   "api-mode": ApiCoveragePage,

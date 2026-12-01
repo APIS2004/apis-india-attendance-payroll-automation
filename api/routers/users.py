@@ -21,7 +21,7 @@ from security.authentication import hash_password, validate_password_policy
 from security.permissions import Perm, Principal
 
 router = APIRouter(prefix="/users", tags=["users"])
-ROLES = tuple(ROLE_LABELS)        # ADMIN, HR, VIEWER
+ROLES = tuple(ROLE_LABELS)        # ADMIN, HR, PAYROLL, VIEWER
 
 
 class UserIn(BaseModel):

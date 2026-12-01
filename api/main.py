@@ -172,6 +172,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
     app.include_router(holidays_router.router, prefix=API_PREFIX)
     from api.routers import pocket_reports as pocket_reports_router  # P12: salary, timesheets, projects, expenses
     app.include_router(pocket_reports_router.router, prefix=API_PREFIX)
+    from api.routers import payroll as payroll_router           # Module 4: payroll runs, salary master, payslips
+    app.include_router(payroll_router.router, prefix=API_PREFIX)
     from api.routers import apimode as apimode_router           # P13: Module 1 API mode
     app.include_router(apimode_router.router, prefix=API_PREFIX)
     from api.routers import usage as usage_router               # roadmap step 0: page-use counts (no user ids)

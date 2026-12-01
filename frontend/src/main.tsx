@@ -9,6 +9,7 @@ import "./styles.css";
 import "./interaction.css";
 import "./modules.css";
 import "./analytics.css";
+import "./payroll.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -15,10 +15,11 @@ H = {CSRF_HEADER: "1"}
 # The Command Centre menu (api/navigation.py) by permission: what each role must see - and nothing more.
 VIEW_PAGES = {"command-centre", "home", "insights", "mail", "automation", "employees", "sales", "sales-day", "sales-mail",
               "sales-cases", "sales-calibration", "sales-photos", "sales-map", "sales-staff", "sales-routing", "sales-automation",
-              "staff-management", "payroll", "sync-centre", "reports", "employee-report", "emails", "sales-report",
+              "staff-management", "sync-centre", "reports", "employee-report", "emails", "sales-report",
               "sales-employee", "sales-emails", "data-reports", "analytics", "timesheets", "api-mode", "api-mode-settings"}
 HR_PAGES = VIEW_PAGES | {"upload", "sales-upload"}
-ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "users", "audit-log", "page-use", "database", "payroll-salary", "payroll-check", "expenses"}
+ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "users", "audit-log", "page-use", "database", "payroll-salary", "payroll-check", "expenses",
+                           "payroll", "payroll-run", "payroll-master", "payroll-payslips", "payroll-policy"}
 
 
 def with_auth_mode(settings, mode: str):
