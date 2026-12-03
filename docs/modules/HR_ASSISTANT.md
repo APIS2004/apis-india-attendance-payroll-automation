@@ -12,6 +12,15 @@ reports on command. How that works:
   in-process **as the signed-in user** (`ai/portal.py`). It sees exactly what that user can see on screen; a page the user
   cannot open returns "not authorised" to the assistant too. Downloads (Excel, PDF, payslips, previews) and the sign-in and
   AI routes are refused. Each read is shown in the answer ("Read N portal pages") and audited (page paths only).
+- **Exact answers from the database (`query_data`, Dec-2026).** For counts, totals, lists and person lookups the assistant
+  writes one read-only SQL `SELECT` and the database computes the answer. The connection is opened read-only by SQLite;
+  an authorizer checks every table and column the query touches against the asking user's permissions (payroll tables
+  only with VIEW_PAYROLL, users / audit only for administrators) and never allows password hashes, bank account, PAN,
+  IFSC, UAN, PF / ESI numbers or email bodies. One statement, at most 200 rows and 4 seconds. Each query is shown in the
+  answer ("Query SELECT ...") and counted in the audit (never its text).
+- **Limits.** On Groq's free tier (8,000 tokens per minute) a data question costs about 2,500-5,000 tokens, so only one
+  or two can be answered per minute; a short "try again in N s" is waited out automatically. A paid Groq plan removes
+  this limit.
 - **Actions.** The assistant can only *propose* a Pocket HRMS sync, a Head Office or Field Sales daily job, or month-end
   reports. The user sees a card and must click **Confirm and run**; the browser then calls the normal endpoint with the
   user's own permissions (job locks, audit log exactly as for the buttons). Daily jobs keep emails waiting for approval

@@ -227,3 +227,17 @@ TOOLS = [
             "send_now": {"type": "boolean", "description": "true only if the user explicitly asked to send emails now"}},
             "required": ["action"]}}},
 ]
+
+
+# With query_data available, the model only needs the pages that hold COMPUTED or LIVE information the tables do not.
+CATALOG_SHORT = """\
+- /command-centre : today's KPIs, HR attention items, data health (computed)
+- /command-centre/conflicts : data-quality conflicts Pocket HRMS vs local masters
+- /sync-centre : sync status per Pocket HRMS API, next run, last error ; /api-mode/coverage : what is API vs manual
+- /days/{YYYY-MM-DD} : one HO day's insights and highlights ; /days/{YYYY-MM-DD}/mail : that day's email plan
+- /jobs : scheduled job times and history ; /sales/jobs ; /monthly ; /sales/monthly
+- /analytics/attendance?days= ; /analytics/sales?days= ; /analytics/workforce?months= : trends and forecasts
+- /staff/employees/{CODE}/punch-status : punched in right now (live from Pocket HRMS)
+- /reports/timesheets?from_date=&to_date= ; /reports/projects ; /reports/expenses?from_date=&to_date= (live Pocket HRMS)
+- /payroll/overview ; /payroll/check?month= ; /payroll/policy (payroll users only)
+- /settings ; /sales/settings : counting rules and email settings ; /holidays : HR's holiday list"""

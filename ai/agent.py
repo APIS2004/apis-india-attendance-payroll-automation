@@ -11,27 +11,34 @@ has `id` and `function.name` / `function.arguments` (a JSON string); the result 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 import httpx
 
+from ai.dataquery import QUERY_TOOL, QueryError
 from ai.portal import TOOLS, PortalReader, ReadError, action_card
 from ai.providers import Message, ProviderError, Usage, error_for_status
 from ai.providers.groq import URL, Groq
 
 log = logging.getLogger("ai")
 
-MAX_STEPS = 5
+MAX_STEPS = 6
 PIECE = 120                         # characters per "delta" when the final answer is sent
+MAX_WAIT_S = 25                     # a rate limit asking to wait this long or less is waited out, once per step
+CONVO_BUDGET = 20_000               # characters; above it older tool results are shortened (Groq "request too large")
 
 
 @dataclass
 class AgentLog:
     reads: list[str] = field(default_factory=list)          # paths read (no query values: they may hold names)
     failed_reads: int = 0
+    queries: int = 0
+    failed_queries: int = 0
     actions: list[str] = field(default_factory=list)
     usage_in: int = 0
     usage_out: int = 0
@@ -42,9 +49,33 @@ def _label(path: str) -> str:
     return f"Read {p}"
 
 
+def _wait_seconds(exc: ProviderError) -> float | None:
+    """Groq's 429 says how long to wait ("Please try again in 15.96s" / "in 1m2.5s")."""
+    m = re.search(r"try again in (?:(\d+)m)?([\d.]+)s", str((exc.extra or {}).get("body", "")))
+    if not m:
+        return None
+    return int(m.group(1) or 0) * 60 + float(m.group(2))
+
+
+def _shrink(convo: list[dict], keep_last: int = 1, limit: int = 700) -> bool:
+    """Shorten older tool results (the newest `keep_last` stay whole). True if anything changed."""
+    tools = [m for m in convo if m.get("role") == "tool"]
+    changed = False
+    for m in tools[:-keep_last] if keep_last else tools:
+        if len(m["content"]) > limit:
+            m["content"] = m["content"][:limit] + " ...[shortened: already used above]"
+            changed = True
+    return changed
+
+
+def _size(convo: list[dict]) -> int:
+    return sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or "")) for m in convo)
+
+
 async def _complete(client: httpx.AsyncClient, model: Groq, messages: list[dict], max_tokens: int,
-                    allow_tools: bool = True) -> dict:
-    body = {"model": model.model, "messages": messages, "tools": TOOLS, "tool_choice": "auto" if allow_tools else "none",
+                    allow_tools: bool = True, tools: list | None = None) -> dict:
+    body = {"model": model.model, "messages": messages, "tools": tools or TOOLS,
+            "tool_choice": "auto" if allow_tools else "none",
             "max_completion_tokens": max_tokens, "temperature": 0.2, "stream": False}
     if model.reasoning_effort and model.model.startswith("openai/gpt-oss"):
         body["reasoning_effort"] = model.reasoning_effort
@@ -61,16 +92,35 @@ async def _complete(client: httpx.AsyncClient, model: Groq, messages: list[dict]
 
 async def run(models: list[Groq], system: str, history: list[Message], reader: PortalReader,
               permissions: frozenset[str], max_tokens: int, log_: AgentLog,
-              transport: httpx.AsyncBaseTransport | None = None, timeout: float = 60) -> AsyncIterator[tuple[str, dict]]:
-    """Yields ("activity", {...}), ("action", {...}), ("meta", {...}), ("delta", {"text"}), ("usage", {...})."""
+              transport: httpx.AsyncBaseTransport | None = None, timeout: float = 60,
+              query: Callable[[str], str] | None = None) -> AsyncIterator[tuple[str, dict]]:
+    """Yields ("activity", {...}), ("action", {...}), ("meta", {...}), ("delta", {"text"}), ("usage", {...}).
+    `query` runs read-only SQL for the user (ai/dataquery.py); without it only read_portal and actions are offered."""
     convo: list[dict] = [{"role": "system", "content": system}] + [{"role": m.role, "content": m.content} for m in history]
-    model_i, step, fallback = 0, 0, None
+    tools = TOOLS + [QUERY_TOOL] if query else TOOLS
+    model_i, step, fallback, waited_step, shrunk_step = 0, 0, None, -1, -1
     async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
         while True:
+            if _size(convo) > CONVO_BUDGET:
+                _shrink(convo)
             try:
-                reply = await _complete(client, models[model_i], convo, max_tokens, allow_tools=step < MAX_STEPS)
+                reply = await _complete(client, models[model_i], convo, max_tokens, allow_tools=step < MAX_STEPS,
+                                        tools=tools)
             except ProviderError as exc:
                 log.warning("ai tool step failed", extra={"model": models[model_i].model, "status": exc.status})
+                wait = _wait_seconds(exc) if exc.status == 429 else None
+                if wait is not None and wait <= MAX_WAIT_S and waited_step != step:
+                    waited_step = step                   # a short per-minute limit: wait it out instead of failing
+                    wid = f"wait-{step}"
+                    yield "activity", {"id": wid, "kind": "wait", "label": f"Groq is busy - waiting {wait:.0f} s",
+                                       "status": "running"}
+                    await asyncio.sleep(wait + 0.5)
+                    yield "activity", {"id": wid, "kind": "wait", "label": f"Groq is busy - waited {wait:.0f} s",
+                                       "status": "done"}
+                    continue
+                if exc.status == 413 and shrunk_step != step and _shrink(convo, keep_last=0, limit=400):
+                    shrunk_step = step                   # request too large: shorten what was read and try again
+                    continue
                 if model_i + 1 >= len(models):
                     raise
                 if fallback is None:
@@ -86,7 +136,7 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                 text = (msg.get("content") or "").strip() or "I could not find an answer in the portal data."
                 m = models[model_i]
                 yield "meta", {"provider": "groq", "label": m.label, "model": m.model, "fallback": fallback,
-                               "data": bool(log_.reads), "reads": len(log_.reads)}
+                               "data": bool(log_.reads or log_.queries), "reads": len(log_.reads) + log_.queries}
                 for i in range(0, len(text), PIECE):
                     yield "delta", {"text": text[i:i + PIECE]}
                 yield "usage", {"input_tokens": log_.usage_in, "output_tokens": log_.usage_out}
@@ -112,6 +162,18 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                         log_.failed_reads += 1
                         result = f"ERROR: {exc}"
                         yield "activity", {"id": cid, "kind": "read", "label": _label(path), "status": "failed"}
+                elif name == "query_data" and query is not None:
+                    sql = str(args.get("sql") or "").strip()
+                    label = "Query " + re.sub(r"\s+", " ", sql)[:70] + ("..." if len(sql) > 70 else "")
+                    yield "activity", {"id": cid, "kind": "query", "label": label, "status": "running"}
+                    try:
+                        result = await asyncio.to_thread(query, sql)
+                        log_.queries += 1
+                        yield "activity", {"id": cid, "kind": "query", "label": label, "status": "done"}
+                    except QueryError as exc:
+                        log_.failed_queries += 1
+                        result = f"ERROR: {exc}"
+                        yield "activity", {"id": cid, "kind": "query", "label": label, "status": "failed"}
                 elif name == "propose_action":
                     try:
                         card = action_card(str(args.get("action") or ""), args, permissions)
