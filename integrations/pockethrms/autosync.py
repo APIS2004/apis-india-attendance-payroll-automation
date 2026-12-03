@@ -1,9 +1,10 @@
 """Scheduled Pocket HRMS synchronisation (decision D4, docs/architecture/PLATFORM_ASSESSMENT_AND_PLAN.md).
 
-Runs as a separate process from Windows Task Scheduler (`main.py pocket-sync`, task "APIS Pocket HRMS Sync", every 15
-minutes) - never inside the web app:
+Runs every 10 minutes from the web app's own background thread (integrations/pockethrms/autoloop.py, started by
+`main.py serve`, jobs.pocket_sync_minutes) so it no longer depends on a Windows task; `main.py pocket-sync` (Task
+Scheduler) runs the same tick and shares the lock:
   * attendance (yesterday + today) on every run between 07:00 and 22:00 IST;
-  * the employee master when the last successful master sync is older than EMPLOYEES_EVERY_MINUTES (hourly);
+  * the employee master when the last successful master sync is older than EMPLOYEES_EVERY_MINUTES (30 min);
   * day status (Get Attendance: status, shift, applications) for yesterday + today, with the punches (phase P11);
   * the holiday calendar of the current year once a day (HOLIDAYS_EVERY_MINUTES);
   * reporting lines (Get Employee Data) with each employee-master run, and the official category / dropdown lists once a
@@ -31,7 +32,7 @@ from integrations.pockethrms.sync import sync_attendance, sync_employees
 log = logging.getLogger(__name__)
 
 LOCK_NAME = "pocket_sync"
-EMPLOYEES_EVERY_MINUTES = 55          # task runs every 15 min; the master is refreshed about hourly
+EMPLOYEES_EVERY_MINUTES = 30          # attendance every run (10 min); the employee master and reporting lines every 30 min
 ATTENDANCE_HOURS_IST = (7, 22)        # attendance is synced from 07:00 to 21:59 IST
 HOLIDAYS_EVERY_MINUTES = 24 * 60      # the holiday calendar changes rarely: once a day
 

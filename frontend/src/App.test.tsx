@@ -202,9 +202,51 @@ test("Command Centre: the day picker reloads that day and the breakdown switches
   const bd = await screen.findByRole("region", { name: "Breakdown" });
   expect(within(bd).getByRole("button", { name: "Ravi Kumar" })).toBeInTheDocument();            // HOD first, lowest attendance
   await userEvent.click(within(bd).getByRole("tab", { name: "Reporting manager" }));
-  expect(within(bd).getByText(/Pocket HRMS returns none/)).toBeInTheDocument();
+  expect(within(bd).getByText(/routing master has no reporting managers/)).toBeInTheDocument();
   await userEvent.click(within(bd).getByRole("tab", { name: "Department" }));
   expect(within(bd).getByRole("button", { name: /^IT/ })).toBeInTheDocument();
+});
+
+test("Command Centre: live today from Pocket HRMS opens its people, and people events are listed", async () => {
+  const now = new Date().toISOString();
+  const LIVE = { source: "Pocket HRMS APIs", today: "2026-12-03", date: "2026-12-03", is_today: true, categories: ["Head Office", "Plant"],
+    group: "location", every_minutes: 10, synced: { attendance: now, day_status: now, employees: now }, available_categories: ["Head Office", "Plant", "Sales"],
+    expected: 10, counts: { in_office: 5, left: 1, on_duty: 1, leave: 1, off: 0, not_in: 2 },
+    labels: { in_office: "In office now", left: "Came and left", on_duty: "On duty", leave: "On leave", off: "Week off / holiday", not_in: "Not punched in" },
+    present_pct: 70, late: 2, late_after: "11:00", median_in: "09:40",
+    arrivals: [{ label: "<8", count: 0 }, { label: "8-9", count: 1 }, { label: "9-10", count: 3 }, { label: "10-11", count: 1 },
+               { label: "11-12", count: 1 }, { label: "12+", count: 0 }],
+    groups: [{ name: "Rudrapur", expected: 6, arrived: 3, in_office: 3, on_duty: 0, leave: 1, not_in: 2, late: 1, present_pct: 50 },
+             { name: "HO Delhi", expected: 4, arrived: 3, in_office: 2, on_duty: 1, leave: 0, not_in: 0, late: 1, present_pct: 100 }] };
+  const EVENTS = { source: "Pocket HRMS Employee Master", today: "2026-12-03", window_days: 30, synced: now,
+    joiners: [{ code: "E9", name: "Neha Joiner", department: "IT", designation: "Analyst", location: "HO Delhi", category: "Head Office", date: "2026-11-20" }],
+    leavers: [], notice: [], anniversaries: [],
+    holidays: [{ date: "2026-12-25", name: "Christmas", locations: ["HO Delhi", "Rudrapur"], optional: false, days_away: 22 }] };
+  const seen: string[] = [];
+  mockFetch(api(CC_ME, (url) => {
+    seen.push(url);
+    if (url.endsWith("/v1/command-centre")) return json(200, CC);
+    if (url.includes("/v1/command-centre/live/people")) return json(200, { source: "Pocket HRMS", date: "2026-12-03", total: 1,
+      rows: [{ code: "E7", name: "Ravi NotIn", department: "Production", location: "Rudrapur", status: "Not punched in", in: null, out: null, manager: "Sunil", application: null }] });
+    if (url.includes("/v1/command-centre/live")) return json(200, LIVE);
+    if (url.includes("/v1/command-centre/people-events")) return json(200, EVENTS);
+    return json(404, { detail: "nope" });
+  }));
+  renderApp("/command-centre");
+  const panel = await screen.findByRole("region", { name: "Live today" });
+  expect(await within(panel).findByText(/Pocket HRMS synced just now/)).toBeInTheDocument();
+  expect(within(panel).getByText("09:40")).toBeInTheDocument();
+  await userEvent.click(within(panel).getByRole("button", { name: /Not punched in/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Not punched in" });
+  expect(await within(dialog).findByText("Ravi NotIn")).toBeInTheDocument();
+  expect(seen.some((u) => u.includes("/v1/command-centre/live/people?state=not_in"))).toBe(true);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await userEvent.click(within(panel).getByRole("button", { name: "Everyone" }));
+  await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/live?category=all"))).toBe(true));
+  const people = screen.getByRole("region", { name: "People" });
+  expect(await within(people).findByText("Neha Joiner")).toBeInTheDocument();
+  expect(within(people).getByText("Christmas")).toBeInTheDocument();
+  expect(within(people).getByText("in 22 days")).toBeInTheDocument();
 });
 
 test("Head Office insights keep their KPIs, highlights and downloads inside the shell", async () => {
@@ -263,7 +305,7 @@ test("payroll dashboard: draft policy keeps payslips back, readiness and runs by
 
 test("sync centre shows each API, the last error and runs a manual sync", async () => {
   const posted: string[] = [];
-  const centre = { token_configured: true, schedule: "every 15 min (Task Scheduler)", apis: {
+  const centre = { token_configured: true, schedule: "every 10 min (automatic, in the web app)", apis: {
     employees: { label: "Employee Master API", status: "SUCCESS", next_due: "2026-11-14T04:00:00Z", last_run: null,
       last_success: { id: 1, status: "SUCCESS", started_at: "2026-11-14T03:00:00Z", finished_at: "2026-11-14T03:00:05Z", seconds: 5, fetched: 2469,
         inserted: 0, updated: 3, unchanged: 2465, rejected: 1, unmatched: 0, error_kind: null, error: null, triggered_by: "scheduler",

@@ -3,7 +3,7 @@ return the people behind each number, and the Bizom three-report completeness is
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 from fastapi.testclient import TestClient
@@ -120,7 +120,7 @@ def test_sync_centre_shows_status_next_run_and_history(settings, engine, monkeyp
     assert emp["status"] == "SUCCESS" and emp["last_success"]["fetched"] == 4 and emp["last_success"]["inserted"] == 4
     assert emp["next_due"] and emp["last_success"]["seconds"] is not None
     assert body["apis"]["attendance"]["status"] == "NEVER_RUN"
-    assert body["history"][0]["status"] == "SUCCESS" and "every 15 min" in body["schedule"]
+    assert body["history"][0]["status"] == "SUCCESS" and "every 10 min" in body["schedule"]
 
 
 def test_command_centre_requires_sign_in(settings, engine, tmp_path):
@@ -163,3 +163,79 @@ def test_day_picker_shows_the_latest_day_on_or_before_the_date(settings, staffed
         before = c.get("/api/v1/command-centre", params={"date": "2026-11-12"}).json()
         assert before["attendance"] is None and before["selected_day"] == "2026-11-12"
         assert c.get("/api/v1/command-centre", params={"date": "not-a-day"}).status_code == 422
+
+
+def test_live_today_comes_straight_from_pocket_hrms(settings, engine, monkeypatch):
+    from command_centre import live
+
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    day = date(2026, 11, 13)
+    with session_scope(engine) as s:
+        sync_employees(s, "t", client=pocket(EMPLOYEES))
+        sync_attendance(s, day, day, "t", client=pocket(EMPLOYEES, PUNCHES))
+    with session_scope(engine) as s:
+        body = live.live_today(s, day, "11:00")                       # Head Office and Plant by default
+        assert body["is_today"] and body["expected"] == 2
+        assert body["counts"]["left"] == 1 and body["counts"]["in_office"] == 1 and body["counts"]["not_in"] == 0
+        assert body["present_pct"] == 100.0 and body["late"] == 0 and body["median_in"] == "09:10"
+        assert {g["name"] for g in body["groups"]} == {"HO Delhi", "Rudrapur"}
+        assert sum(a["count"] for a in body["arrivals"]) == 2
+        everyone = live.live_today(s, day, "09:00", None)
+        assert everyone["expected"] == 3 and everyone["counts"]["not_in"] == 1 and everyone["late"] == 2
+        later = live.live_today(s, day + timedelta(days=3), "11:00")   # no data for that day yet: the latest day is shown
+        assert later["date"] == "2026-11-13" and later["is_today"] is False
+        people = live.live_people(s, day, "11:00", state="in_office")
+        assert [r["code"] for r in people["rows"]] == ["E5"] and people["rows"][0]["status"] == "In office now"
+    with app_client(settings, engine) as c:
+        r = c.get("/api/v1/command-centre/live", params={"category": "all", "group": "department"}).json()
+        assert r["group"] == "department" and r["expected"] == 3
+        assert c.get("/api/v1/command-centre/live", params={"group": "salary"}).status_code == 422
+        assert c.get("/api/v1/command-centre/live/people", params={"state": "not_in", "category": "all"}).json()["total"] == 1
+
+
+def test_people_events_from_the_employee_master(settings, engine, monkeypatch):
+    from command_centre import live
+    from database.models.staff import PocketEmployee, PocketHoliday
+    from sqlalchemy import select
+
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    today = date(2026, 12, 3)
+    with session_scope(engine) as s:
+        sync_employees(s, "t", client=pocket(EMPLOYEES))
+    with session_scope(engine) as s:
+        e = {x.code: x for x in s.scalars(select(PocketEmployee))}
+        e["E1"].date_of_joining = date(2026, 11, 20)                  # joined 13 days ago
+        e["E5"].date_of_joining = date(2019, 12, 6)                   # 7th work anniversary in 3 days
+        e["E5"].resignation_date, e["E5"].last_working_date = date(2026, 11, 25), date(2026, 12, 24)
+        e["SL00002"].last_working_date = date(2026, 11, 30)           # left
+        for loc in ("HO Delhi", "Rudrapur"):
+            s.add(PocketHoliday(year=2026, location=loc, holiday_date=date(2026, 12, 25), name="Christmas", is_optional=False))
+    with session_scope(engine) as s:
+        ev = live.people_events(s, today)
+    assert [j["code"] for j in ev["joiners"]] == ["E1"]
+    assert [l["code"] for l in ev["leavers"]] == ["SL00002"]
+    assert [n["code"] for n in ev["notice"]] == ["E5"] and ev["notice"][0]["last_day"] == "2026-12-24"
+    assert ev["anniversaries"][0]["code"] == "E5" and ev["anniversaries"][0]["years"] == 7
+    assert ev["holidays"][0]["name"] == "Christmas" and ev["holidays"][0]["locations"] == ["HO Delhi", "Rudrapur"]
+    assert ev["holidays"][0]["days_away"] == 22
+
+
+def test_auto_sync_loop_survives_a_busy_lock_and_errors(settings, engine, monkeypatch):
+    from daily.jobs import JobLocked
+    from integrations.pockethrms import autoloop
+
+    def busy(*a, **k):
+        raise JobLocked("another sync is running")
+
+    def broken(*a, **k):
+        raise RuntimeError("network")
+
+    assert autoloop.SyncLoop(settings, engine, 10, tick=busy).tick() == "locked"
+    assert autoloop.SyncLoop(settings, engine, 10, tick=broken).tick() == "error"
+    assert autoloop.SyncLoop(settings, engine, 10, tick=lambda *a, **k: {"attendance": "SUCCESS"}).tick() == {"attendance": "SUCCESS"}
+    monkeypatch.delenv("POCKET_HRMS_AUTH_TOKEN", raising=False)
+    assert autoloop.start(settings, engine) is None                   # no token: nothing starts
+    off = settings.model_copy(update={"jobs": settings.jobs.model_copy(update={"pocket_sync_minutes": 0})})
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    assert autoloop.start(off, engine) is None                        # switched off
+    assert settings.jobs.pocket_sync_minutes == 10                    # the default: every 10 minutes

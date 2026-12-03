@@ -164,6 +164,8 @@ class JobsSection(_Strict):
     backup_keep_days: int = Field(default=30, ge=1)
     keep_months: int = Field(default=2, ge=1)    # months of daily rows kept (current + previous); older ones archived then removed
     alert_emails: list[str] = Field(default_factory=list)   # job failures; empty = the HR mailbox in Email settings
+    # Pocket HRMS auto-sync run by the web app itself (main.py serve), every N minutes; 0 = off (env POCKET_SYNC_MINUTES)
+    pocket_sync_minutes: int = Field(default=0, ge=0, le=1440)
 
 
 class ApiSection(_Strict):
@@ -352,6 +354,8 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
     jobs_cfg = dict(raw.get("jobs", {}))
     jobs_cfg["inbox_dir"] = resolve_path(env.get("APP_INBOX_DIR") or jobs_cfg.get("inbox_dir")
                                          or str(Path(storage["base_dir"]) / "inbox"))
+    if env.get("POCKET_SYNC_MINUTES"):
+        jobs_cfg["pocket_sync_minutes"] = int(env["POCKET_SYNC_MINUTES"])
     logging_cfg["dir"] = resolve_path(env.get("APP_LOG_DIR") or logging_cfg.get("dir", "logs"))
     if env.get("APP_LOG_LEVEL"):
         logging_cfg["level"] = env["APP_LOG_LEVEL"].upper()

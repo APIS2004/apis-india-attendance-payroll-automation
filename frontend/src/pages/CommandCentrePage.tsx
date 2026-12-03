@@ -7,7 +7,9 @@ import { LineChart } from "../components/charts";
 import { DataTable, ErrorNotice, Loading, Notice, type BadgeKind, type Column } from "../components/ui";
 import { formatDate as fmtDate, formatDateTime } from "../format";
 import { Hive, prefersReducedMotion, type HiveCell } from "./commandCentre/hive";
+import { LiveToday, minutesAgo, useLive } from "./commandCentre/LiveToday";
 import { useScrollMotion } from "./commandCentre/motion";
+import { PeopleEvents } from "./commandCentre/PeopleEvents";
 import "./commandCentre/commandCentre.css";
 
 interface Named { name: string; count: number }
@@ -33,7 +35,7 @@ interface Summary {
   selected_day?: string | null;
 }
 export interface Drill { title: string; path: string; source?: string }
-interface PersonRow { code: string; name: string | null; department?: string | null; hod?: string | null; status?: string; in?: string | null;
+interface PersonRow { manager?: string | null; application?: string | null; code: string; name: string | null; department?: string | null; hod?: string | null; status?: string; in?: string | null;
   out?: string | null; designation?: string | null; location?: string | null; category?: string | null; detail?: string; kind?: string; flags?: string[] }
 
 const CONFLICT_LABEL: Record<string, string> = {
@@ -121,7 +123,12 @@ function Kpi({ label, value, unit = "", decimals = 0, tone, delta, trend, hint, 
 export function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => void }) {
   const { data, error, loading } = useApi<{ total: number; rows: PersonRow[]; source: string; date?: string }>(drill.path);
   const conflict = drill.path.includes("/conflicts");
-  const columns: Column<PersonRow>[] = conflict
+  const columns: Column<PersonRow>[] = drill.path.includes("/live/people")
+    ? [{ header: "Code", render: (r) => r.code }, { header: "Name", render: (r) => r.name ?? "—" },
+       { header: "Department", render: (r) => r.department ?? "—" }, { header: "Location", render: (r) => r.location ?? "—" },
+       { header: "Status", render: (r) => r.status ?? "—" }, { header: "In", render: (r) => r.in ?? "—" }, { header: "Out", render: (r) => r.out ?? "—" },
+       { header: "Application", render: (r) => r.application ?? "—" }, { header: "Reporting manager", render: (r) => r.manager ?? "—" }]
+    : conflict
     ? [{ header: "Code", render: (r) => r.code }, { header: "Check", render: (r) => CONFLICT_LABEL[r.kind ?? ""] ?? r.kind }, { header: "Detail", render: (r) => r.detail }]
     : [{ header: "Code", render: (r) => r.code }, { header: "Name", render: (r) => r.name ?? "—" },
       { header: "Department", render: (r) => r.department ?? "—" }, { header: "HOD", render: (r) => r.hod ?? "—" },
@@ -197,20 +204,31 @@ export function CommandCentrePage() {
   const [flash, setFlash] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("hod");
   const [showInfo, setShowInfo] = useState(false);
+  const [scope, setScope] = useState("");
+  const [liveGroup, setLiveGroup] = useState("location");
+  const liveApi = useLive(scope, liveGroup);
+  const live = liveApi.data;
   const root = useRef<HTMLDivElement>(null);
   useScrollMotion(root, !!data);
   const open = (title: string, path: string) => setDrill({ title, path });
 
   const a = data?.attendance ?? null;
   const sl = data?.sales.latest ?? null;
+  // the hive shows live attendance from Pocket HRMS by location when today has data; else the last processed day
+  const liveHive = !!live && live.is_today && live.group === "location" && live.groups.filter((g) => g.name !== "Not set").length > 1;
   const cells: HiveCell[] = useMemo(() => {
+    if (liveHive && live) return live.groups.filter((g) => g.name !== "Not set").map((g) => ({ name: g.name, value: g.present_pct, employees: g.expected }));
     if (!a) return [];
     const loc = (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS");
     return loc.length > 1
       ? loc.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }))
       : a.by_hod.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }));
-  }, [a]);
-  const hiveByLocation = !!a && (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS").length > 1;
+  }, [a, live, liveHive]);
+  const hiveByLocation = liveHive || (!!a && (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS").length > 1);
+  const pickCell = (n: string) => liveHive
+    ? open(`Location: ${n} (live)`, withQuery("/v1/command-centre/live/people", { category: scope, group: "location", name: n }))
+    : open(`${hiveByLocation ? "Location" : "HOD"}: ${n}`, withQuery("/v1/command-centre/attendance",
+        { date: a?.date, ...(hiveByLocation ? { location: n } : { hod: n }) }));
 
   if (!data) {
     return (
@@ -264,6 +282,8 @@ export function CommandCentrePage() {
           <dl className="cc-today-facts">
             <div><dt>Head Office</dt><dd>{a?.attendance_pct === null || !a ? "–" : `${a.attendance_pct}%`}<span>{a ? fmtDate(a.date) : "no day yet"}</span></dd></div>
             <div><dt>Field Sales</dt><dd>{sl?.attendance_pct === null || !sl ? "–" : `${sl.attendance_pct}%`}<span>{sl ? fmtDate(sl.date) : "no day yet"}</span></dd></div>
+            <div><dt>In office now</dt><dd>{live && live.is_today ? live.counts.in_office : "–"}<span>{live?.synced.attendance
+              ? `live, ${minutesAgo(live.synced.attendance)}` : "waiting for Pocket HRMS"}</span></dd></div>
             <div><dt>Emails waiting</dt><dd>{emails}<span>for approval</span></dd></div>
           </dl>
           <div className="cc-today-tools">
@@ -278,15 +298,20 @@ export function CommandCentrePage() {
           </div>
         </div>
         <div className="cc-hive">
-          <Hive cells={cells} label={`Attendance by ${hiveByLocation ? "location" : "HOD"}, ${a ? fmtDate(a.date) : ""}: taller and greener is better`}
-            onPick={(n) => open(`${hiveByLocation ? "Location" : "HOD"}: ${n}`, att("", undefined, hiveByLocation ? { location: n } : { hod: n }))} />
+          <Hive cells={cells} label={`Attendance by ${hiveByLocation ? "location" : "HOD"}, ${liveHive ? "live today" : a ? fmtDate(a.date) : ""}: taller and greener is better`}
+            onPick={pickCell} />
           <p className="cc-hive-key"><span className="k-ok" /> 90% and above <span className="k-warn" /> 75 to 90% <span className="k-fail" /> below 75%
-            <em>{hiveByLocation ? "Each cell is a location" : "Each cell is an HOD"}; click one to see its people.</em></p>
+            <em>{hiveByLocation ? "Each cell is a location" : "Each cell is an HOD"}{liveHive ? ", live from Pocket HRMS" : a ? `, ${fmtDate(a.date)}` : ""}; click one to see its people.</em></p>
         </div>
       </section>
 
       {flash && <div className="cc-flash" role="status"><span>{flash}</span><button type="button" className="link-btn" onClick={() => setFlash(null)}>Dismiss</button></div>}
       {error && <ErrorNotice error={error} />}
+
+      <section className="cc-reveal panel cc-live" aria-labelledby="live-h">
+        <div className="panel-head"><h2 id="live-h">Live today</h2><span className="muted small">straight from Pocket HRMS · this panel refreshes every minute</span></div>
+        <LiveToday live={live} error={liveApi.error} scope={scope} setScope={setScope} group={liveGroup} setGroup={setLiveGroup} open={open} />
+      </section>
 
       <section className="cc-reveal cc-pipe" aria-labelledby="pipe-h">
         <h2 id="pipe-h" className="cc-h2">Morning run</h2>
@@ -392,6 +417,11 @@ export function CommandCentrePage() {
         <Breakdown tab={tab} data={data} open={open} att={att} wf={wf} />
       </section>
 
+      <section className="cc-reveal panel" aria-labelledby="ev-h">
+        <div className="panel-head"><h2 id="ev-h">People</h2><span className="muted small">joiners, notice, leavers, anniversaries, holidays</span></div>
+        <PeopleEvents />
+      </section>
+
       <div className="cc-reveal cc-sides">
         <section className="panel" aria-labelledby="tr1-h">
           <div className="panel-head"><h2 id="tr1-h">Head Office trend</h2><span className="muted small">last processed days</span></div>
@@ -444,7 +474,7 @@ function Breakdown({ tab, data, open, att, wf }: {
   const label = tab === "hod" ? "HOD" : tab === "location" ? "Location" : "Reporting manager";
   if (!rows.length) {
     return <p className="muted small">{tab === "location" ? "Locations come from the Pocket HRMS employee master: not synchronised yet."
-      : "No reporting managers yet: Pocket HRMS returns none, and the routing master has none for this day."}</p>;
+      : "The routing master has no reporting managers for this day. Live today, above, groups by the reporting manager Pocket HRMS sends with each day's status."}</p>;
   }
   const cols: Column<GroupRow>[] = [
     { header: label, render: (r) => <button type="button" className="link-btn" onClick={() => open(`${label}: ${r.name}`, att("", undefined, { [key]: r.name }))}>{r.name}</button>, value: (r) => r.name },
