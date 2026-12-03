@@ -29,8 +29,11 @@ STATES = ("in_office", "left", "on_duty", "leave", "off", "not_in")
 STATE_LABEL = {"in_office": "In office now", "left": "Came and left", "on_duty": "On duty", "leave": "On leave",
                "off": "Week off / holiday", "not_in": "Not punched in"}
 DEFAULT_CATEGORIES = ("Head Office", "Plant")
-ARRIVAL_BUCKETS = (("<8", 0, 8 * 60), ("8-9", 8 * 60, 9 * 60), ("9-10", 9 * 60, 10 * 60), ("10-11", 10 * 60, 11 * 60),
-                   ("11-12", 11 * 60, 12 * 60), ("12+", 12 * 60, 24 * 60))
+# Half-hour arrival bins from 08:00 to 12:00, open-ended either side: label, from (minutes), to (minutes, exclusive).
+ARRIVAL_BUCKETS = (("Before 08:00", 0, 8 * 60),
+                   *((f"{m // 60:02d}:{m % 60:02d}", m, m + 30) for m in range(8 * 60, 12 * 60, 30)),
+                   ("After 12:00", 12 * 60, 24 * 60))
+BUCKET_LABELS = tuple(b[0] for b in ARRIVAL_BUCKETS)
 GROUPS = {"location": "Location", "department": "Department", "manager": "Reporting manager", "category": "Category"}
 
 
@@ -132,13 +135,15 @@ def live_today(s: Session, today: date, flexi_until: str, categories: tuple[str,
             "present_pct": round(100 * (arrived + counts["on_duty"]) / working, 1) if working else None,
             "late": late, "late_after": flexi_until,
             "median_in": f"{first_in[len(first_in) // 2] // 60:02d}:{first_in[len(first_in) // 2] % 60:02d}" if first_in else None,
-            "arrivals": [{"label": label, "count": arrivals.get(label, 0)} for label, _, _ in ARRIVAL_BUCKETS],
+            "arrivals": [{"label": label, "from": f"{lo // 60:02d}:{lo % 60:02d}", "count": arrivals.get(label, 0), "late": lo >= late_limit}
+                         for label, lo, _ in ARRIVAL_BUCKETS],
             "groups": rows}
 
 
 def live_people(s: Session, today: date, flexi_until: str, state: str = "", categories: tuple[str, ...] | None = DEFAULT_CATEGORIES,
-                group: str = "", name: str = "", late: bool = False) -> dict:
+                group: str = "", name: str = "", late: bool = False, arrived: str = "") -> dict:
     day = latest_day(s, today)
+    window = next(((lo, hi) for label, lo, hi in ARRIVAL_BUCKETS if label == arrived), None)
     rows = []
     if day is not None:
         late_limit = _minutes(flexi_until) or 11 * 60
@@ -148,6 +153,8 @@ def live_people(s: Session, today: date, flexi_until: str, state: str = "", cate
                 continue
             m = _minutes(a.in_time) if a is not None else None
             if late and not (m is not None and m > late_limit):
+                continue
+            if window and not (m is not None and window[0] <= m < window[1]):
                 continue
             if group:
                 key = {"location": e.location, "department": e.department, "category": e.category,

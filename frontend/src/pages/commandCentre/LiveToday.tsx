@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useApi, withQuery } from "../../api/useApi";
 import { DataTable, ErrorNotice, Loading, Notice, type Column } from "../../components/ui";
+import { Columns, SERIES } from "../../components/viz";
 import { formatDate, formatDateTime } from "../../format";
 
 export type LiveState = "in_office" | "left" | "on_duty" | "leave" | "off" | "not_in";
@@ -11,13 +12,18 @@ export interface Live {
   source: string; today: string; date: string | null; is_today: boolean; categories: string[] | null; group: string; every_minutes: number | null;
   synced: { attendance: string | null; day_status: string | null; employees: string | null }; available_categories: string[];
   expected: number; counts: Record<LiveState, number>; labels: Record<LiveState, string>; present_pct?: number | null; late: number;
-  late_after?: string; median_in?: string | null; arrivals: { label: string; count: number }[]; groups: LiveGroup[];
+  late_after?: string; median_in?: string | null; arrivals: { label: string; count: number; late?: boolean }[]; groups: LiveGroup[];
 }
 
 const ORDER: LiveState[] = ["in_office", "left", "on_duty", "leave", "off", "not_in"];
 const GROUPS: [string, string][] = [["location", "Location"], ["department", "Department"], ["manager", "Reporting manager"], ["category", "Category"]];
 const SCOPES: [string, string][] = [["", "Head Office and Plant"], ["Head Office", "Head Office"], ["Plant", "Plant"], ["Sales", "Sales"], ["all", "Everyone"]];
 const REFRESH_MS = 60_000;
+/** Validated categorical slots (dataviz palette: adjacent CVD and normal-vision checks pass); "off" is the neutral gray. */
+export const STATE_COLORS: Record<LiveState, string> = {
+  in_office: "#008a17", left: "#00b894", on_duty: "#257de0", leave: "#f2a600", off: "#b9c1d1", not_in: "#ec4647",
+};
+const LATE_COLOR = SERIES[1];
 
 export function minutesAgo(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return "never";
@@ -46,7 +52,7 @@ export function LiveToday({ live, error, scope, setScope, group, setGroup, open 
   const total = Math.max(live.expected, 1);
   const lastSync = live.synced.attendance;
   const stale = !lastSync || Date.now() - new Date(lastSync).getTime() > 2 * 3600_000;
-  const maxArr = Math.max(...live.arrivals.map((a) => a.count), 1);
+  const firstLate = live.arrivals.findIndex((a) => a.late);
   const groupLabel = GROUPS.find(([k]) => k === group)?.[1] ?? "Group";
   const cols: Column<LiveGroup>[] = [
     { header: groupLabel, render: (r) => <button type="button" className="link-btn" onClick={() => open(`${groupLabel}: ${r.name}`, people({ group, name: r.name }))}>{r.name}</button>, value: (r) => r.name },
@@ -81,16 +87,21 @@ export function LiveToday({ live, error, scope, setScope, group, setGroup, open 
               <span><b>{live.counts.in_office + live.counts.left}</b> of {live.expected} punched in</span>
               {live.present_pct !== null && live.present_pct !== undefined && <span className="muted">{live.present_pct}% present incl. on duty</span>}
             </div>
-            <div className="live-stack" role="img" aria-label={ORDER.map((k) => `${live.labels[k]} ${live.counts[k]}`).join(", ")}>
-              {ORDER.map((k) => live.counts[k] > 0 && <span key={k} className={`ls-${k}`} style={{ width: `${(100 * live.counts[k]) / total}%` }} />)}
+            <div className="live-stack" role="group" aria-label="Where everyone is">
+              {ORDER.map((k) => live.counts[k] > 0 && (
+                <button key={k} type="button" style={{ flexGrow: live.counts[k], background: STATE_COLORS[k] }}
+                  aria-label={`${live.labels[k]}: ${live.counts[k]} (${Math.round((100 * live.counts[k]) / total)}%)`}
+                  title={`${live.labels[k]}: ${live.counts[k]} (${Math.round((100 * live.counts[k]) / total)}%)`}
+                  onClick={() => open(live.labels[k], people({ state: k }))} />
+              ))}
             </div>
             <ul className="live-legend">
               {ORDER.map((k) => (
                 <li key={k}>
                   <button type="button" onClick={() => open(live.labels[k], people({ state: k }))} disabled={!live.counts[k]}>
-                    <span className={`sw ls-${k}`} aria-hidden="true" />
+                    <span className="sw" style={{ background: STATE_COLORS[k] }} aria-hidden="true" />
                     <span className="lg-label">{live.labels[k]}</span>
-                    <span className="lg-n num">{live.counts[k]}</span>
+                    <span className="lg-n num">{live.counts[k]}<span className="lg-pct">{Math.round((100 * live.counts[k]) / total)}%</span></span>
                   </button>
                 </li>
               ))}
@@ -108,16 +119,13 @@ export function LiveToday({ live, error, scope, setScope, group, setGroup, open 
             </div>
           </div>
           <div className="live-arrivals">
-            <h3>Arrivals by hour</h3>
-            <ol className="arr-bars">
-              {live.arrivals.map((a) => (
-                <li key={a.label}>
-                  <span className="arr-n num">{a.count}</span>
-                  <span className="arr-col"><span style={{ height: `${(100 * a.count) / maxArr}%` }} /></span>
-                  <span className="arr-l">{a.label}</span>
-                </li>
-              ))}
-            </ol>
+            <h3>First punch, by half hour</h3>
+            <Columns label={`First punch in by half hour, late after ${live.late_after}`} unit=" people"
+              bars={live.arrivals.map((a) => ({ label: a.label, value: a.count, color: a.late ? LATE_COLOR : SERIES[0],
+                note: a.late ? `late (after ${live.late_after})` : "on time" }))}
+              marker={firstLate > 0 ? { before: firstLate, text: `late after ${live.late_after}` } : undefined}
+              legend={[{ name: "On time", color: SERIES[0] }, { name: `Late, after ${live.late_after}`, color: LATE_COLOR }]}
+              onSelect={(b) => open(`First punch ${b.label}`, people({ arrived: b.label }))} />
           </div>
           <div className="live-groups">
             <div className="live-groups-head">

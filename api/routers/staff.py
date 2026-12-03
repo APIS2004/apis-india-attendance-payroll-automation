@@ -201,8 +201,14 @@ def staff_sync_all(
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict:
-    end_d = body.to_date or _default_att_date()
-    start_d = body.from_date or end_d
+    """Employee master, then attendance and day status. With no dates it takes yesterday and today (IST), the same
+    window as the 10-minute auto-sync, so "Sync now" brings in this morning's punches."""
+    if body.from_date is None and body.to_date is None:
+        end_d = datetime.now(_IST).date()
+        start_d = end_d - timedelta(days=1)
+    else:
+        end_d = body.to_date or _default_att_date()
+        start_d = body.from_date or end_d
     if end_d < start_d:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "to_date must not be before from_date.")
     with _exclusive(settings):

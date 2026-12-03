@@ -214,8 +214,8 @@ test("Command Centre: live today from Pocket HRMS opens its people, and people e
     expected: 10, counts: { in_office: 5, left: 1, on_duty: 1, leave: 1, off: 0, not_in: 2 },
     labels: { in_office: "In office now", left: "Came and left", on_duty: "On duty", leave: "On leave", off: "Week off / holiday", not_in: "Not punched in" },
     present_pct: 70, late: 2, late_after: "11:00", median_in: "09:40",
-    arrivals: [{ label: "<8", count: 0 }, { label: "8-9", count: 1 }, { label: "9-10", count: 3 }, { label: "10-11", count: 1 },
-               { label: "11-12", count: 1 }, { label: "12+", count: 0 }],
+    arrivals: [{ label: "Before 08:00", count: 0, late: false }, { label: "09:00", count: 4, late: false }, { label: "10:30", count: 1, late: false },
+               { label: "11:00", count: 1, late: true }, { label: "After 12:00", count: 0, late: true }],
     groups: [{ name: "Rudrapur", expected: 6, arrived: 3, in_office: 3, on_duty: 0, leave: 1, not_in: 2, late: 1, present_pct: 50 },
              { name: "HO Delhi", expected: 4, arrived: 3, in_office: 2, on_duty: 1, leave: 0, not_in: 0, late: 1, present_pct: 100 }] };
   const EVENTS = { source: "Pocket HRMS Employee Master", today: "2026-12-03", window_days: 30, synced: now,
@@ -236,11 +236,15 @@ test("Command Centre: live today from Pocket HRMS opens its people, and people e
   const panel = await screen.findByRole("region", { name: "Live today" });
   expect(await within(panel).findByText(/Pocket HRMS synced just now/)).toBeInTheDocument();
   expect(within(panel).getByText("09:40")).toBeInTheDocument();
-  await userEvent.click(within(panel).getByRole("button", { name: /Not punched in/ }));
+  await userEvent.click(within(panel).getByRole("button", { name: /^Not punched in(?!:)/ }));        // the legend entry
   const dialog = await screen.findByRole("dialog", { name: "Not punched in" });
   expect(await within(dialog).findByText("Ravi NotIn")).toBeInTheDocument();
   expect(seen.some((u) => u.includes("/v1/command-centre/live/people?state=not_in"))).toBe(true);
   await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await userEvent.click(within(panel).getByRole("button", { name: /^11:00: 1 people, late/ }));     // a half-hour column
+  await screen.findByRole("dialog", { name: "First punch 11:00" });
+  expect(seen.some((u) => u.includes("/v1/command-centre/live/people?") && u.includes("arrived=11%3A00"))).toBe(true);
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
   await userEvent.click(within(panel).getByRole("button", { name: "Everyone" }));
   await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/live?category=all"))).toBe(true));
   const people = screen.getByRole("region", { name: "People" });
