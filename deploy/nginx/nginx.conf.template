@@ -1,0 +1,92 @@
+# nginx in front of the APIS HR Command Centre (docs/devops/NGINX_HTTPS.md).
+# Rendered by deploy/scripts/install_nginx.ps1: every {{NAME}} is replaced; do not edit the rendered copy by hand.
+#
+#   browser --HTTPS 443--> nginx --HTTP--> 127.0.0.1:{{APP_PORT}} (FastAPI + the built React app)
+#   port 80 only redirects to HTTPS. The app listens on 127.0.0.1 only, so the LAN reaches it through nginx alone.
+
+worker_processes  1;
+error_log  "{{LOG_DIR}}/nginx_error.log" warn;
+pid        "{{PREFIX}}/logs/nginx.pid";
+
+events {
+    worker_connections  512;          # 2-3 HR users; Windows nginx handles at most ~1024 (select())
+}
+
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+    server_tokens off;                # no nginx version in headers or error pages
+    sendfile      off;                # Windows builds: sendfile is unreliable
+
+    # $request_id (32 hex) goes to the app as X-Request-ID: the app keeps it, so nginx and app logs share one id
+    log_format main '$remote_addr [$time_iso8601] "$request" $status $body_bytes_sent $request_time '
+                    'rid=$request_id';
+    access_log "{{LOG_DIR}}/nginx_access.log" main;
+
+    client_max_body_size 64m;         # uploads: Bizom files up to 60 MB (settings.uploads.max_file_size_mb)
+    keepalive_timeout    65;
+
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/json application/javascript text/javascript image/svg+xml;
+    gzip_vary on;
+
+    upstream apis_app {
+        server 127.0.0.1:{{APP_PORT}};
+        keepalive 8;
+    }
+
+    # ---- HTTP: redirect everything to HTTPS
+    server {
+        listen      80;
+        server_name {{SERVER_NAME}};
+        return 301 https://$host$request_uri;
+    }
+
+    # ---- HTTPS
+    server {
+        listen      443 ssl;
+        server_name {{SERVER_NAME}};
+
+        ssl_certificate      "{{CERT_FILE}}";     # company certificate (+ chain), PEM; must cover {{SERVER_NAME}}
+        ssl_certificate_key  "{{KEY_FILE}}";
+        ssl_protocols        TLSv1.2 TLSv1.3;
+        ssl_prefer_server_ciphers off;
+        ssl_session_cache    shared:SSL:5m;
+        ssl_session_timeout  1d;
+
+        # The app sets CSP, X-Content-Type-Options, Referrer-Policy and Cache-Control itself; nginx adds HSTS only.
+        add_header Strict-Transport-Security "max-age=31536000" always;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;      # the app trusts these from 127.0.0.1 only (uvicorn)
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Request-ID      $request_id;
+        proxy_read_timeout 300s;          # month-end generation and Bizom uploads can take minutes (CQ-02)
+        proxy_send_timeout 300s;
+
+        # HR Assistant answers stream as server-sent events: no buffering, long reads
+        location = /api/v1/ai/chat {
+            proxy_pass http://apis_app;
+            proxy_buffering off;
+            proxy_cache off;
+            proxy_read_timeout 600s;
+            gzip off;
+        }
+
+        # Built UI files have content hashes in their names: cache them for a year
+        location /assets/ {
+            proxy_pass http://apis_app;
+            proxy_hide_header Cache-Control;
+            add_header Cache-Control "public, max-age=31536000, immutable" always;
+            add_header Strict-Transport-Security "max-age=31536000" always;   # add_header here replaces the server's
+        }
+
+        location / {
+            proxy_pass http://apis_app;
+        }
+    }
+}

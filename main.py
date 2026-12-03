@@ -211,6 +211,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
         host=host, port=args.port or api.port,
         reload=args.reload, reload_dirs=[str(PROJECT_ROOT)] if args.reload else None,
         log_config=None,  # keep the application's structured logging
+        # Behind nginx (deploy/nginx): take the client address and https from X-Forwarded-* - but only when the request
+        # comes from this machine, so nobody on the LAN can fake their address (sign-in rate limits are per client).
+        proxy_headers=True, forwarded_allow_ips="127.0.0.1",
     )
     return 0
 
