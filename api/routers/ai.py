@@ -41,6 +41,7 @@ class ChatIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["quick", "deep"] = "quick"
     messages: list[ChatMessage] = Field(min_length=1, max_length=200)
+    page: str | None = Field(None, max_length=64)        # slug of the page the user has open (context, no data)
 
 
 def _used_today(db: Session, principal: Principal) -> int:
@@ -92,10 +93,10 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
         messages = messages[1:]
 
     today = today_ist()
-    sources = [context.HolidayCalendar(), context.PolicyFiles(ai.policy_dir)]
+    sources = [context.PortalGuide(), context.HolidayCalendar(), context.PolicyFiles(ai.policy_dir)]
     budget = context.QUICK_BUDGET if body.mode == "quick" else ai.policy_max_chars
     reference, titles = context.reference_text(sources, db, messages[-1].content, today, budget)
-    system = prompts.system_instruction(body.mode, reference, today)
+    system = prompts.system_instruction(body.mode, reference, today, _page_name(body.page))
 
     outcome = gateway.Outcome()
     engine = request.app.state.engine
@@ -114,6 +115,17 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+def _page_name(slug: str | None) -> str | None:
+    """The page's menu name and section for a known slug; anything else is ignored (it is sent to the provider)."""
+    from api.navigation import PAGES
+    spec = next((p for p in PAGES if p.slug == slug), None)
+    if spec is None:
+        return None
+    name = spec.entry_title or spec.title
+    return (f"{spec.section} > {name}" + (f" ({spec.side_label})" if spec.side_label else "")
+            + (f", tab {spec.tab}" if spec.tab else ""))
 
 
 def _audit(engine, principal: Principal, mode: str, outcome: gateway.Outcome, masked: dict[str, int], references: int) -> None:

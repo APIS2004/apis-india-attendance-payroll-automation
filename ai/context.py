@@ -15,7 +15,7 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-QUICK_BUDGET = 12_000          # characters of reference material for Quick Assist (smaller, faster model)
+QUICK_BUDGET = 5_000           # characters of reference material for Quick Assist (Groq per-minute token limits)
 
 
 @dataclass(frozen=True)
@@ -29,21 +29,74 @@ class ContextSource(Protocol):
 
 
 class HolidayCalendar:
-    """This year's and next year's holidays from Pocket HRMS (dates, names, locations). No personal data."""
+    """Upcoming holidays from Pocket HRMS (next 120 days), one line per holiday with its locations summarised.
+    No personal data. Kept small: the full calendar repeats each holiday for ~400 locations and overran the Groq
+    per-minute token limit on its own."""
+
+    DAYS_AHEAD = 120
+    MAX_LINES = 40
 
     def snippets(self, session: Session, question: str, today: date) -> list[Snippet]:
+        from datetime import timedelta
+
         from database.models.staff import PocketHoliday
 
-        rows = session.scalars(
-            select(PocketHoliday)
-            .where(PocketHoliday.year.in_([today.year, today.year + 1]), PocketHoliday.missing_since.is_(None))
-            .order_by(PocketHoliday.holiday_date, PocketHoliday.location)
+        rows = session.execute(
+            select(PocketHoliday.holiday_date, PocketHoliday.name, PocketHoliday.location, PocketHoliday.is_optional)
+            .where(PocketHoliday.holiday_date >= today, PocketHoliday.holiday_date <= today + timedelta(days=self.DAYS_AHEAD),
+                   PocketHoliday.missing_since.is_(None))
+            .order_by(PocketHoliday.holiday_date)
         ).all()
         if not rows:
             return []
-        lines = [f"- {r.holiday_date.strftime('%d-%b-%Y (%a)')}: {r.name or 'Holiday'} - {r.location}"
-                 f"{' (optional)' if r.is_optional else ''}" for r in rows[:400]]
-        return [Snippet("APIS India holiday calendar (Pocket HRMS)", "\n".join(lines))]
+        grouped: dict[tuple, list[str]] = {}
+        optional: dict[tuple, bool] = {}
+        for d, name, loc, opt in rows:
+            key = (d, name or "Holiday")
+            grouped.setdefault(key, []).append(loc)
+            optional[key] = optional.get(key, True) and bool(opt)
+        lines = []
+        for (d, name), locs in list(grouped.items())[: self.MAX_LINES]:
+            where = ", ".join(sorted(set(locs))) if len(set(locs)) <= 4 else f"{len(set(locs))} locations"
+            lines.append(f"- {d.strftime('%d-%b-%Y (%a)')}: {name} - {where}{' (optional)' if optional[(d, name)] else ''}")
+        return [Snippet(f"APIS India holidays, next {self.DAYS_AHEAD} days (Pocket HRMS)", "\n".join(lines))]
+
+
+class PortalGuide:
+    """What each part of the HR Command Centre is for, so the assistant can explain the portal and where to find things.
+    Page names only - no data."""
+
+    ABOUT = {
+        "command-centre": "today's overview: workforce numbers, Head Office attendance, HR attention items, data health",
+        "att-overview": "daily attendance overview, HO/Plant or Sales",
+        "att-upload": "bring in a day's data: Pocket HRMS (Attendance Summary, On Duty, permissions typed in) or the three Bizom reports",
+        "att-insights": "one day's attendance in detail: statuses, late / early, by HOD and team",
+        "att-mail": "check and approve the daily emails to HODs, team leads, the Director and HR",
+        "att-automation": "scheduled jobs: the 09:30 daily emails, month-end reports, backups",
+        "att-routing": "who receives which daily email (HOD, team lead, managers)",
+        "api-mode": "what Pocket HRMS delivers live and what is still manual; API mode settings",
+        "att-review": "Field Sales warning signs to check: needs checking, calibration, selfie checks",
+        "att-staff": "staff lists (Pocket HRMS directory; Sales staff and managers) and routing suggestions from Pocket HRMS",
+        "rep-attendance": "attendance report for any date range, Excel download",
+        "rep-employee": "one person's attendance day by day",
+        "rep-emails": "every email sent, with delivery status",
+        "analytics": "trends, comparisons and short forecasts",
+        "sync-centre": "Pocket HRMS synchronisation status and manual sync",
+        "settings": "counting rules, recipients and email sending settings",
+    }
+
+    def snippets(self, session: Session, question: str, today: date) -> list[Snippet]:
+        from api.navigation import PAGES
+
+        lines, seen = [], set()
+        for p in PAGES:
+            key = p.entry or p.slug
+            if p.hidden or key in seen:
+                continue
+            seen.add(key)
+            about = self.ABOUT.get(key)
+            lines.append(f"- {p.section} > {p.entry_title or p.title}" + (f": {about}" if about else ""))
+        return [Snippet("HR Command Centre: menu and what each page is for", "\n".join(lines))]
 
 
 class PolicyFiles:

@@ -123,19 +123,21 @@ def test_quick_assist_streams_from_groq_with_masking_and_the_hr_system_prompt(se
 
 def test_groq_rate_limit_falls_back_to_gemini_and_says_so(settings, engine, tmp_path, net, make_user):
     make_user("hr.one", ["HR"])
-    net.groq.append(httpx.Response(429, json={"error": {"message": "rate limited"}}))
+    net.groq += [httpx.Response(429, json={"error": {"message": "rate limited"}}),
+                 httpx.Response(429, json={"error": {"message": "rate limited"}})]     # main and backup model
     net.gemini.append(gemini_ok("Answer from Gemini."))
     with make_client(settings, engine, tmp_path, net) as c:
         login(c, "hr.one")
         _, events = ask(c, "What is the notice period norm?")
     meta = events[0][1]
-    assert meta["provider"] == "gemini" and meta["fallback"] == {"from": "Quick Assist", "reason": "rate limit or quota reached"}
+    assert meta["provider"] == "gemini" and meta["fallback"] == {"from": "Quick Assist (openai/gpt-oss-120b)",
+                                                                 "reason": "rate limit or quota reached"}
     assert events[-1] == ("done", {"provider": "gemini", "usage": {"input_tokens": 60, "output_tokens": 9}})
-    gem = net.requests[1]
+    gem = net.requests[2]
     assert gem.headers["x-goog-api-key"] == GEMINI_KEY and GEMINI_KEY not in str(gem.url)
     assert str(gem.url).endswith("/gemini-3.8-flash:streamGenerateContent?alt=sse")
     assert "rate limited" not in json.dumps(events)                       # provider error text is never shown
-    assert audit_rows(engine)[0].detail and json.loads(audit_rows(engine)[0].detail)["fallback_from"] == "groq"
+    assert audit_rows(engine)[0].detail and json.loads(audit_rows(engine)[0].detail)["fallback_from"] == "groq:openai/gpt-oss-120b"
 
 
 def test_deep_analyst_asks_gemini_first_and_maps_roles(settings, engine, tmp_path, net, make_user):
@@ -153,8 +155,8 @@ def test_deep_analyst_asks_gemini_first_and_maps_roles(settings, engine, tmp_pat
 
 def test_both_providers_down_gives_a_clear_error(settings, engine, tmp_path, net, make_user):
     make_user("hr.one", ["HR"])
-    net.groq.append(httpx.Response(503, text="overloaded"))
-    net.gemini.append(httpx.Response(500, text="boom"))
+    net.groq += [httpx.Response(503, text="overloaded")] * 2
+    net.gemini += [httpx.Response(500, text="boom")] * 2
     with make_client(settings, engine, tmp_path, net) as c:
         login(c, "hr.one")
         _, events = ask(c, "Hello")
@@ -177,16 +179,22 @@ def test_failure_after_the_first_words_stops_without_switching(settings, engine,
 def test_holiday_calendar_is_given_as_reference(settings, engine, tmp_path, net, make_user):
     from database.models.staff import PocketHoliday
 
-    year = today_ist().year
+    from datetime import timedelta
+
+    soon = today_ist() + timedelta(days=10)
     with session_scope(engine) as s:
-        s.add(PocketHoliday(year=year, location="HO Delhi", holiday_date=date(year, 12, 25), name="Christmas"))
+        s.add(PocketHoliday(year=soon.year, location="HO Delhi", holiday_date=soon, name="Christmas"))
+        s.add_all([PocketHoliday(year=soon.year, location=f"Depot {i}", holiday_date=soon, name="Christmas") for i in range(30)])
+        s.add(PocketHoliday(year=soon.year, location="HO Delhi", holiday_date=soon + timedelta(days=200), name="Too far"))
     make_user("hr.one", ["HR"])
     net.groq.append(groq_ok("25-Dec."))
     with make_client(settings, engine, tmp_path, net) as c:
         login(c, "hr.one")
         _, events = ask(c, "When is Christmas holiday?")
-    assert events[0][1]["references"] == ["APIS India holiday calendar (Pocket HRMS)"]
-    assert "Christmas - HO Delhi" in net.body(0)["messages"][0]["content"]
+    assert events[0][1]["references"] == ["HR Command Centre: menu and what each page is for",
+                                          "APIS India holidays, next 120 days (Pocket HRMS)"]
+    system = net.body(0)["messages"][0]["content"]
+    assert "Christmas - 31 locations" in system and "Depot 7" not in system and "Too far" not in system
 
 
 def test_audit_keeps_numbers_not_words(settings, engine, tmp_path, net, make_user):
@@ -257,3 +265,43 @@ def test_keys_come_only_from_the_environment(config_copy, isolated_env, monkeypa
     (config_copy / "settings.yaml").write_text(text + "\nai:\n  groq_api_key: nope\n", encoding="utf-8")
     with pytest.raises(ConfigurationError):
         load_settings(config_copy)
+
+
+def test_a_busy_model_falls_back_to_the_same_providers_smaller_model_first(settings, engine, tmp_path, net, make_user):
+    make_user("hr.one", ["HR"])
+    net.groq += [httpx.Response(429, json={"error": {"message": "tpm"}}), groq_ok("From the backup model.")]
+    with make_client(settings, engine, tmp_path, net) as c:
+        login(c, "hr.one")
+        _, events = ask(c, "Leave rules?")
+    meta = events[0][1]
+    assert (meta["provider"], meta["model"]) == ("groq", "openai/gpt-oss-20b")
+    assert meta["fallback"]["from"] == "Quick Assist (openai/gpt-oss-120b)"
+    assert [net.body(i)["model"] for i in range(2)] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert net.body(0)["max_completion_tokens"] == 900                      # Quick Assist: small answer budget
+
+
+def test_deep_overload_tries_gemini_lite_before_groq(settings, engine, tmp_path, net, make_user):
+    make_user("hr.one", ["HR"])
+    net.gemini += [httpx.Response(503, json={"error": {"message": "high demand"}}), gemini_ok("Lite answer.")]
+    with make_client(settings, engine, tmp_path, net) as c:
+        login(c, "hr.one")
+        _, events = ask(c, "Summarise the leave policy", mode="deep")
+    assert (events[0][1]["provider"], events[0][1]["model"]) == ("gemini", "gemini-3.5-flash-lite")
+    assert str(net.requests[1].url).endswith("/gemini-3.5-flash-lite:streamGenerateContent?alt=sse")
+    assert net.body(1)["generationConfig"]["maxOutputTokens"] == 2048
+
+
+def test_the_current_page_and_the_portal_guide_are_context(settings, engine, tmp_path, net, make_user):
+    make_user("hr.one", ["HR"])
+    net.groq.append(groq_ok("Open the Emails tab."))
+    with make_client(settings, engine, tmp_path, net) as c:
+        login(c, "hr.one")
+        r = c.post("/api/v1/ai/chat", json={"mode": "quick", "page": "sales-mail",
+                                            "messages": [{"role": "user", "content": "How do I approve these?"}]}, headers=H)
+        assert r.status_code == 200
+        bogus = c.post("/api/v1/ai/chat", json={"page": "x" * 65, "messages": [{"role": "user", "content": "hi"}]}, headers=H)
+        assert bogus.status_code == 422
+    system = net.body(0)["messages"][0]["content"]
+    assert "The user is on this page of the portal: Attendance Automation > Approve emails (Sales)." in system
+    assert "Approve emails: check and approve the daily emails" in system
+    assert len(system) < 12_000                                              # far below the Groq per-minute limit

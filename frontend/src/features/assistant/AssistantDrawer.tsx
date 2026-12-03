@@ -69,8 +69,10 @@ function Answer({ turn }: { turn: ChatTurn }) {
   );
 }
 
-export function AssistantDrawer({ open, onClose, status, onAsked }: {
+export function AssistantDrawer({ open, onClose, status, onAsked, page }: {
   open: boolean; onClose: () => void; status: AiStatus; onAsked: () => void;
+  /** slug of the page the user has open: the assistant can explain that page */
+  page?: string;
 }) {
   const [mode, setMode] = useState<Mode>("quick");
   const [text, setText] = useState("");
@@ -95,7 +97,7 @@ export function AssistantDrawer({ open, onClose, status, onAsked }: {
     if (busy || !prompt.trim()) return;
     setMode(m);
     setText("");
-    void send(prompt, m);
+    void send(prompt, m, page);
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(text); }

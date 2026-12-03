@@ -113,16 +113,24 @@ test("the top bar shows the HR Assistant only when it is switched on and the use
     Promise.resolve(String(u).includes("/ai/status") ? json(STATUS) : new Response(null, { status: 204 }))) as typeof fetch);
   auth.value = ME(["VIEW_INSIGHTS", "USE_AI"]);
   const { unmount } = shell();
-  await userEvent.click(await screen.findByRole("button", { name: "HR Assistant" }));
+  const launcher = await screen.findByRole("button", { name: "Open HR Assistant" });   // the beehive, bottom-right
+  expect(launcher).toHaveClass("hive-launcher");
+  await userEvent.click(launcher);
   expect(await screen.findByRole("dialog", { name: "HR Assistant" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open HR Assistant" })).not.toBeInTheDocument();   // hidden while open
+  await userEvent.type(screen.getByLabelText("Your question"), "What is this page for?{Enter}");
+  await waitFor(() => expect(spy.mock.calls.some(([u]) => String(u).includes("/ai/chat"))).toBe(true));
+  const chat = spy.mock.calls.find(([u]) => String(u).includes("/ai/chat"))!;
+  expect(JSON.parse(String(chat[1]!.body)).page).toBe("command-centre");          // the open page goes with the question
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open HR Assistant" })).toBeInTheDocument();
   unmount();
 
   spy.mockClear();
   auth.value = ME(["VIEW_INSIGHTS"]);                                    // Management / HOD: no USE_AI
   shell();
   await screen.findByText("page");
-  expect(screen.queryByRole("button", { name: "HR Assistant" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open HR Assistant" })).not.toBeInTheDocument();
   expect(spy.mock.calls.some(([u]) => String(u).includes("/ai/status"))).toBe(false);
 });

@@ -32,7 +32,7 @@ export function useAssistant(onAsked?: () => void) {
   const update = (id: number, patch: (t: ChatTurn) => Partial<ChatTurn>) =>
     setTurns((all) => all.map((t) => (t.id === id ? { ...t, ...patch(t) } : t)));
 
-  const send = useCallback(async (text: string, mode: Mode) => {
+  const send = useCallback(async (text: string, mode: Mode, page?: string) => {
     const question = text.trim();
     if (!question || abort.current) return;
     const history = turns.filter((t) => t.content && !t.error).map((t) => ({ role: t.role, content: t.content }));
@@ -47,7 +47,7 @@ export function useAssistant(onAsked?: () => void) {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json", "X-APIS-Request": "1" },
-        body: JSON.stringify({ mode, messages: [...history, { role: "user", content: question }] }),
+        body: JSON.stringify({ mode, page, messages: [...history, { role: "user", content: question }] }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
