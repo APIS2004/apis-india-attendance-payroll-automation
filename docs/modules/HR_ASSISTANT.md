@@ -3,7 +3,29 @@
 A drafting and policy helper for the HR team, opened from **HR Assistant** in the top bar. Administrators and HR
 Operators have it (permission `USE_AI`); Management / HOD users do not. It is **off** until switched on on the server.
 
-## What it can and cannot see
+## Portal data and actions (since Dec-2026)
+
+HR asked for the assistant to read the whole application, read-only, and to start syncs, daily jobs and month-end
+reports on command. How that works:
+
+- **Reading.** In Quick Assist (and Auto, for data questions) the assistant calls the portal's own read endpoints
+  in-process **as the signed-in user** (`ai/portal.py`). It sees exactly what that user can see on screen; a page the user
+  cannot open returns "not authorised" to the assistant too. Downloads (Excel, PDF, payslips, previews) and the sign-in and
+  AI routes are refused. Each read is shown in the answer ("Read N portal pages") and audited (page paths only).
+- **Actions.** The assistant can only *propose* a Pocket HRMS sync, a Head Office or Field Sales daily job, or month-end
+  reports. The user sees a card and must click **Confirm and run**; the browser then calls the normal endpoint with the
+  user's own permissions (job locks, audit log exactly as for the buttons). Daily jobs keep emails waiting for approval
+  unless the user explicitly asked to send now. Changing the times of the Windows scheduled tasks stays with HR-IT.
+- **Auto mode** (default) sends questions about portal data or actions to Quick Assist (Groq, with the tools above) and
+  drafting / long analysis to Deep Analyst (Gemini). **Gemini never receives portal data**: earlier answers built from
+  portal data are withheld from it. Its tool format for this API could not be confirmed, and Gemini's paid tier is not
+  confirmed for this key.
+- **Switch:** `AI_DATA_ACCESS=false` in the server `.env` turns portal reading and actions off (the assistant then only
+  gives general HR help).
+- **Masking:** on the data route, employee codes and emails are kept (they are what the question is about); PAN, Aadhaar,
+  phone, account numbers and IFSC are still masked.
+
+## What it can and cannot see (general HR help, Deep Analyst)
 
 | Sent to the AI provider | Never sent |
 |---|---|

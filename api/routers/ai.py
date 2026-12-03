@@ -1,9 +1,17 @@
 """HR Assistant API (USE_AI). The browser never sees an AI key: it talks to these routes only.
 
     GET  /api/v1/ai/status   is it switched on, which providers and models, today's use against the daily limit
-    POST /api/v1/ai/chat     streams one answer as server-sent events (format: ai/gateway.py)
+    POST /api/v1/ai/chat     streams one answer as server-sent events (format: ai/gateway.py; with portal data also
+                             "activity" lines for each read and "action" cards, see ai/agent.py)
 
-Every question is audited (provider, model, token counts, fallback, outcome) - never its text or the answer.
+Routes (ai/route.py picks one in Auto mode):
+    quick  Groq. With ai.data_access it reads the portal AS THE SIGNED-IN USER (ai/portal.py, read-only, the user's own
+           permissions) and proposes automation actions that the user confirms in the browser.
+    deep   Gemini, for drafting and long analysis. It never receives portal data: earlier answers built from portal
+           data are withheld from it.
+
+Every question is audited (route, provider, model, token counts, pages read, actions proposed) - never its text or
+the answer.
 """
 
 from __future__ import annotations
@@ -17,7 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ai import context, gateway, prompts, redact
+from ai import agent, context, gateway, portal, prompts, redact
+from ai import route as ai_route
 from ai.providers import Message
 from api.deps import get_db, get_settings, require
 from core.config import Settings
@@ -35,11 +44,12 @@ class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=100_000)
+    data: bool = False                                   # an earlier answer built from portal data
 
 
 class ChatIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["quick", "deep"] = "quick"
+    mode: Literal["auto", "quick", "deep"] = "auto"
     messages: list[ChatMessage] = Field(min_length=1, max_length=200)
     page: str | None = Field(None, max_length=64)        # slug of the page the user has open (context, no data)
 
@@ -63,6 +73,7 @@ def ai_status(principal: Principal = Depends(require(Perm.USE_AI)), settings: Se
             {"name": "groq", "label": "Quick Assist", "model": ai.groq_model, "configured": "groq" in configured},
             {"name": "gemini", "label": "Deep Analyst", "model": ai.gemini_model, "configured": "gemini" in configured},
         ],
+        "data_access": ai.data_access and "groq" in configured,
         "daily_limit": ai.daily_requests_per_user,
         "used_today": _used_today(db, principal),
     }
@@ -82,10 +93,19 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
     if _used_today(db, principal) >= ai.daily_requests_per_user:
         raise HTTPException(429, f"You have reached today's limit of {ai.daily_requests_per_user} questions. It resets at midnight.")
 
+    question = body.messages[-1].content
+    route = ai_route.decide(question) if body.mode == "auto" else body.mode
+    groq_models = [p for p in gateway.chain(ai, "quick") if p.name == "groq"]
+    use_tools = route == "quick" and ai.data_access and bool(groq_models)
+
     masked_total: dict[str, int] = {}
     messages = []
+    keep = frozenset({"EMPLOYEE_CODE", "EMAIL"}) if use_tools else frozenset()
     for m in body.messages[-ai.max_history_messages:]:
-        text, found = redact.mask(m.content)
+        content = m.content
+        if m.data and not use_tools:                    # portal data never goes to the assistant without data access
+            content = "[An earlier answer used portal data. It is not shared with this assistant.]"
+        text, found = redact.mask(content, keep)
         for kind, n in found.items():
             masked_total[kind] = masked_total.get(kind, 0) + n
         messages.append(Message(m.role, text))
@@ -94,24 +114,53 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
 
     today = today_ist()
     sources = [context.PortalGuide(), context.HolidayCalendar(), context.PolicyFiles(ai.policy_dir)]
-    budget = context.QUICK_BUDGET if body.mode == "quick" else ai.policy_max_chars
+    budget = context.QUICK_BUDGET if route == "quick" else ai.policy_max_chars
     reference, titles = context.reference_text(sources, db, messages[-1].content, today, budget)
-    system = prompts.system_instruction(body.mode, reference, today, _page_name(body.page))
+    system = prompts.system_instruction(route, reference, today, _page_name(body.page), data_access=use_tools,
+                                        catalog=portal.CATALOG if use_tools else "")
 
     outcome = gateway.Outcome()
+    tool_log = agent.AgentLog()
     engine = request.app.state.engine
     transport = getattr(request.app.state, "ai_transport", None)   # tests replace the network here
+    reader = portal.PortalReader(app=request.app, cookies=dict(request.cookies),
+                                 host=request.headers.get("host") or "localhost")
+    routing = {"route": route, "auto": body.mode == "auto", "data_access": use_tools}
+
+    async def with_tools():
+        try:
+            async for kind, data in agent.run(groq_models, system, messages, reader, principal.permissions,
+                                              ai.quick_max_output_tokens, tool_log, transport=transport,
+                                              timeout=ai.first_token_timeout_seconds * 2):
+                if kind == "meta":
+                    outcome.provider, outcome.model = data["provider"], data["model"]
+                    outcome.fallback_from = (data.get("fallback") or {}).get("from")
+                    data = {**data, **routing, "masked": masked_total, "references": titles}
+                elif kind == "delta":
+                    outcome.chars_out += len(data["text"])
+                elif kind == "usage":
+                    outcome.usage.input_tokens, outcome.usage.output_tokens = data["input_tokens"], data["output_tokens"]
+                    yield gateway.sse("done", {"provider": outcome.provider, "usage": data})
+                    continue
+                yield gateway.sse(kind, data)
+        except gateway.ProviderError as exc:
+            outcome.error = "unavailable"
+            yield gateway.sse("error", {"code": "unavailable",
+                                        "message": f"Quick Assist could not answer just now ({exc.message}). "
+                                                   "Please try again in a minute."})
 
     async def events():
         try:
-            async for chunk in gateway.chat(ai, body.mode, system, messages, masked=masked_total, references=titles,
-                                            outcome=outcome, transport=transport):
+            stream = with_tools() if use_tools else gateway.chat(
+                ai, route, system, messages, masked=masked_total, references=titles, outcome=outcome, transport=transport,
+                extra_meta=routing)
+            async for chunk in stream:
                 yield chunk
         except BaseException:
             outcome.stopped = True                     # the browser stopped or closed the answer
             raise
         finally:
-            _audit(engine, principal, body.mode, outcome, masked_total, len(titles))
+            _audit(engine, principal, route, outcome, masked_total, len(titles), tool_log, body.mode == "auto")
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -128,8 +177,11 @@ def _page_name(slug: str | None) -> str | None:
             + (f", tab {spec.tab}" if spec.tab else ""))
 
 
-def _audit(engine, principal: Principal, mode: str, outcome: gateway.Outcome, masked: dict[str, int], references: int) -> None:
-    detail = {"mode": mode, "provider": outcome.provider, "model": outcome.model, "fallback_from": outcome.fallback_from,
+def _audit(engine, principal: Principal, mode: str, outcome: gateway.Outcome, masked: dict[str, int], references: int,
+           tools: agent.AgentLog | None = None, auto: bool = False) -> None:
+    detail = {"mode": mode, "auto": auto, "provider": outcome.provider,
+              "pages_read": sorted(set(tools.reads)) if tools else [], "failed_reads": tools.failed_reads if tools else 0,
+              "actions_proposed": tools.actions if tools else [], "model": outcome.model, "fallback_from": outcome.fallback_from,
               "usage_in": outcome.usage.input_tokens, "usage_out": outcome.usage.output_tokens,   # "token" keys get redacted
               "answer_chars": outcome.chars_out, "masked": masked, "references": references,
               "stopped": outcome.stopped, "error": outcome.error}
