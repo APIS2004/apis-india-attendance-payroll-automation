@@ -203,6 +203,7 @@ class AiSection(_Strict):
     and non-personal reference material (the holiday calendar, HR policy files in `policy_dir`)."""
 
     enabled: bool = False
+    data_access: bool = True                           # Quick Assist may read the portal as the user (read-only)
     groq_model: str = "openai/gpt-oss-120b"            # Quick Assist
     groq_fallback_model: str | None = "openai/gpt-oss-20b"     # same provider, smaller: own rate limits
     groq_reasoning_effort: Literal["low", "medium", "high"] | None = "low"
@@ -386,6 +387,8 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
         raise ConfigurationError("settings.yaml must not contain AI keys; use env GROQ_API_KEY / GEMINI_API_KEY")
     if env.get("AI_ENABLED"):
         ai_cfg["enabled"] = env["AI_ENABLED"].strip().lower() in {"1", "yes", "true"}
+    if env.get("AI_DATA_ACCESS"):
+        ai_cfg["data_access"] = env["AI_DATA_ACCESS"].strip().lower() in {"1", "yes", "true"}
     for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
         if env.get(key, "").strip():
             ai_cfg[key.lower()] = env[key].strip()

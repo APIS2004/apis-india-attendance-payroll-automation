@@ -55,7 +55,7 @@ class FakeNet:
 
 
 def ai_settings(settings, **update):
-    ai = settings.ai.model_copy(update={"enabled": True, "groq_api_key": SecretStr(GROQ_KEY),
+    ai = settings.ai.model_copy(update={"enabled": True, "data_access": False, "groq_api_key": SecretStr(GROQ_KEY),
                                         "gemini_api_key": SecretStr(GEMINI_KEY), **update})
     return settings.model_copy(update={"ai": ai, "auth": settings.auth.model_copy(update={"mode": "local"})})
 

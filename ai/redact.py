@@ -20,10 +20,13 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def mask(text: str) -> tuple[str, dict[str, int]]:
-    """Return the text with identifiers replaced by [PAN], [PHONE] ... and how many of each were masked."""
+def mask(text: str, keep: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
+    """Return the text with identifiers replaced by [PAN], [PHONE] ... and how many of each were masked.
+    `keep`: kinds left as typed (with portal data access the employee code / email IS the question: "HO0034's days")."""
     found: dict[str, int] = {}
     for kind, pattern in _PATTERNS:
+        if kind in keep:
+            continue
         text, n = pattern.subn(f"[{kind}]", text)
         if n:
             found[kind] = found.get(kind, 0) + n
