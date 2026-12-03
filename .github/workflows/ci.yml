@@ -162,6 +162,33 @@ jobs:
           Write-Host "health=$ok ui=$ui demo_days=$days"
           if (-not ($ok -and $ui -and $days -ge 1)) { Get-Content smoke.err.log -Tail 50; throw "Smoke test failed" }
 
+  nginx:
+    name: nginx (HTTPS proxy config)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - name: Render deploy/nginx/nginx.conf.template, check it with nginx -t and send requests through it
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq nginx >/dev/null
+          P="$RUNNER_TEMP/nginx"; mkdir -p "$P/conf" "$P/logs" "$P/certs"
+          cp /etc/nginx/mime.types "$P/conf/"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=192.168.1.147"             -addext "subjectAltName=IP:127.0.0.1,IP:192.168.1.147" -keyout "$P/certs/portal.key" -out "$P/certs/portal.crt" 2>/dev/null
+          sed -e "s#{{SERVER_NAME}}#192.168.1.147 127.0.0.1#g" -e "s#{{APP_PORT}}#8099#g"               -e "s#{{CERT_FILE}}#$P/certs/portal.crt#g" -e "s#{{KEY_FILE}}#$P/certs/portal.key#g"               -e "s#{{LOG_DIR}}#$P/logs#g" -e "s#{{PREFIX}}#$P#g" deploy/nginx/nginx.conf.template > "$P/conf/nginx.conf"
+          ! grep -n "{{" "$P/conf/nginx.conf"
+          sudo nginx -t -p "$P/" -c conf/nginx.conf
+          # a stand-in app on the upstream port, then real requests through nginx
+          mkdir -p "$RUNNER_TEMP/site/api" && echo '{"status":"ok"}' > "$RUNNER_TEMP/site/api/health"
+          (cd "$RUNNER_TEMP/site" && python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sudo nginx -p "$P/" -c conf/nginx.conf
+          sleep 2
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/health)" = "301"
+          curl -sk -D headers.txt https://127.0.0.1/api/health | grep -q '"ok"'
+          grep -qi '^strict-transport-security' headers.txt
+          ! grep -qi '^server: nginx/' headers.txt
+          sudo nginx -p "$P/" -c conf/nginx.conf -s quit
+
   package:
     name: package (release archive)
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
