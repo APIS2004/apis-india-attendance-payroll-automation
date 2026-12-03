@@ -263,7 +263,7 @@ test("payroll dashboard: draft policy keeps payslips back, readiness and runs by
 
 test("sync centre shows each API, the last error and runs a manual sync", async () => {
   const posted: string[] = [];
-  const centre = { token_configured: true, schedule: "every 15 min (Task Scheduler)", apis: {
+  const centre = { token_configured: true, schedule: "every 10 min (automatic, in the web app)", apis: {
     employees: { label: "Employee Master API", status: "SUCCESS", next_due: "2026-11-14T04:00:00Z", last_run: null,
       last_success: { id: 1, status: "SUCCESS", started_at: "2026-11-14T03:00:00Z", finished_at: "2026-11-14T03:00:05Z", seconds: 5, fetched: 2469,
         inserted: 0, updated: 3, unchanged: 2465, rejected: 1, unmatched: 0, error_kind: null, error: null, triggered_by: "scheduler",

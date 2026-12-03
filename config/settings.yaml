@@ -56,6 +56,7 @@ jobs:                               # unattended jobs (Windows Task Scheduler) -
   backup_keep_days: 30
   keep_months: 2                    # months of daily attendance kept in the database (older: archived, then removed)
   alert_emails: []                  # job failure alerts; empty = the HR mailbox (Settings -> Email)
+  pocket_sync_minutes: 10           # the web app syncs Pocket HRMS itself every 10 min (0 = off; env POCKET_SYNC_MINUTES)
 
 email:
   mode: test                        # test = save to storage/outbox and show in app; live = send via the Gmail API

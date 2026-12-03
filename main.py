@@ -206,6 +206,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
         return 2
     if settings.auth.mode == "none":
         print("No-login mode: every request acts as the configured local operator (localhost only).")
+    if settings.jobs.pocket_sync_minutes and not getattr(args, "demo", False):
+        from integrations.pockethrms import autoloop
+
+        loop = autoloop.start(settings, _engine())
+        print(f"Pocket HRMS auto-sync: every {settings.jobs.pocket_sync_minutes} min" if loop
+              else "Pocket HRMS auto-sync: off (POCKET_HRMS_AUTH_TOKEN is not set)")
     uvicorn.run(
         "api.main:create_app", factory=True,
         host=host, port=args.port or api.port,
@@ -693,7 +699,8 @@ def cmd_pocket_salary(args: argparse.Namespace) -> int:
 
 
 def cmd_pocket_sync(args: argparse.Namespace) -> int:
-    """Scheduled Pocket HRMS sync (Task Scheduler, every 15 min): attendance 07:00-22:00 IST, employee master hourly.
+    """One Pocket HRMS sync tick (the web app runs it every 10 min itself; Task Scheduler may too): attendance 07:00-22:00 IST,
+    employee master every 30 min.
     Exit 0 = ok, 1 = a part failed, 2 = token not configured, 4 = another sync is running."""
     from daily.jobs import JobLocked
     from integrations.pockethrms.autosync import run_scheduled
@@ -716,7 +723,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("check", help="validate configuration, storage and database").set_defaults(func=cmd_check)
     sub.add_parser("init-db", help="apply migrations and sync roles/permissions").set_defaults(func=cmd_init_db)
-    ps = sub.add_parser("pocket-sync", help="Pocket HRMS sync (scheduled every 15 min): attendance by day, employee master hourly")
+    ps = sub.add_parser("pocket-sync", help="Pocket HRMS sync tick (the web app runs it every 10 min): attendance by day, employee master every 30 min")
     ps.add_argument("--employees", action="store_true", help="sync the employee master now, even if synced recently")
     ps.add_argument("--attendance", action="store_true", help="sync attendance now, even outside 07:00-22:00 IST")
     ps.set_defaults(func=cmd_pocket_sync)

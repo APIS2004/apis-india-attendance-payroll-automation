@@ -8,8 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.deps import get_db, require
+from api.deps import get_db, get_settings, require
+from command_centre import live
 from command_centre import service as cc
+from core.config import Settings
+from core.timeutils import today_ist
+from daily.settings_store import get_rules
 from daily.service import current_upload
 from database.models.daily import EmployeeDay
 from database.models.staff import PocketEmployee
@@ -102,3 +106,34 @@ def conflicts(kind: str = "", _: Principal = Depends(require(Perm.VIEW_INSIGHTS)
 def sync_centre(limit: int = Query(50, ge=1, le=200), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
                 db: Session = Depends(get_db)) -> dict:
     return {**cc.sync_status(db, AuthenticationManager().is_configured), "history": cc.sync_history(db, limit)}
+
+
+def _late_after(db: Session, settings: Settings) -> str:
+    r = get_rules(db, settings)
+    return r.flexi_until or r.late_after               # same rule as Module 1: late after the latest allowed punch-in
+
+
+@router.get("/command-centre/live")
+def live_today(category: str = Query("", max_length=300), group: str = Query("location", pattern="^(location|department|manager|category)$"),
+               _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
+               db: Session = Depends(get_db)) -> dict:
+    """Today from the Pocket HRMS APIs: who is in, who left, on leave / on duty, not punched in yet, late; by group.
+    category: "" = Head Office and Plant, "all" = everyone, or a comma-separated list."""
+    return live.live_today(db, today_ist(), _late_after(db, settings), live.parse_categories(category), group,
+                           settings.jobs.pocket_sync_minutes or None)
+
+
+@router.get("/command-centre/live/people")
+def live_people(state: str = Query("", pattern="^(|in_office|left|on_duty|leave|off|not_in)$"), category: str = Query("", max_length=300),
+                group: str = Query("", pattern="^(|location|department|manager|category)$"), name: str = Query("", max_length=200),
+                late: bool = False, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
+                db: Session = Depends(get_db)) -> dict:
+    """The people behind a live number."""
+    out = live.live_people(db, today_ist(), _late_after(db, settings), state, live.parse_categories(category), group, name, late)
+    return {**out, "rows": out["rows"][:MAX_ROWS]}
+
+
+@router.get("/command-centre/people-events")
+def people_events(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """Joiners and leavers of the last 30 days, people serving notice, work anniversaries this week, next holidays."""
+    return live.people_events(db, today_ist())

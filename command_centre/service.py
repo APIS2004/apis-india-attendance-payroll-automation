@@ -30,7 +30,7 @@ M1_SOURCE = "Module 1 - Pocket HRMS Attendance Summary file, approved counting r
 PUNCH_SOURCE = "Pocket HRMS Attendance API (punches only, no present/absent verdict)"
 SALES_SOURCE = "Module 2 - Bizom reports 20447 / 4218 / 6472"
 BIZOM_REPORTS = (("20447", "attendance_file", "Attendance"), ("4218", "eod_file", "Attendance & EOD"), ("6472", "calls_file", "Call Variance"))
-SYNC_EVERY_MINUTES = 15
+SYNC_EVERY_MINUTES = 10      # jobs.pocket_sync_minutes: the web app's own auto-sync (integrations/pockethrms/autoloop.py)
 TREND_DAYS = 14
 
 
@@ -185,7 +185,7 @@ def _run_dict(r: PocketSyncRun | None) -> dict | None:
 def sync_status(s: Session, token_configured: bool) -> dict:
     from integrations.pockethrms.autosync import EMPLOYEES_EVERY_MINUTES, HOLIDAYS_EVERY_MINUTES
 
-    out: dict = {"token_configured": token_configured, "schedule": f"every {SYNC_EVERY_MINUTES} min (Task Scheduler)", "apis": {}}
+    out: dict = {"token_configured": token_configured, "schedule": f"every {SYNC_EVERY_MINUTES} min (automatic, in the web app)", "apis": {}}
     for t, label, every in (("EMPLOYEES", "Employee Master API", EMPLOYEES_EVERY_MINUTES), ("ATTENDANCE", "Attendance API", SYNC_EVERY_MINUTES),
                             ("DAY_STATUS", "Get Attendance API (day status)", SYNC_EVERY_MINUTES),
                             ("HOLIDAYS", "Get Holidays API", HOLIDAYS_EVERY_MINUTES),
@@ -327,7 +327,7 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
     return sorted(items, key=lambda i: (order[i["severity"]], -i["count"]))
 
 
-STALE_SYNC_HOURS = 2           # the sync runs every 15 minutes; older than this means the scheduled task is behind
+STALE_SYNC_HOURS = 2           # the sync runs every 10 minutes; older than this means it is behind
 DEAD_SYNC_HOURS = 24           # older than this: the scheduled task is not running at all
 
 
@@ -360,7 +360,7 @@ def pipeline(s: Session, m1: dict | None, sales: dict, sync: dict, today: date) 
     elif age is None:
         st, detail = "warn", "Not synchronised yet"
     elif age > DEAD_SYNC_HOURS:
-        st, detail = "fail", f"No sync for {int(age // 24)} day(s): the scheduled sync is not running"
+        st, detail = "fail", f"No sync for {int(age // 24)} day(s): the automatic sync is not running"
     elif age > STALE_SYNC_HOURS:
         st, detail = "warn", f"Last sync {int(age)} hours ago (it should run every {SYNC_EVERY_MINUTES} min)"
     else:

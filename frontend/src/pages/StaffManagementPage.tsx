@@ -333,7 +333,7 @@ export function StaffManagementPage() {
 
       {data.kpis.total_employees === 0 && (
         <Notice kind="info">
-          No synchronized Pocket HRMS employees yet. The scheduled synchronisation runs every 15 minutes (attendance 07:00-22:00 IST, employee master about hourly) - see the Sync centre.
+          No synchronized Pocket HRMS employees yet. The portal synchronises Pocket HRMS automatically every 10 minutes (attendance 07:00-22:00 IST, employee master every 30 minutes) - see the Sync centre.
         </Notice>
       )}
 
