@@ -218,3 +218,33 @@ class MonthlySummary(Base):
     generated_by: Mapped[str] = mapped_column(String(100), nullable=False)
     generated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
     cleaned_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+
+class PermissionEntry(Base):
+    """A permission (late-coming / early-going window) typed in by HR, for days without a Permission Report file: Pocket
+    HRMS has no permission data in its APIs. Applied exactly like a row of the file (daily/permission_entries.py)."""
+
+    __tablename__ = "permission_entry"
+    __table_args__ = (Index("ix_permission_entry_date", "report_date"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    report_date: Mapped[date] = mapped_column(Date, nullable=False)
+    employee_code: Mapped[str] = mapped_column(String(50), nullable=False)       # upper case
+    start: Mapped[str] = mapped_column(String(5), nullable=False)                # HH:MM, 24-hour
+    end: Mapped[str] = mapped_column(String(5), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)              # APPROVED | PENDING
+    entered_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    entered_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
+
+
+class PermissionDayStatus(Base):
+    """HR has entered every permission of this day (possibly none): counts like an uploaded Permission Report for the
+    'wait for the Permission Report' email rule."""
+
+    __tablename__ = "permission_day_status"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    report_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc, onupdate=now_utc)

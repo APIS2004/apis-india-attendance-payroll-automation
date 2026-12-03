@@ -110,8 +110,12 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(ATTENDANCE, "Staff directory", "staff-management", Perm.VIEW_INSIGHTS, entry="att-staff", side=HO),
     PageSpec(ATTENDANCE, "Sales staff & routing", "sales-staff", Perm.VIEW_INSIGHTS, path="/sales/staff",
              entry="att-staff", side=FS),
-    # Module 4 - reserved: no payroll processing until APIS approves rules and data
-    PageSpec(M4, "Payroll", "payroll", Perm.VIEW_INSIGHTS, implemented=False),
+    # Module 4 - payroll (salary figures: VIEW_PAYROLL only). Payslips go to employees only under an APIS-approved policy.
+    PageSpec(M4, "Payroll dashboard", "payroll", Perm.VIEW_PAYROLL),
+    PageSpec(M4, "Payroll run", "payroll-run", Perm.VIEW_PAYROLL, path="/payroll/run"),
+    PageSpec(M4, "Salary master", "payroll-master", Perm.VIEW_PAYROLL, path="/payroll/master"),
+    PageSpec(M4, "Payslip sharing", "payroll-payslips", Perm.VIEW_PAYROLL, path="/payroll/payslips"),
+    PageSpec(M4, "Payroll policy", "payroll-policy", Perm.VIEW_PAYROLL, path="/payroll/policy"),
     PageSpec(M4, "Latest salary (Pocket HRMS)", "payroll-salary", Perm.VIEW_PAYROLL, path="/payroll/salary"),
     PageSpec(M4, "Payroll check", "payroll-check", Perm.VIEW_PAYROLL, path="/payroll/check"),
     PageSpec(SYNC, "Sync centre", "sync-centre", Perm.VIEW_INSIGHTS),

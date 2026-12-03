@@ -204,11 +204,14 @@ class AiSection(_Strict):
 
     enabled: bool = False
     groq_model: str = "openai/gpt-oss-120b"            # Quick Assist
+    groq_fallback_model: str | None = "openai/gpt-oss-20b"     # same provider, smaller: own rate limits
     groq_reasoning_effort: Literal["low", "medium", "high"] | None = "low"
     gemini_model: str = "gemini-3.8-flash"             # Deep Analyst
+    gemini_fallback_model: str | None = "gemini-3.5-flash-lite"  # same provider, when the main model is overloaded
     connect_timeout_seconds: float = Field(default=10, gt=0, le=60)
     first_token_timeout_seconds: float = Field(default=30, gt=0, le=180)   # no first word by then: try the other provider
-    max_output_tokens: int = Field(default=2048, ge=128, le=16384)
+    max_output_tokens: int = Field(default=2048, ge=128, le=16384)          # Deep Analyst answers
+    quick_max_output_tokens: int = Field(default=900, ge=128, le=16384)     # Quick Assist: short, small for rate limits
     max_message_chars: int = Field(default=8000, ge=200, le=100000)
     max_history_messages: int = Field(default=20, ge=1, le=100)
     daily_requests_per_user: int = Field(default=150, ge=1, le=10000)
@@ -390,6 +393,9 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
         ai_cfg["groq_model"] = env["AI_GROQ_MODEL"].strip()
     if env.get("AI_GEMINI_MODEL"):
         ai_cfg["gemini_model"] = env["AI_GEMINI_MODEL"].strip()
+    for key in ("AI_GROQ_FALLBACK_MODEL", "AI_GEMINI_FALLBACK_MODEL"):
+        if key in env:
+            ai_cfg[key[3:].lower()] = env[key].strip() or None     # empty value = no fallback model
     ai_cfg["policy_dir"] = resolve_path(env.get("AI_POLICY_DIR") or ai_cfg.get("policy_dir") or "config/hr_policies")
     auth_cfg = dict(raw.get("auth", {}))
     if env.get("AUTH_MODE"):

@@ -233,9 +233,25 @@ def module_health(s: Session, m1: dict | None, sales: dict, sync: dict) -> list[
         {"module": "M1", "name": "Attendance Automation", "status": m1_status, "detail": m1_detail, "link": "/home"},
         {"module": "M2", "name": "Sales Attendance", "status": m2_status, "detail": m2_detail, "link": "/sales"},
         {"module": "M3", "name": "Staff & Attendance", "status": m3_status, "detail": m3_detail, "link": "/sync-centre"},
-        {"module": "M4", "name": "Payroll Management", "status": "pending", "detail": "Pending configuration: payroll rules and data not yet approved",
-         "link": "/payroll"},
+        {"module": "M4", "name": "Payroll Management", **_payroll_health(s), "link": "/payroll"},
     ]
+
+
+def _payroll_health(s: Session) -> dict:
+    """Module 4 state only (no salary figures: the Command Centre is open to every viewer)."""
+    from database.models.payroll import PayrollEmployee, PayrollRun
+    from payroll.policy import get_policy
+
+    policy = get_policy(s)
+    people = s.scalar(select(func.count()).select_from(PayrollEmployee).where(PayrollEmployee.is_active.is_(True))) or 0
+    latest = s.scalar(select(PayrollRun).order_by(PayrollRun.month.desc()).limit(1))
+    run = f"; latest run {latest.month} {latest.status.lower()}" if latest else ""
+    if not people:
+        return {"status": "pending", "detail": "Pending configuration: import the salary master"
+                + ("" if policy.approved else "; payroll policy awaiting APIS approval")}
+    if not policy.approved:
+        return {"status": "pending", "detail": f"Payroll policy awaiting APIS approval (payslips stay draft){run}"}
+    return {"status": "ok" if latest and latest.status == "LOCKED" else "warn", "detail": f"{people} employees in the salary master{run}"}
 
 
 def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sync: dict, conflicts: Counter) -> list[dict]:

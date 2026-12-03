@@ -4,6 +4,7 @@ import { useAuth } from "../auth/AuthContext";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import type { AiStatus } from "../features/assistant/AssistantDrawer";
+import { AssistantLauncher } from "../features/assistant/AssistantLauncher";
 import type { NavPage } from "../api/types";
 import { BrandMark } from "./Brand";
 import { CommandPalette } from "./CommandPalette";
@@ -149,11 +150,6 @@ export function Layout() {
           <button type="button" className="palette-trigger" onClick={() => setPaletteOpen(true)} aria-label="Quick search (Ctrl+K)">
             <Icon name="search" /><span className="hide-sm">Quick search</span><kbd className="hide-sm">Ctrl K</kbd>
           </button>
-          {aiStatus.data?.enabled && (
-            <button type="button" className="btn btn-ghost btn-small ai-open" onClick={() => { setAiUsed(true); setAiOpen(true); }} aria-haspopup="dialog" aria-label="HR Assistant">
-              <Icon name="assistant" className="btn-icon" /><span className="hide-sm">HR Assistant</span>
-            </button>
-          )}
           <div className="topbar-right">
             {me.environment !== "production" && <span className="env-chip">{me.environment}</span>}
             <div className="user-chip" title={roleText}>
@@ -181,9 +177,13 @@ export function Layout() {
             <Outlet />
           </ErrorBoundary>
         </main>
+        {aiStatus.data?.enabled && (
+          <AssistantLauncher hidden={aiOpen} onOpen={() => { setAiUsed(true); setAiOpen(true); }} />
+        )}
         {aiStatus.data?.enabled && aiUsed && (
           <Suspense fallback={null}>
-            <AssistantDrawer open={aiOpen} onClose={() => setAiOpen(false)} status={aiStatus.data} onAsked={aiStatus.reload} />
+            <AssistantDrawer open={aiOpen} onClose={() => setAiOpen(false)} status={aiStatus.data} onAsked={aiStatus.reload}
+              page={current?.slug} />
           </Suspense>
         )}
         <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "staff-management")}

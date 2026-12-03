@@ -47,6 +47,19 @@ def order(mode: str, available: dict) -> list:
     return [available[n] for n in names if n in available]
 
 
+def chain(ai: AiSection, mode: str) -> list:
+    """Who is asked, in order: the mode's provider (main model, then its fallback model), then the other provider the
+    same way. A rate limit or overload on one model often leaves the other model of the same provider free."""
+    out = []
+    for p in order(mode, providers(ai)):
+        out.append(p)
+        backup = ai.groq_fallback_model if p.name == "groq" else ai.gemini_fallback_model
+        if backup and backup != p.model:
+            out.append(Groq(p.api_key, backup, reasoning_effort=p.reasoning_effort) if p.name == "groq"
+                       else Gemini(p.api_key, backup))
+    return out
+
+
 @dataclass
 class Outcome:
     """What happened, for the audit log (never the question or the answer)."""
@@ -65,7 +78,8 @@ def sse(event: str, data: dict) -> str:
 
 async def chat(ai: AiSection, mode: str, system: str, messages: list[Message], *, masked: dict[str, int],
                references: list[str], outcome: Outcome, transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[str]:
-    candidates = order(mode, providers(ai))
+    candidates = chain(ai, mode)
+    max_tokens = ai.quick_max_output_tokens if mode == "quick" else ai.max_output_tokens
     if not candidates:
         outcome.error = "not_configured"
         yield sse("error", {"code": "not_configured", "message": "No AI provider is configured on the server."})
@@ -75,7 +89,7 @@ async def chat(ai: AiSection, mode: str, system: str, messages: list[Message], *
     fallback: dict | None = None
     async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
         for provider in candidates:
-            stream = provider.stream(client, system, messages, ai.max_output_tokens)
+            stream = provider.stream(client, system, messages, max_tokens)
             try:
                 first = await asyncio.wait_for(anext(stream), timeout=ai.first_token_timeout_seconds)
             except (ProviderError, asyncio.TimeoutError, StopAsyncIteration) as exc:
@@ -83,8 +97,9 @@ async def chat(ai: AiSection, mode: str, system: str, messages: list[Message], *
                 reason = exc.message if isinstance(exc, ProviderError) else "no answer in time"
                 log.warning("ai provider failed before answering", extra={
                     "provider": provider.name, "status": getattr(exc, "status", None), "detail": getattr(exc, "extra", {})})
-                fallback = {"from": provider.label, "reason": reason}
-                outcome.fallback_from = provider.name
+                if fallback is None:
+                    fallback = {"from": f"{provider.label} ({provider.model})", "reason": reason}
+                    outcome.fallback_from = f"{provider.name}:{provider.model}"
                 continue
 
             outcome.provider, outcome.model = provider.name, provider.model

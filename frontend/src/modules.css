@@ -131,3 +131,6 @@ table.heat30 tr.click:hover td.nm { text-decoration: underline; }
 .cov-meter { display: flex; flex-direction: column; gap: .25rem; min-width: 120px; }
 .cov-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .cov-bar > span { display: block; height: 100%; background: var(--blue); }
+/* ---------- permissions typed in (PermissionEntryCard) ---------- */
+.perm-table input, .perm-table select { min-height: 32px; }
+.perm-table input:not([type]) { width: 9rem; text-transform: uppercase; }

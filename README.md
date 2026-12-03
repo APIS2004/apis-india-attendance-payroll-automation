@@ -8,7 +8,7 @@
 | M1 Attendance Automation | Head Office attendance from the Pocket HRMS file exports → statuses → reports → emails per team lead / HOD (details below) |
 | M2 Sales Attendance | Bizom reports **20447 / 4218 / 6472** → field-sales attendance, warning signs with evidence, emails; incomplete days send nothing; every person matched to Pocket HRMS |
 | M3 Staff & Attendance | central employee and attendance data from the **Pocket HRMS API** (synchronised every 15 minutes) |
-| M4 Payroll | pending configuration — no payroll calculations until APIS approves the rules |
+| M4 Payroll | salary master (from the HO salary sheet), monthly runs with LOP from attendance, PF / ESIC / NPS / TDS, maker-checker approval, bank and statutory exports, payslips emailed to employees ([guide](docs/PAYROLL.md)); payslips stay draft until APIS approves the payroll policy |
 | Data synchronisation · Reports · Administration · Settings | Sync Centre, reports and exports, users and audit log, rules and recipients |
 
 Documentation: [System architecture](docs/SYSTEM_ARCHITECTURE.md) · [Modules](docs/MODULE_DOCUMENTATION.md) ·

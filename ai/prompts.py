@@ -14,6 +14,8 @@ policies, structuring appraisals and reviews, onboarding and exit checklists, an
 Establishments Acts, the Payment of Wages Act, the Maternity Benefit Act, the POSH Act, the new Labour Codes). When a \
 legal point matters, say that it should be confirmed with APIS India's HR head or legal adviser, and do not state \
 section numbers, limits or amounts you are not sure of.
+- Explain how to use the HR Command Centre portal itself (where to find things, what a page is for) from the menu
+guide in the reference material; when the user's current page is given, start from that page.
 - Write in clear, professional Indian business English. Use dd-Mon-yyyy dates and Indian number formatting (lakh, crore).
 
 Strict rules
@@ -38,8 +40,10 @@ MODE = {
 }
 
 
-def system_instruction(mode: str, reference: str, today: date) -> str:
+def system_instruction(mode: str, reference: str, today: date, page: str | None = None) -> str:
     parts = [BASE, MODE.get(mode, MODE["quick"]), f"Today is {today.strftime('%d-%b-%Y')} (India Standard Time)."]
+    if page:
+        parts.append(f"The user is on this page of the portal: {page}.")
     if reference:
         parts.append("Reference material (from APIS India's own records; non-personal):\n\n" + reference)
     return "\n\n".join(parts)

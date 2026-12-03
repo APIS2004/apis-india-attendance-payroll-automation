@@ -68,5 +68,9 @@ def build(settings: Settings, days: int = 10, end: date | None = None, log=print
             sent = sum(1 for m in items if m.status in mail.DELIVERED)
             waiting = sum(1 for m in items if m.status == mail.PENDING)
             log(f"  {day:%d-%b-%Y}: {up.employees} employees, {sent} emails saved to the outbox (test mode), {waiting} awaiting approval")
+    with session_scope(engine) as s:                 # Module 4: synthetic salary master, runs and payslips
+        from demo import payroll_demo
+
+        payroll_demo.seed(s, settings, log)
     engine.dispose()
     return DEMO_DB

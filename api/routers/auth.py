@@ -18,7 +18,7 @@ from security.permissions import Principal
 from security.ratelimit import LoginRateLimiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-ROLE_LABELS = {"ADMIN": "Administrator", "HR": "HR Operator", "VIEWER": "Management / HOD"}
+ROLE_LABELS = {"ADMIN": "Administrator", "HR": "HR Operator", "PAYROLL": "Payroll Officer", "VIEWER": "Management / HOD"}
 _limiter = LoginRateLimiter()
 
 

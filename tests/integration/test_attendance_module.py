@@ -23,7 +23,7 @@ def test_one_attendance_module_with_the_nine_requested_entries():
     titles = [ENTRIES.get(k, "API mode (Pocket HRMS)") for k in menu(att)]
     assert titles == ["Daily overview", "Data upload", "Insights", "Approve emails", "Automation", "Routing master",
                       "API mode (Pocket HRMS)", "Review", "Staff & routing"]
-    assert len(menu(PAGES)) == 26 and len(PAGES) == 41          # was 39 menu entries; every page is still there
+    assert len(menu(PAGES)) == 30 and len(PAGES) == 45          # +4 Module 4 payroll pages (run, master, payslips, policy)
 
 
 def test_every_shared_entry_is_consistent():

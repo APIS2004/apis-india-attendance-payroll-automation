@@ -514,6 +514,30 @@ def cmd_monthly(args: argparse.Namespace) -> int:
     return {"SUCCESS": 0, "PARTIAL": 1}.get(r["status"], 3)
 
 
+def cmd_payslips(args: argparse.Namespace) -> int:
+    """Module 4: share the payslips of a LOCKED payroll run with employees (only those not yet sent).
+    Exit 0 = all sent (or nothing to send), 1 = some failed, 2 = no such run, 3 = blocked (not locked / policy draft)."""
+    from database.connection import session_scope
+    from database.models.payroll import PayrollRun
+    from payroll import dispatch
+    from payroll.runs import RunError
+    from sqlalchemy import select
+
+    with session_scope(_engine()) as s:
+        q = select(PayrollRun).where(PayrollRun.status == "LOCKED")
+        run = s.scalar(q.where(PayrollRun.month == args.month) if args.month else q.order_by(PayrollRun.month.desc()))
+        if run is None:
+            print(f"No locked payroll run{' for ' + args.month if args.month else ''}.")
+            return 2
+        try:
+            r = dispatch.send_payslips(s, get_settings(), run, f"cli:{getpass.getuser()}")
+        except RunError as exc:
+            print(f"Payslips {run.month}: not sent - {exc}")
+            return 3
+        print(f"Payslips {run.month} ({r['mode']}): sent now {r['sent'] or 'none'} | all {r['status']}")
+        return 1 if r["sent"].get("FAILED") else 0
+
+
 def cmd_sales_run_daily(args: argparse.Namespace) -> int:
     """Module 2 (Field Sales, Bizom) daily job: yesterday's Bizom files from the Field Sales inbox -> count -> emails.
     Exit 0 = success, 1 = some emails failed, 3 = failed (alert sent), 4 = already running."""
@@ -762,6 +786,10 @@ def build_parser() -> argparse.ArgumentParser:
     mo.add_argument("--send", choices=["auto", "manual"])
     mo.add_argument("--manual", action="store_true")
     mo.set_defaults(func=cmd_monthly)
+
+    ps = sub.add_parser("payslips", help="Module 4: email payslips of a LOCKED payroll run to employees (unsent only)")
+    ps.add_argument("--month", help="YYYY-MM (default: the latest locked run)")
+    ps.set_defaults(func=cmd_payslips)
 
     srd = sub.add_parser("sales-run-daily", help="Field Sales (Bizom): yesterday's files from the Field Sales inbox -> emails")
     srd.add_argument("--date", help="report date YYYY-MM-DD (default: yesterday, IST)")
