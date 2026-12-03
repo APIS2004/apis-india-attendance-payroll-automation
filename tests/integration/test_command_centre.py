@@ -129,3 +129,37 @@ def test_command_centre_requires_sign_in(settings, engine, tmp_path):
         for path in ("/api/v1/command-centre", "/api/v1/command-centre/attendance", "/api/v1/command-centre/workforce",
                      "/api/v1/command-centre/conflicts", "/api/v1/sync-centre", "/api/v1/users"):
             assert c.get(path).status_code == 401, path
+
+
+def test_pipeline_explains_each_morning_stage(settings, engine):
+    from command_centre import service as cc
+    from database.models.daily import JobRun
+
+    with session_scope(engine) as s:
+        stages = {p["key"]: p for p in cc.pipeline(s, None, cc.sales_summary(s), cc.sync_status(s, False), date(2026, 12, 3))}
+    assert list(stages) == ["sync", "ho_job", "emails", "sales", "month"]
+    assert stages["sync"]["status"] == "pending" and stages["sync"]["action"] == "pocket_sync_all"
+    assert stages["ho_job"]["status"] == "warn" and stages["emails"]["status"] == "ok" and stages["emails"]["count"] == 0
+    assert stages["month"]["status"] == "pending" and stages["month"]["month"] == "2026-11"   # first days of the month
+
+    with session_scope(engine) as s:                                     # the failure HR sees in production
+        s.add(JobRun(job="DAILY", target="2026-12-01", trigger="SCHEDULED", status="FAILED", started_by="scheduler",
+                     error="No Pocket HRMS Attendance Summary for 01-Dec-2026 in the inbox."))
+    with session_scope(engine) as s:
+        stages = {p["key"]: p for p in cc.pipeline(s, None, cc.sales_summary(s), cc.sync_status(s, False), date(2026, 12, 9))}
+    job = stages["ho_job"]
+    assert job["status"] == "fail" and "API mode" in job["detail"] and job["link"] == "/api-mode" and job["api_mode"] is False
+    assert stages["month"]["status"] == "warn" and stages["month"]["action"] == "ho_month_end"
+
+
+def test_day_picker_shows_the_latest_day_on_or_before_the_date(settings, staffed):
+    engine = staffed
+    with session_scope(engine) as s:
+        m1.upload_files_and_send(s, settings, [("AttendanceSummary.xlsx", summary_file(CASES))], "tester")
+    with app_client(settings, engine) as c:
+        body = c.get("/api/v1/command-centre").json()
+        assert body["days"]["ho"] == ["2026-11-13"] and body["selected_day"] is None and len(body["pipeline"]) == 5
+        assert c.get("/api/v1/command-centre", params={"date": "2026-11-20"}).json()["attendance"]["date"] == "2026-11-13"
+        before = c.get("/api/v1/command-centre", params={"date": "2026-11-12"}).json()
+        assert before["attendance"] is None and before["selected_day"] == "2026-11-12"
+        assert c.get("/api/v1/command-centre", params={"date": "not-a-day"}).status_code == 422

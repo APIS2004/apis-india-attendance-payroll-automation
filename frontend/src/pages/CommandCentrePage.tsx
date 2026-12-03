@@ -1,50 +1,85 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { api, ApiError } from "../api/client";
 import { useApi, withQuery } from "../api/useApi";
+import { useAuth } from "../auth/AuthContext";
 import { LineChart } from "../components/charts";
-import { Badge, DataTable, ErrorNotice, Loading, Notice, PageHeader, type BadgeKind, type Column } from "../components/ui";
+import { DataTable, ErrorNotice, Loading, Notice, type BadgeKind, type Column } from "../components/ui";
 import { formatDate as fmtDate, formatDateTime } from "../format";
+import { Hive, prefersReducedMotion, type HiveCell } from "./commandCentre/hive";
+import { useScrollMotion } from "./commandCentre/motion";
+import "./commandCentre/commandCentre.css";
 
 interface Named { name: string; count: number }
+interface GroupRow { name: string; employees: number; tracked: number; attendance_pct: number | null; absent: number; missing_punch: number }
 interface Attention { key: string; title: string; count: number; severity: "fail" | "warn" | "info"; source: string; rule: string; date: string | null; link: string }
-interface ModuleState { module: string; name: string; status: "ok" | "warn" | "fail" | "pending"; detail: string; link: string }
-interface ApiStatus { label: string; status: string; next_due: string | null; last_success: { finished_at: string | null; fetched: number } | null }
+type StageStatus = "ok" | "warn" | "fail" | "pending";
+interface Stage { key: string; name: string; status: StageStatus; detail: string; at: string | null; action: string | null; action_label: string;
+  link: string; month?: string; count?: number; api_mode?: boolean }
+interface TrendPoint { date: string; attendance_pct: number | null; absent?: number; late?: number; missing_punch?: number; present?: number }
 interface Summary {
   generated_at: string;
-  workforce: { synced: boolean; last_synced: string | null; total: number; active: number; inactive: number; missing_from_pocket: number;
-    by_category: Named[]; by_department: Named[]; by_location: Named[]; by_hod: Named[] };
-  attendance: null | { source: string; date: string; employees: number; tracked: number; attendance_pct: number | null; present: number; absent: number;
-    half_day: number; leave: number; on_duty: number; wfh: number; missing_punch: number; late: number; left_early: number;
-    by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: { date: string; attendance_pct: number | null; absent?: number; late?: number; missing_punch?: number; present?: number }[];
-    by_location?: GroupRow[]; location_source?: string | null; by_manager?: GroupRow[]; manager_source?: string };
-  punches: null | { source: string; date: string; records: number; both_punches: number; single_punch: number; no_punch: number; unmatched: number };
-  sales: { source: string; sales_workforce_pocket: number; latest: null | { date: string; people: number; attendance_pct: number | null; present: number;
-    absent: number; needs_checking: number; complete: boolean; missing_reports: string[];
-    pocket_match?: { available: boolean; matched: number; unmatched: number; counts: Record<string, number> }; files: { report_id: string; name: string; uploaded: boolean }[] } };
-  sync: { token_configured: boolean; apis: Record<string, ApiStatus> };
-  data_health: { conflicts: Record<string, number>; conflicts_total: number };
-  modules: ModuleState[];
+  workforce: { synced: boolean; total: number; active: number; inactive: number; by_category: Named[]; by_department: Named[] };
+  attendance: null | { date: string; employees: number; tracked: number; attendance_pct: number | null; present: number; absent: number;
+    half_day: number; leave: number; on_duty: number; wfh: number; missing_punch: number; late: number;
+    by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: TrendPoint[];
+    by_location?: GroupRow[]; location_source?: string | null; by_manager?: GroupRow[] };
+  sales: { sales_workforce_pocket: number; trend?: (TrendPoint & { needs_checking?: number })[];
+    latest: null | { date: string; people: number; attendance_pct: number | null; present: number; absent: number; needs_checking: number;
+      complete: boolean; missing_reports: string[] } };
   attention: Attention[];
+  pipeline?: Stage[];
+  days?: { ho: string[]; sales: string[] };
+  selected_day?: string | null;
 }
 export interface Drill { title: string; path: string; source?: string }
 interface PersonRow { code: string; name: string | null; department?: string | null; hod?: string | null; status?: string; in?: string | null;
   out?: string | null; designation?: string | null; location?: string | null; category?: string | null; detail?: string; kind?: string; flags?: string[] }
 
-const MODULE_KIND: Record<ModuleState["status"], BadgeKind> = { ok: "ok", warn: "warn", fail: "fail", pending: "info" };
-const MODULE_WORD: Record<ModuleState["status"], string> = { ok: "Healthy", warn: "Attention", fail: "Action needed", pending: "Pending configuration" };
 const CONFLICT_LABEL: Record<string, string> = {
   NOT_IN_POCKET: "Not in Pocket HRMS", STATUS: "Status differs", NAME: "Name differs", DEPARTMENT: "Department differs",
   DUPLICATE_CODE: "Duplicate code", MISSING_FROM_POCKET: "No longer in Pocket HRMS", HOD: "HOD differs",
+};
+const STAGE_WORD: Record<StageStatus, string> = { ok: "On track", warn: "Needs a look", fail: "Stopped", pending: "Not set up" };
+const SEV_WORD = { fail: "Fix now", warn: "Today", info: "For information" } as const;
+
+/** The automation steps a stage can start: same endpoints and permissions as the HR Assistant's action cards. */
+const ACTIONS: Record<string, { permission: string; path: string; body: (s: Stage) => object; confirm: (s: Stage) => string; done: string }> = {
+  pocket_sync_all: { permission: "MANAGE_EMPLOYEES", path: "/v1/staff/sync", body: () => ({}),
+    confirm: () => "Fetch the employee master and attendance from Pocket HRMS now. It takes up to a minute.", done: "Pocket HRMS sync finished." },
+  ho_daily_job: { permission: "UPLOAD_AND_SEND", path: "/v1/jobs/daily", body: () => ({ send_mode: "manual" }),
+    confirm: (s) => `Process yesterday for Head Office${s.api_mode ? " from Pocket HRMS" : " from the inbox"} and prepare the manager emails. `
+      + "The emails wait on Approve emails; nothing is sent now.", done: "Daily job finished. The emails are waiting for approval." },
+  ho_month_end: { permission: "UPLOAD_AND_SEND", path: "/v1/monthly", body: (s) => ({ month: s.month, send_mode: "manual" }),
+    confirm: (s) => `Prepare the Head Office month-end reports for ${s.month}. The emails wait for approval.`, done: "Month-end reports prepared." },
 };
 
 export function when(iso: string | null | undefined): string {
   return iso ? formatDateTime(iso) : "never";
 }
 
-/** A key number that opens the list of people behind it. */
+/** Counts a number up once when it first appears; static under reduced motion and in tests. */
+function useCountUp(value: number | null | undefined, decimals = 0): string {
+  const [shown, setShown] = useState<number | null>(null);
+  const target = value ?? null;
+  useEffect(() => {
+    if (target === null || typeof window.matchMedia !== "function" || prefersReducedMotion()) { setShown(target); return; }
+    let frame = 0;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 700);
+      setShown(target * (1 - Math.pow(1 - t, 3)));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
+  if (target === null) return "–";
+  return (shown ?? target).toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
 interface Delta { by: number | null; vs: string; goodWhen: "up" | "down"; unit?: string }
 
-/** "+2 vs 12-Nov" against the previous processed day; colour AND arrow AND words say whether it is better. */
 function DeltaMini({ d }: { d: Delta }) {
   if (d.by === null) return null;
   const dir = d.by === 0 ? "flat" : d.by > 0 ? "up" : "down";
@@ -57,34 +92,30 @@ function DeltaMini({ d }: { d: Delta }) {
   );
 }
 
-function Metric({ label, value, hint, tone, onOpen, delta }: { label: string; value: ReactNode; hint?: ReactNode; tone?: BadgeKind; onOpen?: () => void; delta?: Delta }) {
-  const body = (
-    <>
-      <span className="metric-label">{label}</span>
-      <span className={`metric-value${tone ? ` tone-${tone}` : ""}`}>{value ?? "—"}{delta && <DeltaMini d={delta} />}</span>
-      {hint && <span className="metric-hint">{hint}</span>}
-    </>
-  );
-  return onOpen ? <button type="button" className="metric metric-link" onClick={onOpen}>{body}</button> : <div className="metric">{body}</div>;
+function Spark({ values }: { values: (number | null | undefined)[] }) {
+  const v = values.map((x) => (typeof x === "number" ? x : null));
+  const nums = v.filter((x): x is number => x !== null);
+  if (nums.length < 2) return null;
+  const min = Math.min(...nums), max = Math.max(...nums), w = 80, h = 22;
+  const pts = v.map((x, i) => (x === null ? null : `${((i * w) / (v.length - 1)).toFixed(1)},${(h - 2 - ((x - min) / (max - min || 1)) * (h - 4)).toFixed(1)}`))
+    .filter(Boolean).join(" ");
+  return <svg className="kpi-spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true"><polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>;
 }
 
-/** Ranked counts; each row opens its people. */
-function BarList({ items, onOpen, empty = "No data" }: { items: Named[]; onOpen: (name: string) => void; empty?: string }) {
-  if (!items.length) return <p className="muted small">{empty}</p>;
-  const max = Math.max(...items.map((i) => i.count), 1);
-  return (
-    <ul className="barlist">
-      {items.map((i) => (
-        <li key={i.name}>
-          <button type="button" onClick={() => onOpen(i.name)}>
-            <span className="barlist-name">{i.name}</span>
-            <span className="barlist-track"><span style={{ width: `${(100 * i.count) / max}%` }} /></span>
-            <span className="barlist-count num">{i.count}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+function Kpi({ label, value, unit = "", decimals = 0, tone, delta, trend, hint, onOpen }: {
+  label: string; value: number | null | undefined; unit?: string; decimals?: number; tone?: BadgeKind; delta?: Delta;
+  trend?: (number | null | undefined)[]; hint?: ReactNode; onOpen?: () => void;
+}) {
+  const shown = useCountUp(value, decimals);
+  const body = (
+    <>
+      <span className="kpi-label">{label}</span>
+      <span className={`kpi-value${tone ? ` tone-${tone}` : ""}`}>{shown}{value !== null && value !== undefined ? unit : ""}</span>
+      <span className="kpi-foot">{delta && <DeltaMini d={delta} />}{trend && <Spark values={trend} />}</span>
+      {hint && <span className="kpi-hint">{hint}</span>}
+    </>
   );
+  return onOpen ? <button type="button" className="kpi kpi-link" onClick={onOpen}>{body}</button> : <div className="kpi">{body}</div>;
 }
 
 export function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => void }) {
@@ -101,7 +132,7 @@ export function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => vo
            { header: "Status", render: (r: PersonRow) => r.status ?? "—" }])];
   return (
     <div className="modal-scrim" role="presentation" onClick={onClose}>
-      <div className="modal drill" role="dialog" aria-modal="true" aria-label={drill.title} onClick={(e) => e.stopPropagation()}>
+      <div className="modal drill" role="dialog" aria-modal="true" aria-label={drill.title} onClick={(e) => e.stopPropagation()} data-lenis-prevent>
         <div className="modal-head">
           <div>
             <h2>{drill.title}</h2>
@@ -118,185 +149,318 @@ export function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => vo
   );
 }
 
-interface GroupRow { name: string; employees: number; tracked: number; attendance_pct: number | null; absent: number; missing_punch: number }
-
-export function CommandCentrePage() {
-  const { data, error, loading, reload } = useApi<Summary>("/v1/command-centre");
-  const navigate = useNavigate();
-  const [drill, setDrill] = useState<Drill | null>(null);
-  const open = (title: string, path: string) => setDrill({ title, path });
-
-  // One header for every state (loading, error, data), so the page does not re-mount its title when data arrives.
-  const header = (
-    <PageHeader title="Command Centre"
-      subtitle={<>Workforce Intelligence | Attendance Operations | HR Analytics{data ? ` · updated ${when(data.generated_at)}` : ""}</>}
-      actions={<button type="button" className="btn btn-ghost btn-small" onClick={reload} disabled={loading}>Refresh</button>} />
-  );
-  if (!data) return <div className="command-centre">{header}{error ? <ErrorNotice error={error} /> : <Loading lines={6} />}</div>;
-  const { workforce: w, attendance: a, punches: p, sales, sync } = data;
-  const sl = sales.latest;
-  const prev = a && a.trend.length > 1 ? a.trend[a.trend.length - 2] : null;
-  const cur = a && a.trend.length ? a.trend[a.trend.length - 1] : null;
-  const dl = (k: "attendance_pct" | "absent" | "late" | "missing_punch" | "present", goodWhen: "up" | "down", unit = ""): Delta | undefined =>
-    prev && cur && prev[k] !== undefined && cur[k] !== undefined && prev[k] !== null && cur[k] !== null
-      ? { by: Math.round(((cur[k] as number) - (prev[k] as number)) * 10) / 10, vs: fmtDate(prev.date), goodWhen, unit } : undefined;
-  const att = (status: string, flag?: string) => withQuery("/v1/command-centre/attendance", { date: a?.date, status, flag });
-  const wf = (params: Record<string, string>) => withQuery("/v1/command-centre/workforce", params);
-
+function ConfirmRun({ stage, onClose, onDone }: { stage: Stage; onClose: () => void; onDone: (msg: string) => void }) {
+  const spec = ACTIONS[stage.action ?? ""];
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(spec.path, spec.body(stage));
+      onDone(spec.done);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "The step did not finish. Please try again.");
+      setBusy(false);
+    }
+  };
   return (
-    <div className="command-centre">
-      {header}
-      {error && <ErrorNotice error={error} />}
-
-      <section aria-label="Module status" className="module-strip">
-        {data.modules.map((m) => (
-          <Link key={m.module} to={m.link} className={`module-tile status-${m.status}`}>
-            <span className="module-code">{m.module}</span>
-            <span className="module-name">{m.name}</span>
-            <Badge kind={MODULE_KIND[m.status]}>{MODULE_WORD[m.status]}</Badge>
-            <span className="module-detail">{m.detail}</span>
-          </Link>
-        ))}
-      </section>
-
-      <div className="metric-groups">
-        <section aria-labelledby="kf-wf" className="metric-group">
-          <h2 id="kf-wf" className="metric-group-title">Workforce <span className="muted small">Pocket HRMS{w.synced ? "" : " · not synchronised yet"}</span></h2>
-          <div className="metrics metrics-4">
-            <Metric label="Total employees" value={w.synced ? w.total : "—"} hint="Pocket HRMS master"
-              onOpen={w.synced ? () => open("All employees", wf({ state: "all" })) : undefined} />
-            <Metric label="Active" value={w.synced ? w.active : "—"} tone="ok" onOpen={w.synced ? () => open("Active employees", wf({ state: "active" })) : undefined} />
-            <Metric label="Inactive" value={w.synced ? w.inactive : "—"} onOpen={w.synced ? () => open("Inactive employees", wf({ state: "inactive" })) : undefined} />
-            <Metric label="Sales workforce" value={w.synced ? sales.sales_workforce_pocket : "—"} hint="Active, category Sales"
-              onOpen={w.synced ? () => open("Sales workforce", wf({ category: "Sales" })) : undefined} />
-          </div>
-        </section>
-        <section aria-labelledby="kf-att" className="metric-group">
-          <h2 id="kf-att" className="metric-group-title">Head Office attendance <span className="muted small">{a ? `${fmtDate(a.date)} · change vs previous processed day` : "no day processed yet"}</span></h2>
-          <div className="metrics metrics-6">
-            <Metric label="Attendance" value={a?.attendance_pct === null || a?.attendance_pct === undefined ? "—" : `${a.attendance_pct}%`}
-              delta={dl("attendance_pct", "up", " pts")} hint="Trend and projection" onOpen={a ? () => navigate("/analytics") : undefined} />
-            <Metric label="Present" value={a ? a.present + a.on_duty + a.wfh : "—"} tone="ok" delta={dl("present", "up")}
-              hint="incl. on duty / WFH" onOpen={a ? () => open("Present", att("PRESENT")) : undefined} />
-            <Metric label="Absent" value={a?.absent} tone={a?.absent ? "fail" : undefined} delta={dl("absent", "down")}
-              onOpen={a ? () => open("Absent", att("ABSENT")) : undefined} />
-            <Metric label="Half day" value={a?.half_day} onOpen={a ? () => open("Half day", att("HALF_DAY")) : undefined} />
-            <Metric label="Missing punch" value={a?.missing_punch} tone={a?.missing_punch ? "warn" : undefined} delta={dl("missing_punch", "down")}
-              onOpen={a ? () => open("Missing punch", att("MISSING_PUNCH")) : undefined} />
-            <Metric label="Late arrivals" value={a?.late} tone={a?.late ? "warn" : undefined} delta={dl("late", "down")} onOpen={a ? () => open("Late arrivals", att("", "LATE")) : undefined} />
-          </div>
-        </section>
-      </div>
-
-      <div className="cc-grid">
-        <section className="panel cc-attention" aria-labelledby="att-h">
-          <div className="panel-head"><h2 id="att-h">HR attention required</h2><span className="muted small">{data.attention.length} item(s)</span></div>
-          {data.attention.length === 0 ? <p className="muted">Nothing needs attention in the processed data.</p> : (
-            <ul className="attention-list">
-              {data.attention.map((i) => (
-                <li key={i.key} className={`sev-${i.severity}`}>
-                  <span className="att-count num">{i.count}</span>
-                  <span className="att-body">
-                    <strong>{i.title}</strong>
-                    <span className="att-why">{i.rule}</span>
-                    <span className="att-src">{i.source}{i.date ? ` · ${fmtDate(i.date)}` : ""}</span>
-                  </span>
-                  {i.key.startsWith("conflict_")
-                    ? <button type="button" className="btn btn-ghost btn-small"
-                        onClick={() => open(i.title, withQuery("/v1/command-centre/conflicts", { kind: i.key.slice(9).toUpperCase() }))}>View</button>
-                    : <Link className="btn btn-ghost btn-small" to={i.link}>Open</Link>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="panel" aria-labelledby="dh-h">
-          <div className="panel-head"><h2 id="dh-h">Data health</h2><Link to="/sync-centre" className="small">Sync centre</Link></div>
-          <dl className="facts">
-            {Object.entries(sync.apis).map(([k, api]) => (
-              <div key={k}><dt>{api.label}</dt><dd><Badge kind={api.status === "SUCCESS" ? "ok" : api.status === "FAILED" ? "fail" : "warn"}>
-                {api.status.replace(/_/g, " ").toLowerCase()}</Badge> last OK {when(api.last_success?.finished_at)}, next {when(api.next_due)}</dd></div>
-            ))}
-            <div><dt>Employee records</dt><dd>{w.total} synchronised{w.missing_from_pocket ? `, ${w.missing_from_pocket} no longer returned` : ""}</dd></div>
-            <div><dt>Punch records</dt><dd>{p ? `${p.records} on ${fmtDate(p.date)} (${p.unmatched} unmatched)` : "none yet"}</dd></div>
-            <div><dt>Bizom reports</dt><dd>{sl ? sl.files.map((f) => (
-              <Badge key={f.report_id} kind={f.uploaded ? "ok" : "fail"}>{f.report_id} {f.uploaded ? "uploaded" : "missing"}</Badge>)) : "no day uploaded"}</dd></div>
-            <div><dt>Data checks</dt><dd>{data.data_health.conflicts_total
-              ? Object.entries(data.data_health.conflicts).map(([kind, n]) => (
-                  <button key={kind} type="button" className="chip" onClick={() => open(CONFLICT_LABEL[kind] ?? kind, withQuery("/v1/command-centre/conflicts", { kind }))}>
-                    {CONFLICT_LABEL[kind] ?? kind}: {n}</button>))
-              : "no conflicts between Pocket HRMS and the local masters"}</dd></div>
-          </dl>
-        </section>
-      </div>
-
-      <div className="cc-grid three">
-        <section className="panel" aria-labelledby="dept-h">
-          <div className="panel-head"><h2 id="dept-h">Workforce by department</h2><span className="muted small">active</span></div>
-          <BarList items={w.by_department} onOpen={(n) => open(`Department: ${n}`, wf({ department: n }))} empty="Not synchronised yet" />
-        </section>
-        <section className="panel" aria-labelledby="loc-h">
-          <div className="panel-head"><h2 id="loc-h">Workforce by location</h2><span className="muted small">active</span></div>
-          <BarList items={w.by_location} onOpen={(n) => open(`Location: ${n}`, wf({ location: n }))} empty="Not synchronised yet" />
-        </section>
-        <section className="panel" aria-labelledby="hodw-h">
-          <div className="panel-head"><h2 id="hodw-h">Workforce by HOD</h2><span className="muted small">active</span></div>
-          <BarList items={w.by_hod} onOpen={(n) => open(`HOD: ${n}`, wf({ hod: n }))} empty="Not synchronised yet" />
-        </section>
-      </div>
-
-      <div className="cc-grid">
-        <section className="panel" aria-labelledby="hoda-h">
-          <div className="panel-head"><h2 id="hoda-h">HOD-wise attendance</h2>{a && <span className="muted small">{fmtDate(a.date)} · lowest first</span>}</div>
-          {!a ? <Notice>No Head Office day processed yet.</Notice> : (
-            <DataTable rows={a.by_hod} rowKey={(r) => r.name} pageSize={10}
-              columns={[{ header: "HOD", render: (r) => <button type="button" className="link-btn" onClick={() => open(`${r.name}: absent`, withQuery("/v1/command-centre/attendance", { date: a.date, status: "ABSENT", hod: r.name }))}>{r.name}</button>, value: (r) => r.name },
-                        { header: "Employees", render: (r) => r.employees, value: (r) => r.employees },
-                        { header: "Attendance %", render: (r) => r.attendance_pct === null ? "—" : `${r.attendance_pct}%`, value: (r) => r.attendance_pct ?? -1 }]} />
-          )}
-        </section>
-        <section className="panel" aria-labelledby="trend-h">
-          <div className="panel-head"><h2 id="trend-h">Attendance trend</h2><span className="muted small">Head Office, last processed days</span></div>
-          {a && a.trend.length > 1
-            ? <LineChart title="Attendance %" labels={a.trend.map((t) => fmtDate(t.date))} values={a.trend.map((t) => t.attendance_pct)} unit="%" />
-            : <p className="muted small">A trend appears after two processed days.</p>}
-          {sl && <p className="small">Sales {fmtDate(sl.date)}: {sl.present} present, {sl.absent} absent, {sl.needs_checking} need checking
-            {sl.attendance_pct !== null ? ` · ${sl.attendance_pct}%` : ""} · <Link to="/sales">Sales attendance</Link></p>}
-        </section>
-      </div>
-
-      {a && (
-        <div className="cc-grid">
-          <GroupPanel id="loc-h" title="Location-wise attendance" date={a.date} rows={a.by_location ?? []} source={a.location_source}
-            label="Location" empty="Locations come from the Pocket HRMS employee master - not synchronised yet."
-            onOpen={(n) => open(`Location: ${n}`, withQuery("/v1/command-centre/attendance", { date: a.date, location: n }))} />
-          <GroupPanel id="mgr-h" title="Reporting-manager summary" date={a.date} rows={a.by_manager ?? []} source={a.manager_source}
-            label="Reporting manager" empty="No reporting managers in the routing master."
-            onOpen={(n) => open(`Reporting manager: ${n}`, withQuery("/v1/command-centre/attendance", { date: a.date, manager: n }))} />
+    <div className="modal-scrim" role="presentation" onClick={busy ? undefined : onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="cc-run-h" onClick={(e) => e.stopPropagation()}>
+        <h3 id="cc-run-h">{stage.action_label}?</h3>
+        <p className="modal-body">{spec.confirm(stage)}</p>
+        {error && <Notice kind="fail">{error}</Notice>}
+        <div className="cc-dialog-actions">
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Not now</button>
+          <button type="button" className="btn cc-go" onClick={go} disabled={busy}>{busy ? "Working..." : stage.action_label}</button>
         </div>
-      )}
-
-      {drill && <DrillPanel drill={drill} onClose={() => setDrill(null)} />}
+      </div>
     </div>
   );
 }
 
-function GroupPanel({ id, title, date, rows, source, label, empty, onOpen }: {
-  id: string; title: string; date: string; rows: GroupRow[]; source?: string | null; label: string; empty: string; onOpen: (name: string) => void;
-}) {
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
+
+type Tab = "hod" | "location" | "manager" | "department" | "category";
+const TABS: [Tab, string][] = [["hod", "HOD"], ["location", "Location"], ["manager", "Reporting manager"], ["department", "Department"], ["category", "Category"]];
+
+export function CommandCentrePage() {
+  const [day, setDay] = useState("");
+  const { data, error, loading, reload } = useApi<Summary>(withQuery("/v1/command-centre", { date: day }));
+  const { me, hasPermission } = useAuth();
+  const navigate = useNavigate();
+  const [drill, setDrill] = useState<Drill | null>(null);
+  const [running, setRunning] = useState<Stage | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("hod");
+  const [showInfo, setShowInfo] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useScrollMotion(root, !!data);
+  const open = (title: string, path: string) => setDrill({ title, path });
+
+  const a = data?.attendance ?? null;
+  const sl = data?.sales.latest ?? null;
+  const cells: HiveCell[] = useMemo(() => {
+    if (!a) return [];
+    const loc = (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS");
+    return loc.length > 1
+      ? loc.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }))
+      : a.by_hod.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }));
+  }, [a]);
+  const hiveByLocation = !!a && (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS").length > 1;
+
+  if (!data) {
+    return (
+      <div className="command-centre cc2" ref={root}>
+        <h1 className="sr-only">Command Centre</h1>
+        {error ? <ErrorNotice error={error} /> : <Loading lines={6} />}
+      </div>
+    );
+  }
+
+  const stages = data.pipeline ?? [];
+  const blocking = stages.filter((s) => s.status === "fail").length;
+  const looking = stages.filter((s) => s.status === "warn").length;
+  const headline = blocking ? `${blocking} step${blocking > 1 ? "s" : ""} of the morning run ${blocking > 1 ? "have" : "has"} stopped.`
+    : looking ? `${looking} thing${looking > 1 ? "s" : ""} need${looking > 1 ? "" : "s"} a look today.` : "Everything is on track.";
+  const emails = stages.find((s) => s.key === "emails")?.count ?? 0;
+
+  const prev = a && a.trend.length > 1 ? a.trend[a.trend.length - 2] : null;
+  const cur = a && a.trend.length ? a.trend[a.trend.length - 1] : null;
+  const dl = (k: "attendance_pct" | "absent" | "late" | "missing_punch" | "present", goodWhen: "up" | "down", unit = ""): Delta | undefined =>
+    prev && cur && typeof prev[k] === "number" && typeof cur[k] === "number"
+      ? { by: Math.round(((cur[k] as number) - (prev[k] as number)) * 10) / 10, vs: fmtDate(prev.date), goodWhen, unit } : undefined;
+  const st = data.sales.trend ?? [];
+  const sp = st.length > 1 ? st[st.length - 2] : null, sc = st.length ? st[st.length - 1] : null;
+  const sdl = (k: "attendance_pct" | "absent" | "present", goodWhen: "up" | "down", unit = ""): Delta | undefined =>
+    sp && sc && typeof sp[k] === "number" && typeof sc[k] === "number"
+      ? { by: Math.round(((sc[k] as number) - (sp[k] as number)) * 10) / 10, vs: fmtDate(sp.date), goodWhen, unit } : undefined;
+  const att = (status: string, flag?: string, extra: Record<string, string> = {}) =>
+    withQuery("/v1/command-centre/attendance", { date: a?.date, status, flag, ...extra });
+  const wf = (params: Record<string, string>) => withQuery("/v1/command-centre/workforce", params);
+  const groups = { fail: data.attention.filter((i) => i.severity === "fail"), warn: data.attention.filter((i) => i.severity === "warn"),
+                   info: data.attention.filter((i) => i.severity === "info") };
+  const drillFor = (i: Attention): (() => void) | null => {
+    if (i.key.startsWith("conflict_")) return () => open(i.title, withQuery("/v1/command-centre/conflicts", { kind: i.key.slice(9).toUpperCase() }));
+    if (!a) return null;
+    const m: Record<string, [string, string?]> = { m1_absent: ["ABSENT"], m1_missing_punch: ["MISSING_PUNCH"], m1_late: ["", "LATE"] };
+    const hit = m[i.key];
+    return hit ? () => open(i.title, att(hit[0], hit[1])) : null;
+  };
+
   return (
-    <section className="panel" aria-labelledby={id}>
-      <div className="panel-head"><h2 id={id}>{title}</h2><span className="muted small">{fmtDate(date)} · lowest first{source ? ` · ${source}` : ""}</span></div>
-      {rows.length === 0 ? <p className="muted small">{empty}</p> : (
-        <DataTable rows={rows} rowKey={(r) => r.name} pageSize={8} columns={[
-          { header: label, render: (r) => <button type="button" className="link-btn" onClick={() => onOpen(r.name)}>{r.name}</button>, value: (r) => r.name },
-          { header: "Employees", render: (r) => r.employees, value: (r) => r.employees },
-          { header: "Attendance %", render: (r) => (r.attendance_pct === null ? "—" : `${r.attendance_pct}%`), value: (r) => r.attendance_pct ?? -1 },
-          { header: "Absent", render: (r) => r.absent, value: (r) => r.absent },
-          { header: "Missing punch", render: (r) => r.missing_punch, value: (r) => r.missing_punch },
-        ]} />
-      )}
-    </section>
+    <div className="command-centre cc2" ref={root}>
+      {/* the same heading element in every state (loading, error, data), so it is not re-mounted when data arrives */}
+      <h1 className="sr-only">Command Centre</h1>
+      <section className="cc-today" aria-label="Today">
+        <div className="cc-today-text">
+          <p className="cc-title" aria-hidden="true">Command Centre</p>
+          <p className="cc-when">{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "2-digit", month: "short", year: "numeric" })}
+            {" · "}updated {when(data.generated_at)}</p>
+          <p className="cc-headline">{greeting()}{me ? `, ${me.display_name.split(" ")[0]}` : ""}. {headline}</p>
+          <dl className="cc-today-facts">
+            <div><dt>Head Office</dt><dd>{a?.attendance_pct === null || !a ? "–" : `${a.attendance_pct}%`}<span>{a ? fmtDate(a.date) : "no day yet"}</span></dd></div>
+            <div><dt>Field Sales</dt><dd>{sl?.attendance_pct === null || !sl ? "–" : `${sl.attendance_pct}%`}<span>{sl ? fmtDate(sl.date) : "no day yet"}</span></dd></div>
+            <div><dt>Emails waiting</dt><dd>{emails}<span>for approval</span></dd></div>
+          </dl>
+          <div className="cc-today-tools">
+            <label>
+              <span>Day</span>
+              <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Day to show">
+                <option value="">Latest processed day</option>
+                {(data.days?.ho ?? []).map((d) => <option key={d} value={d}>{fmtDate(d)}</option>)}
+              </select>
+            </label>
+            <button type="button" className="btn cc-ghost-dark btn-small" onClick={reload} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
+          </div>
+        </div>
+        <div className="cc-hive">
+          <Hive cells={cells} label={`Attendance by ${hiveByLocation ? "location" : "HOD"}, ${a ? fmtDate(a.date) : ""}: taller and greener is better`}
+            onPick={(n) => open(`${hiveByLocation ? "Location" : "HOD"}: ${n}`, att("", undefined, hiveByLocation ? { location: n } : { hod: n }))} />
+          <p className="cc-hive-key"><span className="k-ok" /> 90% and above <span className="k-warn" /> 75 to 90% <span className="k-fail" /> below 75%
+            <em>{hiveByLocation ? "Each cell is a location" : "Each cell is an HOD"}; click one to see its people.</em></p>
+        </div>
+      </section>
+
+      {flash && <div className="cc-flash" role="status"><span>{flash}</span><button type="button" className="link-btn" onClick={() => setFlash(null)}>Dismiss</button></div>}
+      {error && <ErrorNotice error={error} />}
+
+      <section className="cc-reveal cc-pipe" aria-labelledby="pipe-h">
+        <h2 id="pipe-h" className="cc-h2">Morning run</h2>
+        <ol className="cc-stages">
+          {stages.map((s) => {
+            const spec = s.action ? ACTIONS[s.action] : undefined;
+            const can = !!spec && hasPermission(spec.permission);
+            return (
+              <li key={s.key} className={`cc-stage st-${s.status}`}>
+                <span className="cc-stage-state">{STAGE_WORD[s.status]}</span>
+                <strong>{s.name}</strong>
+                <p>{s.detail}</p>
+                {s.at && <span className="cc-stage-at">Last {when(s.at)}</span>}
+                <span className="cc-stage-do">
+                  {can && (s.status === "fail" || s.status === "warn") && <button type="button" className="btn btn-small cc-go" onClick={() => setRunning(s)}>{s.action_label}</button>}
+                  {!(can && (s.status === "fail" || s.status === "warn")) && <Link className="btn btn-ghost btn-small" to={s.link}>{spec ? "Open" : s.action_label}</Link>}
+                  {s.key === "ho_job" && s.api_mode === false && s.status === "fail" && <Link className="small" to="/api-mode">Switch on API mode</Link>}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <section className="cc-reveal panel cc-inbox" aria-labelledby="inbox-h">
+        <div className="panel-head"><h2 id="inbox-h">Action inbox</h2><span className="muted small">{data.attention.length} item(s) · most urgent first</span></div>
+        {data.attention.length === 0 ? <p className="muted">Nothing needs attention in the processed data.</p> : (
+          (["fail", "warn", "info"] as const).map((sev) => groups[sev].length > 0 && (sev !== "info" || showInfo || (!groups.fail.length && !groups.warn.length)) && (
+            <div key={sev} className="cc-inbox-group">
+              <h3 className={`sev-h sev-${sev}`}>{SEV_WORD[sev]} <span>{groups[sev].length}</span></h3>
+              <ul className="attention-list">
+                {groups[sev].map((i) => {
+                  const see = drillFor(i);
+                  return (
+                    <li key={i.key} className={`sev-${i.severity}`}>
+                      <span className="att-count num">{i.count}</span>
+                      <span className="att-body">
+                        <strong>{i.title}</strong>
+                        <span className="att-why">{i.rule}</span>
+                        <span className="att-src">{i.source}{i.date ? ` · ${fmtDate(i.date)}` : ""}</span>
+                      </span>
+                      <span className="cc-inbox-do">
+                        {see && <button type="button" className="btn btn-ghost btn-small" onClick={see}>See people</button>}
+                        {!i.key.startsWith("conflict_") && <Link className="btn btn-ghost btn-small" to={i.link}>Open</Link>}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))
+        )}
+        {groups.info.length > 0 && (groups.fail.length > 0 || groups.warn.length > 0) && (
+          <button type="button" className="link-btn small" onClick={() => setShowInfo((v) => !v)} aria-expanded={showInfo}>
+            {showInfo ? "Hide" : "Show"} {groups.info.length} item(s) for information</button>
+        )}
+      </section>
+
+      <div className="cc-reveal cc-sides">
+        <section className="panel" aria-labelledby="ho-h">
+          <div className="panel-head"><h2 id="ho-h">Head Office and Plant</h2><span className="muted small">{a ? `${fmtDate(a.date)} · vs previous day` : "no day processed yet"}</span></div>
+          {!a ? <Notice>No Head Office day processed yet.</Notice> : (
+            <div className="kpis">
+              <Kpi label="Attendance" value={a.attendance_pct} unit="%" decimals={1} delta={dl("attendance_pct", "up", " pts")}
+                trend={a.trend.map((t) => t.attendance_pct)} hint="Opens analytics and forecast" onOpen={() => navigate("/analytics")} />
+              <Kpi label="Present" value={a.present + a.on_duty + a.wfh} tone="ok" delta={dl("present", "up")} hint="incl. on duty and WFH"
+                onOpen={() => open("Present", att("PRESENT"))} />
+              <Kpi label="Absent" value={a.absent} tone={a.absent ? "fail" : undefined} delta={dl("absent", "down")} trend={a.trend.map((t) => t.absent)}
+                onOpen={() => open("Absent", att("ABSENT"))} />
+              <Kpi label="Missing punch" value={a.missing_punch} tone={a.missing_punch ? "warn" : undefined} delta={dl("missing_punch", "down")}
+                onOpen={() => open("Missing punch", att("MISSING_PUNCH"))} />
+              <Kpi label="Late" value={a.late} tone={a.late ? "warn" : undefined} delta={dl("late", "down")} onOpen={() => open("Late arrivals", att("", "LATE"))} />
+              <Kpi label="Half day / leave" value={a.half_day + a.leave} onOpen={() => open("Half day", att("HALF_DAY"))} />
+            </div>
+          )}
+        </section>
+        <section className="panel" aria-labelledby="fs-h">
+          <div className="panel-head"><h2 id="fs-h">Field Sales</h2><span className="muted small">{sl ? `${fmtDate(sl.date)} · Bizom` : "no Bizom day yet"}</span></div>
+          {!sl ? <Notice>No Bizom day uploaded yet. <Link to="/sales/upload">Upload Bizom files</Link></Notice> : (
+            <div className="kpis">
+              <Kpi label="Attendance" value={sl.attendance_pct} unit="%" decimals={1} delta={sdl("attendance_pct", "up", " pts")}
+                trend={st.map((t) => t.attendance_pct)} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+              <Kpi label="Present" value={sl.present} tone="ok" delta={sdl("present", "up")} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+              <Kpi label="Absent" value={sl.absent} tone={sl.absent ? "fail" : undefined} delta={sdl("absent", "down")} trend={st.map((t) => t.absent)}
+                onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+              <Kpi label="Needs checking" value={sl.needs_checking} tone={sl.needs_checking ? "warn" : undefined} onOpen={() => navigate("/sales/cases")} />
+              <Kpi label="Sales workforce" value={data.sales.sales_workforce_pocket} hint="Active in Pocket HRMS"
+                onOpen={() => open("Sales workforce", wf({ category: "Sales" }))} />
+              <Kpi label="Bizom reports" value={3 - sl.missing_reports.length} unit=" of 3" tone={sl.complete ? "ok" : "fail"}
+                hint={sl.complete ? "complete" : `missing ${sl.missing_reports.join(", ")}`} onOpen={() => navigate("/sales/upload")} />
+            </div>
+          )}
+        </section>
+      </div>
+
+      <section className="cc-reveal panel" aria-labelledby="bd-h">
+        <div className="panel-head cc-bd-head">
+          <h2 id="bd-h">Breakdown</h2>
+          <div className="cc-tabs" role="tablist" aria-label="Break down by">
+            {TABS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+          </div>
+        </div>
+        <Breakdown tab={tab} data={data} open={open} att={att} wf={wf} />
+      </section>
+
+      <div className="cc-reveal cc-sides">
+        <section className="panel" aria-labelledby="tr1-h">
+          <div className="panel-head"><h2 id="tr1-h">Head Office trend</h2><span className="muted small">last processed days</span></div>
+          {a && a.trend.length > 1 ? <LineChart title="Head Office attendance %" labels={a.trend.map((t) => fmtDate(t.date))} values={a.trend.map((t) => t.attendance_pct)} unit="%" />
+            : <p className="muted small">A trend appears after two processed days.</p>}
+        </section>
+        <section className="panel" aria-labelledby="tr2-h">
+          <div className="panel-head"><h2 id="tr2-h">Field Sales trend</h2><span className="muted small">last Bizom days</span></div>
+          {st.length > 1 ? <LineChart title="Field Sales attendance %" labels={st.map((t) => fmtDate(t.date))} values={st.map((t) => t.attendance_pct)} unit="%" color="#b07d00" />
+            : <p className="muted small">A trend appears after two Bizom days.</p>}
+        </section>
+      </div>
+
+      {drill && <DrillPanel drill={drill} onClose={() => setDrill(null)} />}
+      {running && <ConfirmRun stage={running} onClose={() => setRunning(null)} onDone={(m) => { setRunning(null); setFlash(m); reload(); }} />}
+    </div>
+  );
+}
+
+function Breakdown({ tab, data, open, att, wf }: {
+  tab: Tab; data: Summary; open: (t: string, p: string) => void;
+  att: (status: string, flag?: string, extra?: Record<string, string>) => string; wf: (p: Record<string, string>) => string;
+}) {
+  const a = data.attendance;
+  if (tab === "department" || tab === "category") {
+    const items = tab === "department" ? data.workforce.by_department : data.workforce.by_category;
+    const label = tab === "department" ? "Department" : "Category";
+    if (!items.length) return <p className="muted small">The Pocket HRMS employee master is not synchronised yet.</p>;
+    const max = Math.max(...items.map((i) => i.count), 1);
+    return (
+      <>
+        <p className="muted small">Active headcount from the Pocket HRMS employee master.</p>
+        <ul className="barlist">
+          {items.map((i) => (
+            <li key={i.name}><button type="button" onClick={() => open(`${label}: ${i.name}`, wf({ [tab]: i.name }))}>
+              <span className="barlist-name">{i.name}</span>
+              <span className="barlist-track"><span style={{ width: `${(100 * i.count) / max}%` }} /></span>
+              <span className="barlist-count num">{i.count}</span>
+            </button></li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+  if (!a) return <Notice>No Head Office day processed yet.</Notice>;
+  const rows: GroupRow[] = tab === "hod"
+    ? a.by_hod.map((h) => ({ name: h.name, employees: h.employees, tracked: h.employees, attendance_pct: h.attendance_pct, absent: -1, missing_punch: -1 }))
+    : tab === "location" ? a.by_location ?? [] : a.by_manager ?? [];
+  const key = tab === "hod" ? "hod" : tab === "location" ? "location" : "manager";
+  const label = tab === "hod" ? "HOD" : tab === "location" ? "Location" : "Reporting manager";
+  if (!rows.length) {
+    return <p className="muted small">{tab === "location" ? "Locations come from the Pocket HRMS employee master: not synchronised yet."
+      : "No reporting managers yet: Pocket HRMS returns none, and the routing master has none for this day."}</p>;
+  }
+  const cols: Column<GroupRow>[] = [
+    { header: label, render: (r) => <button type="button" className="link-btn" onClick={() => open(`${label}: ${r.name}`, att("", undefined, { [key]: r.name }))}>{r.name}</button>, value: (r) => r.name },
+    { header: "Employees", render: (r) => r.employees, value: (r) => r.employees },
+    { header: "Attendance", render: (r) => <span className="cc-pct"><span className="cc-pct-bar"><span style={{ width: `${r.attendance_pct ?? 0}%` }}
+      className={r.attendance_pct === null ? "" : r.attendance_pct >= 90 ? "ok" : r.attendance_pct >= 75 ? "warn" : "fail"} /></span>
+      {r.attendance_pct === null ? "—" : `${r.attendance_pct}%`}</span>, value: (r) => r.attendance_pct ?? -1 },
+  ];
+  if (tab !== "hod") {
+    cols.push({ header: "Absent", render: (r) => r.absent, value: (r) => r.absent },
+              { header: "Missing punch", render: (r) => r.missing_punch, value: (r) => r.missing_punch });
+  }
+  return (
+    <>
+      <p className="muted small">{fmtDate(a.date)} · lowest attendance first · click a name to see the people</p>
+      <DataTable rows={rows} rowKey={(r) => r.name} pageSize={10} columns={cols} search={rows.length > 10} />
+    </>
   );
 }

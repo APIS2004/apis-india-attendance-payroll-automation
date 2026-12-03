@@ -61,15 +61,17 @@ def workforce_summary(s: Session) -> dict:
             "by_status": _top(Counter(e.emp_status for e in rows), 20)}
 
 
-def m1_attendance(s: Session) -> dict | None:
-    up = s.scalar(select(DayUpload).where(DayUpload.is_current.is_(True)).order_by(DayUpload.report_date.desc()))
+def m1_attendance(s: Session, day: date | None = None) -> dict | None:
+    """The latest processed Head Office day, or the latest on or before `day` (the Command Centre's day picker)."""
+    cur = [DayUpload.is_current.is_(True)] + ([DayUpload.report_date <= day] if day else [])
+    up = s.scalar(select(DayUpload).where(*cur).order_by(DayUpload.report_date.desc()))
     if up is None:
         return None
     ins = json.loads(up.insights)
     sm = ins["scopes"]["ALL"]["summary"]
     c = sm["counts"]
     trend = []
-    for d in s.scalars(select(DayUpload).where(DayUpload.is_current.is_(True)).order_by(DayUpload.report_date.desc()).limit(TREND_DAYS)):
+    for d in s.scalars(select(DayUpload).where(*cur).order_by(DayUpload.report_date.desc()).limit(TREND_DAYS)):
         t = json.loads(d.insights)["scopes"]["ALL"]["summary"]
         c2 = t["counts"]
         trend.append({"date": d.report_date.isoformat(), "attendance_pct": t["attendance_pct"], "absent": c2.get("ABSENT", 0),
@@ -138,12 +140,20 @@ def punch_summary(s: Session) -> dict | None:
             "no_punch": states.get("NO_PUNCH", 0), "unmatched": unmatched}
 
 
-def sales_summary(s: Session) -> dict:
+def sales_summary(s: Session, day: date | None = None) -> dict:
     workforce_n = sum(1 for p in workforce.people(s, category="Sales") if p.is_active)
-    up = s.scalar(select(SalesDayUpload).where(SalesDayUpload.is_current.is_(True)).order_by(SalesDayUpload.report_date.desc()))
-    out: dict = {"source": SALES_SOURCE, "sales_workforce_pocket": workforce_n, "latest": None}
+    cur = [SalesDayUpload.is_current.is_(True)] + ([SalesDayUpload.report_date <= day] if day else [])
+    ups = list(s.scalars(select(SalesDayUpload).where(*cur).order_by(SalesDayUpload.report_date.desc()).limit(TREND_DAYS)))
+    up = ups[0] if ups else None
+    out: dict = {"source": SALES_SOURCE, "sales_workforce_pocket": workforce_n, "latest": None, "trend": []}
     if up is None:
         return out
+    for d in reversed(ups):
+        t = json.loads(d.summary)
+        tc = t.get("counts", {})
+        out["trend"].append({"date": d.report_date.isoformat(), "attendance_pct": t.get("attendance_pct"),
+                             "present": tc.get("PRESENT", 0) + tc.get("LATE", 0), "absent": tc.get("ABSENT", 0),
+                             "needs_checking": t.get("people_flagged", 0)})
     sm = json.loads(up.summary)
     c = sm.get("counts", {})
     files = [{"report_id": rid, "name": label, "uploaded": bool(getattr(up, col))} for rid, col, label in BIZOM_REPORTS]
@@ -317,17 +327,133 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
     return sorted(items, key=lambda i: (order[i["severity"]], -i["count"]))
 
 
-def summary(s: Session, token_configured: bool) -> dict:
-    m1 = m1_attendance(s)
+STALE_SYNC_HOURS = 2           # the sync runs every 15 minutes; older than this means the scheduled task is behind
+DEAD_SYNC_HOURS = 24           # older than this: the scheduled task is not running at all
+
+
+def _age_hours(iso: str | None, now: datetime) -> float | None:
+    return (now - datetime.fromisoformat(iso)).total_seconds() / 3600 if iso else None
+
+
+def pipeline(s: Session, m1: dict | None, sales: dict, sync: dict, today: date) -> list[dict]:
+    """The morning run, stage by stage: what happened last, whether it is OK, and the one step that moves it on.
+    `action` names an entry of ai/portal.ACTIONS (same endpoint, same permission); `link` is the page that finishes it."""
+    from daily import apimode
+    from daily import mail as m1_mail
+    from database.models.daily import MonthlySummary
+    from sales import mail as m2_mail
+
+    now = now_utc()
+    stages: list[dict] = []
+
+    # 1. Pocket HRMS sync (employee master, attendance, day status): judged by the oldest of the three
+    apis = sync["apis"]
+    core = [apis[k] for k in ("employees", "attendance", "day_status") if k in apis]
+    oks = [a["last_success"]["finished_at"] for a in core if a["last_success"] and a["last_success"]["finished_at"]]
+    last_ok = min(oks) if oks and len(oks) == len(core) else None
+    age = _age_hours(last_ok, now)
+    failed = [a["label"] for a in core if a["status"] == "FAILED"]
+    if not sync["token_configured"]:
+        st, detail = "pending", "Pocket HRMS token is not set on the server"
+    elif failed:
+        st, detail = "fail", "Last run failed: " + ", ".join(failed)
+    elif age is None:
+        st, detail = "warn", "Not synchronised yet"
+    elif age > DEAD_SYNC_HOURS:
+        st, detail = "fail", f"No sync for {int(age // 24)} day(s): the scheduled sync is not running"
+    elif age > STALE_SYNC_HOURS:
+        st, detail = "warn", f"Last sync {int(age)} hours ago (it should run every {SYNC_EVERY_MINUTES} min)"
+    else:
+        st, detail = "ok", "Up to date"
+    stages.append({"key": "sync", "name": "Pocket HRMS sync", "status": st, "detail": detail, "at": last_ok,
+                   "action": "pocket_sync_all", "action_label": "Sync now", "link": "/sync-centre"})
+
+    # 2. Head Office daily job
+    job = s.scalar(select(JobRun).where(JobRun.job == "DAILY").order_by(JobRun.id.desc()))
+    api_on = apimode.is_on(s)
+    if job is None:
+        st, detail = "warn", "Not run yet"
+    elif job.status == "FAILED":
+        st, detail = "fail", (job.error or "Failed")[:240]
+        if not api_on and "inbox" in (job.error or "").lower():
+            detail = (f"{job.target}: no Attendance Summary file in the inbox. Switch on API mode and the job reads "
+                      "Pocket HRMS instead of waiting for a file.")
+    else:
+        st, detail = ("ok" if job.status == "SUCCESS" else "warn"), f"{job.target}: {job.status.lower()}"
+    stages.append({"key": "ho_job", "name": "Head Office daily job", "status": st, "detail": detail,
+                   "at": _iso(job.started_at) if job else None, "api_mode": api_on,
+                   "action": "ho_daily_job", "action_label": "Run daily job", "link": "/automation" if api_on else "/api-mode"})
+
+    # 3. Manager emails waiting for approval (both sides, every day; month-end mails are counted on their own pages)
+    def waiting(model, pending) -> tuple[int, date | None]:
+        rows = list(s.execute(select(model.report_date, func.count()).where(model.status.in_(pending),
+                                                                            ~model.recipient_key.like("MONTHLY:%"))
+                              .group_by(model.report_date)))
+        return sum(n for _, n in rows), min((d for d, _ in rows), default=None)
+    ho_n, ho_oldest = waiting(MailItem, (m1_mail.PENDING, m1_mail.TEST_SENT))
+    fs_n, fs_oldest = waiting(SalesMailItem, (m2_mail.PENDING, m2_mail.TEST_SENT))
+    total = ho_n + fs_n
+    oldest = min((d for d in (ho_oldest, fs_oldest) if d), default=None)
+    stages.append({"key": "emails", "name": "Manager emails", "status": "warn" if total else "ok",
+                   "detail": (f"{total} waiting for approval (Head Office {ho_n}, Field Sales {fs_n})"
+                              + (f", oldest {oldest:%d-%b-%Y}" if oldest else "")) if total else "Nothing waiting",
+                   "count": total, "ho": ho_n, "fs": fs_n, "oldest": _iso(oldest), "at": None,
+                   "action": None, "action_label": "Review emails", "link": "/sales/mail" if fs_n and not ho_n else "/mail"})
+
+    # 4. Field Sales (Bizom files: no API, uploaded by HR)
+    sl = sales.get("latest")
+    if sl is None:
+        st, detail = "warn", "No Bizom day uploaded yet"
+    else:
+        lag = (today - date.fromisoformat(sl["date"])).days
+        if not sl["complete"]:
+            st, detail = "fail", f"{sl['date']}: missing report(s) " + ", ".join(sl["missing_reports"])
+        elif lag > 2:
+            st, detail = "warn", f"Latest Bizom day is {lag} days old"
+        else:
+            st, detail = "ok", "All three Bizom reports are in"
+    stages.append({"key": "sales", "name": "Field Sales (Bizom)", "status": st, "detail": detail,
+                   "at": None, "day": sl["date"] if sl else None, "action": None, "action_label": "Upload Bizom files",
+                   "link": "/sales/upload"})
+
+    # 5. Head Office month-end for the previous month
+    prev = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    ms = s.scalar(select(MonthlySummary).where(MonthlySummary.month == prev))
+    if ms is not None:
+        st, detail = "ok", f"{prev}: {ms.status.lower()}"
+    elif today.day <= 3:
+        st, detail = "pending", f"{prev}: prepared in the first days of the month"
+    else:
+        st, detail = "warn", f"{prev}: month-end reports not prepared yet"
+    stages.append({"key": "month", "name": "Month-end", "status": st, "detail": detail, "month": prev, "at": None,
+                   "action": None if ms else "ho_month_end", "action_label": "Prepare month-end", "link": "/automation"})
+    return stages
+
+
+def available_days(s: Session, limit: int = 62) -> dict:
+    """Processed days for the day picker, newest first."""
+    ho = [d.isoformat() for (d,) in s.execute(select(DayUpload.report_date).where(DayUpload.is_current.is_(True))
+                                               .order_by(DayUpload.report_date.desc()).limit(limit))]
+    fs = [d.isoformat() for (d,) in s.execute(select(SalesDayUpload.report_date).where(SalesDayUpload.is_current.is_(True))
+                                               .order_by(SalesDayUpload.report_date.desc()).limit(limit))]
+    return {"ho": ho, "sales": fs}
+
+
+def summary(s: Session, token_configured: bool, day: date | None = None, today: date | None = None) -> dict:
+    from core.timeutils import today_ist
+
+    m1 = m1_attendance(s, day)
     punches = punch_summary(s)
-    sales = sales_summary(s)
+    sales = sales_summary(s, day)
     sync = sync_status(s, token_configured)
     conflicts = Counter(c.kind for c in workforce.conflicts(s))
     return {"generated_at": now_utc().isoformat(), "product": "APIS HR Command Centre", "workforce": workforce_summary(s),
             "attendance": m1, "punches": punches, "sales": sales, "sync": sync,
             "data_health": {"conflicts": dict(conflicts), "conflicts_total": sum(conflicts.values()),
                             "bizom_complete": (sales.get("latest") or {}).get("complete")},
-            "modules": module_health(s, m1, sales, sync), "attention": attention(s, m1, punches, sales, sync, conflicts)}
+            "modules": module_health(s, m1, sales, sync), "attention": attention(s, m1, punches, sales, sync, conflicts),
+            "pipeline": pipeline(s, m1, sales, sync, today or today_ist()), "days": available_days(s),
+            "selected_day": _iso(day)}
 
 
 def conflict_list(s: Session, kind: str | None = None) -> list[dict]:

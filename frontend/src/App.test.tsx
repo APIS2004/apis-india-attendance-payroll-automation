@@ -117,6 +117,18 @@ const CC = {
     employees: { label: "Employee Master API", status: "SUCCESS", next_due: "2026-11-14T04:00:00Z", last_success: { finished_at: "2026-11-14T03:00:00Z", fetched: 4 } },
     attendance: { label: "Attendance API", status: "FAILED", next_due: null, last_success: null } } },
   data_health: { conflicts: { DUPLICATE_CODE: 1 }, conflicts_total: 1 },
+  pipeline: [
+    { key: "sync", name: "Pocket HRMS sync", status: "fail", detail: "Last run failed: Attendance API", at: null, action: "pocket_sync_all",
+      action_label: "Sync now", link: "/sync-centre" },
+    { key: "ho_job", name: "Head Office daily job", status: "ok", detail: "2026-11-13: success", at: "2026-11-14T00:00:00Z", action: "ho_daily_job",
+      action_label: "Run daily job", link: "/automation", api_mode: true },
+    { key: "emails", name: "Manager emails", status: "warn", detail: "3 waiting for approval (Head Office 3, Field Sales 0)", at: null, action: null,
+      action_label: "Review emails", link: "/mail", count: 3 },
+    { key: "sales", name: "Field Sales (Bizom)", status: "fail", detail: "2026-11-13: missing report(s) 4218, 6472", at: null, action: null,
+      action_label: "Upload Bizom files", link: "/sales/upload" },
+    { key: "month", name: "Month-end", status: "ok", detail: "2026-10: archived", at: null, action: null, action_label: "Prepare month-end", link: "/automation", month: "2026-10" },
+  ],
+  days: { ho: ["2026-11-13", "2026-11-12"], sales: ["2026-11-13"] },
   modules: [
     { module: "M1", name: "Attendance Automation", status: "ok", detail: "Latest day 2026-11-13", link: "/home" },
     { module: "M2", name: "Sales Attendance", status: "warn", detail: "missing report(s) 4218, 6472", link: "/sales" },
@@ -161,15 +173,38 @@ test("Command Centre: module health, sourced attention items and drill-down to t
   renderApp("/command-centre");
   expect(await screen.findByText("Bizom reports missing")).toBeInTheDocument();
   expect(screen.getByText(/All three reports are required/)).toBeInTheDocument();
-  expect(screen.getAllByText("Pending configuration").length).toBeGreaterThan(0);
-  expect(screen.getByText("Action needed")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /^Absent/ }));
+  const run = screen.getByRole("region", { name: "Morning run" });
+  expect(within(run).getAllByText("Stopped")).toHaveLength(2);
+  expect(within(run).getByRole("link", { name: "Review emails" })).toHaveAttribute("href", "/mail");
+  expect(screen.getByText(/2 steps of the morning run have stopped/)).toBeInTheDocument();
+  await userEvent.click(within(run).getByRole("button", { name: "Sync now" }));      // confirm first, nothing runs on one click
+  const confirm = await screen.findByRole("dialog", { name: "Sync now?" });
+  expect(seen.some((u) => u.includes("/v1/staff/sync"))).toBe(false);
+  await userEvent.click(within(confirm).getByRole("button", { name: "Not now" }));
+  await userEvent.click(within(screen.getByRole("region", { name: "Head Office and Plant" })).getByRole("button", { name: /^Absent/ }));
   const dialog = await screen.findByRole("dialog", { name: "Absent" });
   expect(await within(dialog).findByText("Bimal Synth")).toBeInTheDocument();
   expect(seen.some((u) => u.includes("/v1/command-centre/attendance?date=2026-11-13&status=ABSENT"))).toBe(true);
   await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-  await userEvent.click(screen.getByRole("button", { name: "View" }));
+  await userEvent.click(screen.getByRole("button", { name: "See people" }));
   expect(await screen.findByText("Returned twice")).toBeInTheDocument();
+});
+
+test("Command Centre: the day picker reloads that day and the breakdown switches between groupings", async () => {
+  const seen: string[] = [];
+  mockFetch(api(CC_ME, (url) => {
+    seen.push(url);
+    return url.includes("/v1/command-centre") && !url.includes("/v1/command-centre/") ? json(200, CC) : json(404, { detail: "nope" });
+  }));
+  renderApp("/command-centre");
+  await userEvent.selectOptions(await screen.findByLabelText("Day to show"), "2026-11-12");
+  await waitFor(() => expect(seen.some((u) => u.endsWith("/v1/command-centre?date=2026-11-12"))).toBe(true));
+  const bd = await screen.findByRole("region", { name: "Breakdown" });
+  expect(within(bd).getByRole("button", { name: "Ravi Kumar" })).toBeInTheDocument();            // HOD first, lowest attendance
+  await userEvent.click(within(bd).getByRole("tab", { name: "Reporting manager" }));
+  expect(within(bd).getByText(/Pocket HRMS returns none/)).toBeInTheDocument();
+  await userEvent.click(within(bd).getByRole("tab", { name: "Department" }));
+  expect(within(bd).getByRole("button", { name: /^IT/ })).toBeInTheDocument();
 });
 
 test("Head Office insights keep their KPIs, highlights and downloads inside the shell", async () => {
