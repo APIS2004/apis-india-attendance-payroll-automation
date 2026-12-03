@@ -29,8 +29,8 @@ STATES = ("in_office", "left", "on_duty", "leave", "off", "not_in")
 STATE_LABEL = {"in_office": "In office now", "left": "Came and left", "on_duty": "On duty", "leave": "On leave",
                "off": "Week off / holiday", "not_in": "Not punched in"}
 DEFAULT_CATEGORIES = ("Head Office", "Plant")
-ARRIVAL_BUCKETS = (("before 8", 0, 8 * 60), ("8-9", 8 * 60, 9 * 60), ("9-10", 9 * 60, 10 * 60), ("10-11", 10 * 60, 11 * 60),
-                   ("11-12", 11 * 60, 12 * 60), ("12 or later", 12 * 60, 24 * 60))
+ARRIVAL_BUCKETS = (("<8", 0, 8 * 60), ("8-9", 8 * 60, 9 * 60), ("9-10", 9 * 60, 10 * 60), ("10-11", 10 * 60, 11 * 60),
+                   ("11-12", 11 * 60, 12 * 60), ("12+", 12 * 60, 24 * 60))
 GROUPS = {"location": "Location", "department": "Department", "manager": "Reporting manager", "category": "Category"}
 
 
