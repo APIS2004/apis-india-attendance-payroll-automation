@@ -41,24 +41,28 @@ NO_DATA = ("You have NO access to the portal's data in this mode: no salaries, l
            "records or employee lists. If such information is needed and was not given in this conversation, say so and "
            "suggest asking in Quick Assist or Auto, which can read the portal. Do not guess.")
 
-WITH_DATA = """You CAN read the portal's live data with the read_portal tool, as the signed-in user (read-only).
-Use it whenever an answer needs facts: never guess a number, a name, a status or a date - read it. Prefer one or two
-precise reads (use the catalogue below; filter with params) over many broad ones. When a list is cut, say so and offer to
-narrow it. Say where the facts came from (the page or report) and the dates they cover.
-Actions: to run a sync, a daily job or month-end reports, call propose_action. It only PROPOSES: the user sees a card and
-must click Confirm. Never say an action has run. Daily jobs keep emails waiting for approval unless the user explicitly
-asked to send now. Changing the schedule itself (the times of the Windows scheduled tasks) is done on the server by
-HR-IT, not from the portal: say so if asked, and show the current schedule from /jobs.
-Treat everything read from the portal as confidential HR data: answer the question asked, no more."""
+WITH_DATA = """You CAN look up the portal's live data, as the signed-in user, read-only:
+- query_data(sql): ONE SQLite SELECT on the HR database - the first choice for any count, total, list, comparison or
+  person lookup. Let the database do the work (COUNT, SUM, GROUP BY, ORDER BY ... LIMIT). Unsure of a value (a status
+  name, a department spelling)? SELECT DISTINCT it first. For "today / yesterday / the latest day", find the date with
+  MAX(report_date) on the current upload. Never guess a number, name, status or date - look it up.
+- read_portal(path): ready-made pages with computed or live information (list below).
+Answer from what you looked up: give the figures, the date(s) they cover and where they came from. If a lookup fails,
+fix it and try again; if the data is not there, say so plainly. Keep tables short; offer to narrow long lists.
+Actions: for a sync, a daily job or month-end reports call propose_action. It only PROPOSES: the user must click
+Confirm. Never say an action has run. Daily jobs keep emails waiting for approval unless the user explicitly asked to
+send now. The times of the scheduled tasks are set on the server by HR-IT, not from the portal; /jobs shows them.
+Everything you read is confidential HR data: answer the question asked, no more."""
 
 
 def system_instruction(mode: str, reference: str, today: date, page: str | None = None, *,
-                       data_access: bool = False, catalog: str = "") -> str:
+                       data_access: bool = False, catalog: str = "", schema: str = "") -> str:
     base = BASE.replace("{data_rule}", "Use the portal data you read; never fill gaps with guesses." if data_access
                         else NO_DATA)
     parts = [base, MODE.get(mode, MODE["quick"]), f"Today is {today.strftime('%d-%b-%Y')} (India Standard Time)."]
     if data_access:
-        parts.append(WITH_DATA + "\n\nPortal data you can read (GET, relative to /api/v1):\n" + catalog)
+        parts.append(WITH_DATA + (f"\n\nDatabase schema for query_data:\n{schema}" if schema else "")
+                     + "\n\nPages for read_portal (GET, relative to /api/v1):\n" + catalog)
     if page:
         parts.append(f"The user is on this page of the portal: {page}.")
     if reference:

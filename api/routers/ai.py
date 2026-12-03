@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ai import agent, context, gateway, portal, prompts, redact
+from ai import agent, context, dataquery, gateway, portal, prompts, redact
 from ai import route as ai_route
 from ai.providers import Message
 from api.deps import get_db, get_settings, require
@@ -113,11 +113,21 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
         messages = messages[1:]
 
     today = today_ist()
-    sources = [context.PortalGuide(), context.HolidayCalendar(), context.PolicyFiles(ai.policy_dir)]
-    budget = context.QUICK_BUDGET if route == "quick" else ai.policy_max_chars
+    # exact answers from the database (SQLite, the production profile); read-only, guarded per user (ai/dataquery.py)
+    query = None
+    if use_tools and settings.database.backend == "sqlite" and settings.database.path:
+        db_path, perms = settings.database.path, principal.permissions
+        query = lambda sql: dataquery.run(db_path, sql, perms)    # noqa: E731
+    if use_tools:
+        # the data route looks things up itself: no page guide or holiday list in the instruction (fewer tokens)
+        sources, budget = [context.PolicyFiles(ai.policy_dir)], 2_500
+    else:
+        sources = [context.PortalGuide(), context.HolidayCalendar(), context.PolicyFiles(ai.policy_dir)]
+        budget = context.QUICK_BUDGET if route == "quick" else ai.policy_max_chars
     reference, titles = context.reference_text(sources, db, messages[-1].content, today, budget)
     system = prompts.system_instruction(route, reference, today, _page_name(body.page), data_access=use_tools,
-                                        catalog=portal.CATALOG if use_tools else "")
+                                        catalog=(portal.CATALOG_SHORT if query else portal.CATALOG) if use_tools else "",
+                                        schema=dataquery.SCHEMA if query else "")
 
     outcome = gateway.Outcome()
     tool_log = agent.AgentLog()
@@ -131,7 +141,7 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
         try:
             async for kind, data in agent.run(groq_models, system, messages, reader, principal.permissions,
                                               ai.quick_max_output_tokens, tool_log, transport=transport,
-                                              timeout=ai.first_token_timeout_seconds * 2):
+                                              timeout=ai.first_token_timeout_seconds * 2, query=query):
                 if kind == "meta":
                     outcome.provider, outcome.model = data["provider"], data["model"]
                     outcome.fallback_from = (data.get("fallback") or {}).get("from")
@@ -181,7 +191,8 @@ def _audit(engine, principal: Principal, mode: str, outcome: gateway.Outcome, ma
            tools: agent.AgentLog | None = None, auto: bool = False) -> None:
     detail = {"mode": mode, "auto": auto, "provider": outcome.provider,
               "pages_read": sorted(set(tools.reads)) if tools else [], "failed_reads": tools.failed_reads if tools else 0,
-              "actions_proposed": tools.actions if tools else [], "model": outcome.model, "fallback_from": outcome.fallback_from,
+              "actions_proposed": tools.actions if tools else [],
+              "queries": tools.queries if tools else 0, "failed_queries": tools.failed_queries if tools else 0, "model": outcome.model, "fallback_from": outcome.fallback_from,
               "usage_in": outcome.usage.input_tokens, "usage_out": outcome.usage.output_tokens,   # "token" keys get redacted
               "answer_chars": outcome.chars_out, "masked": masked, "references": references,
               "stopped": outcome.stopped, "error": outcome.error}

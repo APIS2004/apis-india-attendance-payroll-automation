@@ -57,7 +57,8 @@ def test_reads_the_portal_as_the_user_and_answers_from_it(settings, engine, tmp_
     first, second = json.loads(net.requests[0].content), json.loads(net.requests[1].content)
     assert first["tools"][0]["function"]["name"] == "read_portal" and first["tool_choice"] == "auto"
     assert "HO0034" in first["messages"][-1]["content"]                          # codes are not masked on this route
-    assert "/staff/dashboard?q=" in first["messages"][0]["content"]              # the catalogue is in the instruction
+    assert "Database schema for query_data" in first["messages"][0]["content"]  # exact lookups: the schema is given
+    assert [t["function"]["name"] for t in first["tools"]] == ["read_portal", "propose_action", "query_data"]
     tool_msg = second["messages"][-1]
     assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "c1" and "Ravi Kumar" in tool_msg["content"]
     assert second["messages"][-2]["tool_calls"][0]["id"] == "c1"                 # the assistant turn is echoed back
@@ -149,3 +150,90 @@ def test_portal_paths_and_trimming():
     big = {"rows": [{"n": i, "note": "x" * 500} for i in range(100)]}
     text = portal.compact(big)
     assert len(text) <= portal.MAX_RESULT_CHARS + 40 and "more not shown" in text or "[cut" in text
+
+
+# ------------------------------------------------------------------ exact answers from the database (query_data)
+def _seed_days(engine):
+    from datetime import date
+
+    from database.models.daily import DayUpload, EmployeeDay
+    with session_scope(engine) as s:
+        for d, absent in ((date(2026, 11, 27), 2), (date(2026, 11, 28), 1)):
+            up = DayUpload(report_date=d, is_current=True, employees=4, insights="{}", rules="{}", uploaded_by="hr")
+            s.add(up)
+            s.flush()
+            for i in range(4):
+                s.add(EmployeeDay(upload_id=up.upload_id, employee_code=f"HO{i:04d}", employee_name=f"P{i}",
+                                  category="Head Office", status="ABSENT" if i < absent else "PRESENT",
+                                  hod_name="Asha Hod", flags="LATE" if i == 3 else ""))
+        old = DayUpload(report_date=date(2026, 11, 28), is_current=False, employees=1, insights="{}", rules="{}", uploaded_by="hr")
+        s.add(old)
+
+
+def test_query_data_is_exact_read_only_and_follows_permissions(settings, engine):
+    from ai import dataquery as dq
+    _seed_days(engine)
+    db = settings.database.path
+    hr = frozenset({"VIEW_INSIGHTS"})
+    out = dq.run(db, """SELECT d.report_date, SUM(e.status='ABSENT') AS absent FROM employee_day e
+                        JOIN day_upload d ON d.upload_id = e.upload_id WHERE d.is_current = 1
+                        GROUP BY d.report_date ORDER BY d.report_date""", hr)
+    assert out.splitlines() == ["2 row(s)", "report_date\tabsent", "2026-11-27\t2", "2026-11-28\t1"]
+    for sql, why in [("SELECT net_pay FROM pocket_salary", "Not allowed"),
+                     ("SELECT password_hash FROM app_user", "Not allowed"),
+                     ("SELECT username FROM app_user", "Not allowed"),               # admin only
+                     ("DELETE FROM employee_day", "Only one SELECT"),
+                     ("SELECT 1; DROP TABLE employee", "Only one statement"),
+                     ("SELECT * FROM nope", "SQL error")]:
+        try:
+            dq.run(db, sql, hr)
+            raise AssertionError(sql)
+        except dq.QueryError as exc:
+            assert why in str(exc), (sql, exc)
+    admin = frozenset({"VIEW_INSIGHTS", "ADMIN_USERS", "VIEW_PAYROLL"})
+    assert dq.run(db, "SELECT COUNT(*) AS n FROM pocket_salary", admin).splitlines()[-1] == "0"
+    try:
+        dq.run(db, "SELECT pan FROM payroll_employee", admin)                 # protected even for payroll users
+        raise AssertionError("pan")
+    except dq.QueryError:
+        pass
+
+
+def test_a_query_answers_through_the_assistant(settings, engine, tmp_path, make_user):
+    make_user("hr.one", ["HR"])
+    _seed_days(engine)
+    net = FakeNet()
+    net.groq += [tool_call("query_data", {"sql": "SELECT COUNT(*) AS absent FROM employee_day e JOIN day_upload d "
+                                                  "ON d.upload_id=e.upload_id WHERE d.is_current=1 AND d.report_date="
+                                                  "'2026-11-28' AND e.status='ABSENT'"}),
+                 final("1 person was absent on 28-Nov-2026.")]
+    with client_for(settings, engine, tmp_path, net) as c:
+        login(c, "hr.one")
+        _, events = chat(c, "How many were absent on 28 Nov?")
+    steps = [d for e, d in events if e == "activity" and d["status"] == "done"]
+    assert steps and steps[0]["label"].startswith("Query SELECT COUNT(*)")
+    tool_result = json.loads(net.requests[1].content)["messages"][-1]["content"]
+    assert tool_result.splitlines() == ["1 row(s)", "absent", "1"]                 # computed by the database
+    assert dict(events)["meta"]["data"] is True
+
+
+def test_a_short_rate_limit_is_waited_out_and_a_too_large_request_is_shortened(settings, engine, tmp_path, make_user):
+    make_user("hr.one", ["HR"])
+    net = FakeNet()
+    busy = {"error": {"message": "Rate limit reached ... Please try again in 0.05s. Need more tokens?"}}
+    big = ("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 150) "
+           "SELECT x, 'a long padding value to make the result large' AS pad FROM n")
+    net.groq += [tool_call("query_data", {"sql": big}),
+                 httpx.Response(429, json=busy),                                 # waited out, same model
+                 httpx.Response(413, json={"error": {"message": "Request too large"}}),   # shortened, same model
+                 final("Jobs run at 09:30.")]
+    with client_for(settings, engine, tmp_path, net) as c:
+        login(c, "hr.one")
+        _, events = chat(c, "When do the jobs run?")
+    labels = [d["label"] for e, d in events if e == "activity"]
+    assert any(l.startswith("Groq is busy - waited") for l in labels)
+    meta = dict(events)["meta"]
+    assert meta["model"] == "openai/gpt-oss-120b" and meta["fallback"] is None     # no model switch was needed
+    assert [json.loads(r.content)["model"] for r in net.requests] == ["openai/gpt-oss-120b"] * 4
+    last_tool = [m for m in json.loads(net.requests[3].content)["messages"] if m["role"] == "tool"][-1]["content"]
+    assert len(last_tool) < 500 and "shortened" in last_tool                     # the 413 retry sent less
