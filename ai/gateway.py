@@ -77,7 +77,8 @@ def sse(event: str, data: dict) -> str:
 
 
 async def chat(ai: AiSection, mode: str, system: str, messages: list[Message], *, masked: dict[str, int],
-               references: list[str], outcome: Outcome, transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[str]:
+               references: list[str], outcome: Outcome, transport: httpx.AsyncBaseTransport | None = None,
+               extra_meta: dict | None = None) -> AsyncIterator[str]:
     candidates = chain(ai, mode)
     max_tokens = ai.quick_max_output_tokens if mode == "quick" else ai.max_output_tokens
     if not candidates:
@@ -105,7 +106,7 @@ async def chat(ai: AiSection, mode: str, system: str, messages: list[Message], *
             outcome.provider, outcome.model = provider.name, provider.model
             yield sse("meta", {"provider": provider.name, "label": provider.label, "model": provider.model,
                                "fallback": fallback if outcome.fallback_from else None, "masked": masked,
-                               "references": references})
+                               "references": references, **(extra_meta or {})})
             try:
                 item = first
                 while True:

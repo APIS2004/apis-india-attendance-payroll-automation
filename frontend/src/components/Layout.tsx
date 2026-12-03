@@ -183,7 +183,7 @@ export function Layout() {
         {aiStatus.data?.enabled && aiUsed && (
           <Suspense fallback={null}>
             <AssistantDrawer open={aiOpen} onClose={() => setAiOpen(false)} status={aiStatus.data} onAsked={aiStatus.reload}
-              page={current?.slug} />
+              page={current?.slug} userName={me.display_name} />
           </Suspense>
         )}
         <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "staff-management")}
