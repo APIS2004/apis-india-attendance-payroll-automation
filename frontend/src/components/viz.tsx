@@ -332,3 +332,168 @@ export function StatTile({ label, value, unit = "", change, goodWhen = "up", hin
     </div>
   );
 }
+
+export interface TrendSeries { name: string; values: (number | null)[]; color?: string }
+
+/**
+ * Several series over the same dates on one axis (e.g. Head Office and Field Sales attendance %). Crosshair tooltip
+ * lists every series for the day under the pointer; a legend plus an end-of-line value label per series, so identity
+ * never depends on colour alone. Gaps (null) break the line instead of drawing through missing days.
+ */
+export function MultiTrend({ dates, series, unit = "%", label, height = 240, onSelect }: {
+  dates: string[]; series: TrendSeries[]; unit?: string; label: string; height?: number; onSelect?: (date: string) => void;
+}) {
+  const [box, W] = useWidth<HTMLDivElement>(960);
+  const H = height, L = 44, R = 64, T = 14, B = 30;
+  const vals = series.flatMap((s) => s.values).filter((v): v is number => v !== null);
+  const lo = vals.length ? Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10) : 0;
+  const hi = vals.length ? Math.min(unit === "%" ? 100 : Infinity, Math.ceil((Math.max(...vals) + 2) / 10) * 10) : 100;
+  const x = (i: number) => L + (dates.length <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (dates.length - 1));
+  const y = (v: number) => T + (H - T - B) * (1 - (v - lo) / Math.max(1, hi - lo));
+  const [hover, setHover] = useState<number | null>(null);
+  const svg = useRef<SVGSVGElement>(null);
+  const ticks = useMemo(() => niceTicks(lo, hi, 4, unit !== "%"), [lo, hi, unit]);
+  const xTicks = useMemo(() => {
+    const n = Math.min(Math.max(2, Math.floor((W - L - R) / 90)), dates.length);
+    if (n <= 1) return dates.map((_, i) => i);
+    return Array.from({ length: n }, (_, k) => Math.round((k * (dates.length - 1)) / (n - 1)));
+  }, [dates.length, W]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!dates.length || !vals.length) return <div ref={box}><p className="muted small">No data yet.</p></div>;
+  const colour = (k: number) => series[k].color ?? SERIES[k % SERIES.length];
+  const path = (values: (number | null)[]) => {
+    let d = "", pen = false;
+    values.forEach((v, i) => {
+      if (v === null) { pen = false; return; }
+      d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+      pen = true;
+    });
+    return d;
+  };
+  const nearest = (clientX: number) => {
+    const r = svg.current!.getBoundingClientRect();
+    const px = ((clientX - r.left) / r.width) * W;
+    let best = 0;
+    dates.forEach((_, i) => { if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i; });
+    return best;
+  };
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      setHover((h) => Math.max(0, Math.min(dates.length - 1, (h ?? dates.length - 1) + (e.key === "ArrowRight" ? 1 : -1))));
+    } else if ((e.key === "Enter" || e.key === " ") && hover !== null && onSelect) { e.preventDefault(); onSelect(dates[hover]); }
+  };
+  // End labels: the last non-null value of each series, nudged apart so two close values never overlap.
+  const ends = series.map((s, k) => {
+    const i = s.values.map((v, j) => (v === null ? -1 : j)).filter((j) => j >= 0).pop();
+    return i === undefined ? null : { k, i, v: s.values[i] as number, ly: y(s.values[i] as number) };
+  }).filter((e): e is { k: number; i: number; v: number; ly: number } => e !== null).sort((a, b) => a.ly - b.ly);
+  for (let j = 1; j < ends.length; j++) if (ends[j].ly - ends[j - 1].ly < 14) ends[j].ly = ends[j - 1].ly + 14;
+  const tipLeft = hover === null ? 0 : (x(hover) / W) * 100;
+  return (
+    <div className="viz-trend" ref={box}>
+      <ul className="viz-legend">{series.map((s, k) => <li key={s.name}><i style={{ background: colour(k) }} />{s.name}</li>)}</ul>
+      <svg ref={svg} viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" tabIndex={0} onKeyDown={key}
+        aria-label={`${label}: ${series.map((s) => s.name).join(" and ")}, ${dates.length} days`}
+        onPointerMove={(e) => setHover(nearest(e.clientX))} onPointerLeave={() => setHover(null)} onBlur={() => setHover(null)}
+        onClick={(e) => onSelect?.(dates[nearest(e.clientX)])} style={{ cursor: onSelect ? "pointer" : "default" }}>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke={GRID} strokeWidth={1} />
+            <text x={L - 8} y={y(t) + 4} textAnchor="end" className="viz-tick">{t}{unit}</text>
+          </g>
+        ))}
+        <line x1={L} x2={W - R} y1={H - B} y2={H - B} stroke={AXIS} strokeWidth={1} />
+        {xTicks.map((i) => <text key={i} x={x(i)} y={H - 10} textAnchor="middle" className="viz-tick">{fmtShort(dates[i])}</text>)}
+        {series.map((s, k) => (
+          <g key={s.name}>
+            <path d={path(s.values)} fill="none" stroke={colour(k)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            {dates.length <= 31 && s.values.map((v, i) => v !== null &&
+              <circle key={i} cx={x(i)} cy={y(v)} r={2.5} fill={colour(k)} stroke="#fff" strokeWidth={1} />)}
+          </g>
+        ))}
+        {ends.map((e) => <text key={e.k} x={x(e.i) + 8} y={e.ly + 4} className="viz-direct">{e.v}{unit}</text>)}
+        {hover !== null && (
+          <g pointerEvents="none">
+            <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="#666" strokeWidth={1} />
+            {series.map((s, k) => s.values[hover] !== null &&
+              <circle key={s.name} cx={x(hover)} cy={y(s.values[hover] as number)} r={5} fill={colour(k)} stroke="#fff" strokeWidth={2} />)}
+          </g>
+        )}
+      </svg>
+      {hover !== null && (
+        <div className={`viz-tip${tipLeft > 65 ? " left" : ""}`} style={{ left: `${tipLeft}%` }} role="status">
+          <span className="muted">{fmtLong(dates[hover])}</span>
+          {series.map((s, k) => (
+            <span key={s.name} className="viz-tip-row"><i style={{ background: colour(k) }} />{s.name}
+              <strong>{s.values[hover] === null ? "no data" : `${s.values[hover]}${unit}`}</strong></span>
+          ))}
+          {onSelect && <span className="muted">Click to open the day</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface ColumnBar { label: string; value: number; color?: string; note?: string }
+
+/**
+ * Vertical columns on a whole-number axis (counts), each with a hover / focus tooltip and an optional click. A dashed
+ * reference line can mark a threshold between two columns (e.g. "late after 10:30"); a legend names the colours.
+ */
+export function Columns({ bars, label, unit = "", onSelect, marker, legend, height = 220 }: {
+  bars: ColumnBar[]; label: string; unit?: string; onSelect?: (bar: ColumnBar) => void; marker?: { before: number; text: string };
+  legend?: { name: string; color: string }[]; height?: number;
+}) {
+  const [box, W] = useWidth<HTMLDivElement>(560);
+  const H = height, L = 34, R = 8, T = 18, B = 30;
+  const max = Math.max(1, ...bars.map((b) => b.value));
+  const ticks = niceTicks(0, max, 4, true);
+  const top = Math.max(max, ticks[ticks.length - 1] ?? max);
+  const y = (v: number) => T + (H - T - B) * (1 - v / top);
+  const slot = (W - L - R) / Math.max(1, bars.length);
+  const bw = Math.max(6, Math.min(44, slot - 6));                 // >= 2px surface gap between neighbours at any width
+  const [hover, setHover] = useState<number | null>(null);
+  const every = Math.max(1, Math.ceil(bars.length / Math.max(2, Math.floor((W - L) / 58))));
+  const hb = hover === null ? null : bars[hover];
+  return (
+    <div className="viz-trend" ref={box}>
+      {legend && <ul className="viz-legend">{legend.map((l) => <li key={l.name}><i style={{ background: l.color }} />{l.name}</li>)}</ul>}
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={label}>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke={t === 0 ? AXIS : GRID} />
+            <text x={L - 6} y={y(t) + 4} textAnchor="end" className="viz-tick">{t}</text>
+          </g>
+        ))}
+        {marker && marker.before > 0 && marker.before < bars.length && (
+          <g pointerEvents="none">
+            <line x1={L + marker.before * slot} x2={L + marker.before * slot} y1={T - 6} y2={H - B} stroke="#666" strokeDasharray="3 4" />
+            <text x={L + marker.before * slot + 5} y={T + 2} className="viz-tick">{marker.text}</text>
+          </g>
+        )}
+        {bars.map((b, i) => {
+          const cx = L + i * slot + slot / 2;
+          const t = y(b.value);
+          const r = Math.min(4, bw / 2, (H - B - t) / 2);
+          const select = () => onSelect && b.value > 0 && onSelect(b);
+          return (
+            <g key={b.label} tabIndex={0} role={onSelect ? "button" : "img"} aria-label={`${b.label}: ${b.value}${unit}${b.note ? `, ${b.note}` : ""}`}
+              onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}
+              onClick={select} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(); } }}
+              style={{ cursor: onSelect && b.value > 0 ? "pointer" : "default" }}>
+              <rect x={L + i * slot} y={T} width={slot} height={H - B - T} fill={hover === i ? "rgba(30,90,168,.06)" : "transparent"} />
+              {b.value > 0 && <path d={`M${cx - bw / 2},${H - B}V${t + r}q0,-${r} ${r},-${r}h${bw - 2 * r}q${r},0 ${r},${r}V${H - B}Z`}
+                fill={b.color ?? SERIES[0]} />}
+              {b.value > 0 && (hover === i || bars.length <= 8) && <text x={cx} y={t - 5} textAnchor="middle" className="viz-direct">{b.value}</text>}
+              {i % every === 0 && <text x={cx} y={H - 10} textAnchor="middle" className="viz-tick">{b.label}</text>}
+            </g>
+          );
+        })}
+      </svg>
+      <div className="viz-caption small" aria-live="polite">
+        {hb ? <><strong>{hb.value}{unit}</strong> · {hb.label}{hb.note ? ` · ${hb.note}` : ""}{onSelect && hb.value > 0 ? " · click to see the people" : ""}</>
+          : <span className="muted">Point at a column for its value{onSelect ? "; click it to see the people" : ""}.</span>}
+      </div>
+    </div>
+  );
+}

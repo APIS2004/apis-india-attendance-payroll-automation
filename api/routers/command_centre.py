@@ -126,10 +126,13 @@ def live_today(category: str = Query("", max_length=300), group: str = Query("lo
 @router.get("/command-centre/live/people")
 def live_people(state: str = Query("", pattern="^(|in_office|left|on_duty|leave|off|not_in)$"), category: str = Query("", max_length=300),
                 group: str = Query("", pattern="^(|location|department|manager|category)$"), name: str = Query("", max_length=200),
-                late: bool = False, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
-                db: Session = Depends(get_db)) -> dict:
-    """The people behind a live number."""
-    out = live.live_people(db, today_ist(), _late_after(db, settings), state, live.parse_categories(category), group, name, late)
+                late: bool = False, arrived: str = Query("", max_length=20), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
+                settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
+    """The people behind a live number (arrived = an arrival bin label from /command-centre/live)."""
+    if arrived and arrived not in live.BUCKET_LABELS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown arrival window.")
+    out = live.live_people(db, today_ist(), _late_after(db, settings), state, live.parse_categories(category), group, name, late,
+                           arrived)
     return {**out, "rows": out["rows"][:MAX_ROWS]}
 
 

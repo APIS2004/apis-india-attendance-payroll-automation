@@ -3,8 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useApi, withQuery } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
-import { LineChart } from "../components/charts";
 import { DataTable, ErrorNotice, Loading, Notice, type BadgeKind, type Column } from "../components/ui";
+import { ChartFrame, MultiTrend, SERIES } from "../components/viz";
 import { formatDate as fmtDate, formatDateTime } from "../format";
 import { Hive, prefersReducedMotion, type HiveCell } from "./commandCentre/hive";
 import { LiveToday, minutesAgo, useLive } from "./commandCentre/LiveToday";
@@ -101,7 +101,13 @@ function Spark({ values }: { values: (number | null | undefined)[] }) {
   const min = Math.min(...nums), max = Math.max(...nums), w = 80, h = 22;
   const pts = v.map((x, i) => (x === null ? null : `${((i * w) / (v.length - 1)).toFixed(1)},${(h - 2 - ((x - min) / (max - min || 1)) * (h - 4)).toFixed(1)}`))
     .filter(Boolean).join(" ");
-  return <svg className="kpi-spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true"><polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>;
+  const last = pts.split(" ").pop()!.split(",").map(Number);
+  return (
+    <svg className="kpi-spark" viewBox={`-3 -3 ${w + 6} ${h + 6}`} aria-hidden="true">
+      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={last[0]} cy={last[1]} r="2.6" fill="currentColor" />
+    </svg>
+  );
 }
 
 function Kpi({ label, value, unit = "", decimals = 0, tone, delta, trend, hint, onOpen }: {
@@ -123,6 +129,11 @@ function Kpi({ label, value, unit = "", decimals = 0, tone, delta, trend, hint, 
 export function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => void }) {
   const { data, error, loading } = useApi<{ total: number; rows: PersonRow[]; source: string; date?: string }>(drill.path);
   const conflict = drill.path.includes("/conflicts");
+  useEffect(() => {
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
   const columns: Column<PersonRow>[] = drill.path.includes("/live/people")
     ? [{ header: "Code", render: (r) => r.code }, { header: "Name", render: (r) => r.name ?? "—" },
        { header: "Department", render: (r) => r.department ?? "—" }, { header: "Location", render: (r) => r.location ?? "—" },
@@ -252,6 +263,12 @@ export function CommandCentrePage() {
     prev && cur && typeof prev[k] === "number" && typeof cur[k] === "number"
       ? { by: Math.round(((cur[k] as number) - (prev[k] as number)) * 10) / 10, vs: fmtDate(prev.date), goodWhen, unit } : undefined;
   const st = data.sales.trend ?? [];
+  const trend = (() => {
+    const ho = new Map((a?.trend ?? []).map((t) => [t.date, t.attendance_pct] as const));
+    const fs = new Map(st.map((t) => [t.date, t.attendance_pct] as const));
+    const dates = [...new Set([...ho.keys(), ...fs.keys()])].sort();
+    return { dates, ho: dates.map((d) => ho.get(d) ?? null), fs: dates.map((d) => fs.get(d) ?? null) };
+  })();
   const sp = st.length > 1 ? st[st.length - 2] : null, sc = st.length ? st[st.length - 1] : null;
   const sdl = (k: "attendance_pct" | "absent" | "present", goodWhen: "up" | "down", unit = ""): Delta | undefined =>
     sp && sc && typeof sp[k] === "number" && typeof sc[k] === "number"
@@ -282,8 +299,8 @@ export function CommandCentrePage() {
           <dl className="cc-today-facts">
             <div><dt>Head Office</dt><dd>{a?.attendance_pct === null || !a ? "–" : `${a.attendance_pct}%`}<span>{a ? fmtDate(a.date) : "no day yet"}</span></dd></div>
             <div><dt>Field Sales</dt><dd>{sl?.attendance_pct === null || !sl ? "–" : `${sl.attendance_pct}%`}<span>{sl ? fmtDate(sl.date) : "no day yet"}</span></dd></div>
-            <div><dt>In office now</dt><dd>{live && live.is_today ? live.counts.in_office : "–"}<span>{live?.synced.attendance
-              ? `live, ${minutesAgo(live.synced.attendance)}` : "waiting for Pocket HRMS"}</span></dd></div>
+            <div><dt>In office now</dt><dd>{live && live.is_today ? live.counts.in_office : "–"}<span>{!live?.synced.attendance ? "waiting for Pocket HRMS"
+              : live.is_today ? `live, ${minutesAgo(live.synced.attendance)}` : "no punches for today yet"}</span></dd></div>
             <div><dt>Emails waiting</dt><dd>{emails}<span>for approval</span></dd></div>
           </dl>
           <div className="cc-today-tools">
@@ -422,17 +439,18 @@ export function CommandCentrePage() {
         <PeopleEvents />
       </section>
 
-      <div className="cc-reveal cc-sides">
-        <section className="panel" aria-labelledby="tr1-h">
-          <div className="panel-head"><h2 id="tr1-h">Head Office trend</h2><span className="muted small">last processed days</span></div>
-          {a && a.trend.length > 1 ? <LineChart title="Head Office attendance %" labels={a.trend.map((t) => fmtDate(t.date))} values={a.trend.map((t) => t.attendance_pct)} unit="%" />
+      <div className="cc-reveal">
+        <ChartFrame title="Attendance trend" subtitle="Head Office (Module 1, processed days) and Field Sales (Bizom) on one % axis · click a day to open it"
+          table={<DataTable rows={trend.dates.map((d, i) => ({ d, ho: trend.ho[i], fs: trend.fs[i] }))} rowKey={(r) => r.d} pageSize={10}
+            columns={[{ header: "Day", render: (r) => fmtDate(r.d), value: (r) => r.d },
+                      { header: "Head Office", render: (r) => (r.ho === null ? "–" : `${r.ho}%`), value: (r) => r.ho ?? -1 },
+                      { header: "Field Sales", render: (r) => (r.fs === null ? "–" : `${r.fs}%`), value: (r) => r.fs ?? -1 }]} />}>
+          {trend.dates.length > 1
+            ? <MultiTrend dates={trend.dates} label="Attendance trend" unit="%"
+                series={[{ name: "Head Office", values: trend.ho, color: SERIES[0] }, { name: "Field Sales", values: trend.fs, color: SERIES[1] }]}
+                onSelect={(d) => { if ((data.days?.ho ?? []).includes(d)) { setDay(d); window.scrollTo({ top: 0, behavior: "smooth" }); } }} />
             : <p className="muted small">A trend appears after two processed days.</p>}
-        </section>
-        <section className="panel" aria-labelledby="tr2-h">
-          <div className="panel-head"><h2 id="tr2-h">Field Sales trend</h2><span className="muted small">last Bizom days</span></div>
-          {st.length > 1 ? <LineChart title="Field Sales attendance %" labels={st.map((t) => fmtDate(t.date))} values={st.map((t) => t.attendance_pct)} unit="%" color="#b07d00" />
-            : <p className="muted small">A trend appears after two Bizom days.</p>}
-        </section>
+        </ChartFrame>
       </div>
 
       {drill && <DrillPanel drill={drill} onClose={() => setDrill(null)} />}

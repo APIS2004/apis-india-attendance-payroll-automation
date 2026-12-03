@@ -180,6 +180,10 @@ def test_live_today_comes_straight_from_pocket_hrms(settings, engine, monkeypatc
         assert body["present_pct"] == 100.0 and body["late"] == 0 and body["median_in"] == "09:10"
         assert {g["name"] for g in body["groups"]} == {"HO Delhi", "Rudrapur"}
         assert sum(a["count"] for a in body["arrivals"]) == 2
+        bins = {a["label"]: a for a in body["arrivals"]}                # half-hour bins, flagged late after the limit
+        assert bins["09:00"]["count"] == 2 and not bins["09:00"]["late"] and bins["11:00"]["late"] and len(bins) == 10
+        assert live.live_people(s, day, "11:00", arrived="09:00")["total"] == 2
+        assert live.live_people(s, day, "11:00", arrived="08:30")["total"] == 0
         everyone = live.live_today(s, day, "09:00", None)
         assert everyone["expected"] == 3 and everyone["counts"]["not_in"] == 1 and everyone["late"] == 2
         later = live.live_today(s, day + timedelta(days=3), "11:00")   # no data for that day yet: the latest day is shown
@@ -191,6 +195,7 @@ def test_live_today_comes_straight_from_pocket_hrms(settings, engine, monkeypatc
         assert r["group"] == "department" and r["expected"] == 3
         assert c.get("/api/v1/command-centre/live", params={"group": "salary"}).status_code == 422
         assert c.get("/api/v1/command-centre/live/people", params={"state": "not_in", "category": "all"}).json()["total"] == 1
+        assert c.get("/api/v1/command-centre/live/people", params={"arrived": "noon-ish"}).status_code == 422
 
 
 def test_people_events_from_the_employee_master(settings, engine, monkeypatch):
@@ -239,3 +244,31 @@ def test_auto_sync_loop_survives_a_busy_lock_and_errors(settings, engine, monkey
     monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
     assert autoloop.start(off, engine) is None                        # switched off
     assert settings.jobs.pocket_sync_minutes == 10                    # the default: every 10 minutes
+
+
+def test_sync_now_takes_yesterday_and_today(settings, engine, monkeypatch):
+    """"Sync now" on the Command Centre (POST /staff/sync with no dates) must bring this morning's punches, not only
+    yesterday's: production had no data for the current day because the button asked for yesterday alone."""
+    import api.routers.staff as staff
+    from integrations.pockethrms.sync import SyncOutcome
+
+    seen = []
+
+    def fake(kind):
+        def run(db, *args, **kwargs):
+            seen.append((kind, args[:2]))
+            return SyncOutcome(run_id=1, sync_type=kind.upper(), status="SUCCESS", records_fetched=0, records_inserted=0,
+                               records_updated=0, records_unchanged=0, duplicates_skipped=0, partial_skipped=0, unmatched_count=0)
+        return run
+
+    monkeypatch.setattr(staff, "sync_employees", fake("employees"))
+    monkeypatch.setattr(staff, "sync_attendance", fake("attendance"))
+    monkeypatch.setattr(staff, "sync_day_status", fake("day_status"))
+    today = staff.datetime.now(staff._IST).date()
+    with app_client(settings, engine) as c:
+        assert c.post("/api/v1/staff/sync", json={}, headers=H).json()["status"] == "SUCCESS"
+        window = {k: a for k, a in seen if k != "employees"}
+        assert window == {"attendance": (today - timedelta(days=1), today), "day_status": (today - timedelta(days=1), today)}
+        seen.clear()
+        c.post("/api/v1/staff/sync", json={"from_date": "2026-11-13", "to_date": "2026-11-13"}, headers=H)
+        assert {k: a for k, a in seen if k != "employees"}["attendance"] == (date(2026, 11, 13), date(2026, 11, 13))
