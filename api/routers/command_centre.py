@@ -23,8 +23,10 @@ M1_FLAGS = {"LATE", "LEFT_EARLY", "SHORT_HOURS", "PERMISSION_PENDING", "ON_DUTY_
 
 
 @router.get("/command-centre")
-def command_centre(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
-    return cc.summary(db, AuthenticationManager().is_configured)
+def command_centre(day: date | None = Query(None, alias="date"), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
+                   db: Session = Depends(get_db)) -> dict:
+    """Everything on the Command Centre in one call; `date` shows the latest processed day on or before it."""
+    return cc.summary(db, AuthenticationManager().is_configured, day)
 
 
 @router.get("/command-centre/attendance")
