@@ -295,3 +295,16 @@ def test_automation_api(api, settings, engine, master):
     assert api.get("/api/v1/monthly/2026-11/archive").status_code == 200
     assert api.post("/api/v1/monthly/2026-11/cleanup", headers=H, json={"confirm": True}).json()["status"] == "BLOCKED"
     assert api.post("/api/v1/monthly", headers=H, json={"month": "Nov"}).status_code == 422
+
+
+def test_manual_daily_run_does_not_alert(engine, settings, master):
+    r = jobs.run_daily(settings, engine, DAY, trigger="MANUAL", actor="someone")
+    assert r["status"] == jobs.FAILED and "alert" not in r              # the person who clicked sees it on screen
+    assert not list((settings.storage.area("outbox") / "alerts").glob("*.eml"))
+
+
+def test_automation_api_rejects_future_day(api, settings, engine, master):
+    future = jobs.today_ist() + timedelta(days=1)
+    r = api.post("/api/v1/jobs/daily", headers=H, json={"report_date": future.isoformat(), "send_mode": "manual"})
+    assert r.status_code == 422 and "future" in r.json()["detail"]
+    assert api.get("/api/v1/jobs").json()["runs"] == []                 # no job run recorded, no alert mail
