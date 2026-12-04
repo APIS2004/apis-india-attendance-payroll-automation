@@ -5,12 +5,13 @@
  *   History  processed days over a range against the period before it, as a chart or a table.
  */
 import { useState, type ReactNode } from "react";
+import type { ApiError } from "../../api/client";
 import { useApi, withQuery } from "../../api/useApi";
 import { DataTable, ErrorNotice, Loading, Notice } from "../../components/ui";
 import { ChartOrTable, MultiTrend, SERIES, StatTile } from "../../components/viz";
 import { formatDate } from "../../format";
 import { Kpi, type Delta } from "./Kpi";
-import { minutesAgo, useLive } from "./LiveToday";
+import { minutesAgo, useLive, type Live } from "./LiveToday";
 
 export type Mode = "live" | "day" | "history";
 
@@ -42,10 +43,13 @@ interface PocketHistory { days: PocketDay[]; summary: { present_pct: number | nu
   previous: { present_pct: number | null; late_per_day: number | null } }
 
 /** Live KPIs from Pocket HRMS for one scope ("" = Head Office and Plant), each opening the people behind it. */
-export function LiveKpis({ scope, open, empty }: {
+export function LiveKpis({ scope, open, empty, live }: {
   scope: string; open: (title: string, path: string) => void; empty?: ReactNode;
+  /** the page's own live request for the same scope: shared, so the numbers are the same everywhere and fetched once */
+  live?: { data: Live | null; error: ApiError | null };
 }) {
-  const { data, error } = useLive(scope, "location");
+  const own = useLive(scope, "location", "", !live);
+  const { data, error } = live ?? own;
   const ref = useApi<PocketHistory>(withQuery("/v1/command-centre/history", { from: daysAgo(14), to: daysAgo(1), category: scope }));
   if (!data) return error ? <ErrorNotice error={error} /> : <Loading lines={3} />;
   if (data.expected === 0 && empty) return <>{empty}</>;

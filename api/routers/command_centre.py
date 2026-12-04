@@ -86,13 +86,8 @@ def workforce_people(department: str = "", location: str = "", hod: str = "", ca
         active = e.is_active and e.missing_since is None
         if (state == "active" and not active) or (state == "inactive" and active):
             continue
-        if department and (e.department or "Not set") != department:
-            continue
-        if location and (e.location or "Not set") != location:
-            continue
-        if hod and (e.hod_name or "Not set") != hod:
-            continue
-        if category and (e.category or "Not set") != category:
+        if any(want and live.canon(have or "Not set") != live.canon(want)          # spelling variants match too
+               for want, have in ((department, e.department), (location, e.location), (hod, e.hod_name), (category, e.category))):
             continue
         rows.append({"code": e.code, "name": e.name, "department": e.department, "designation": e.designation,
                      "location": e.location, "hod": e.hod_name, "category": e.category, "status": e.emp_status})
@@ -102,7 +97,9 @@ def workforce_people(department: str = "", location: str = "", hod: str = "", ca
 @router.get("/command-centre/conflicts")
 def conflicts(kind: str = "", _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
     rows = cc.conflict_list(db, kind or None)
-    return {"source": "Workforce data check (Pocket HRMS vs local masters)", "total": len(rows), "rows": rows[:MAX_ROWS]}
+    source = ("Data check (Pocket HRMS employee master)" if kind in ("SAME_PERSON", "PLACEHOLDER", "SPELLING", "LOOK_ALIKE")
+              else "Workforce data check (Pocket HRMS vs local masters)")
+    return {"source": source, "total": len(rows), "rows": rows[:MAX_ROWS]}
 
 
 @router.get("/sync-centre")

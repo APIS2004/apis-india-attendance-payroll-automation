@@ -14,6 +14,7 @@ Read-only. People events (joiners, leavers, notice, anniversaries, holidays) com
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -75,9 +76,53 @@ def labels_for(day: date | None, today: date) -> dict[str, str]:
     return STATE_LABEL if day is None or day >= today else {**STATE_LABEL, "not_in": "Absent", "in_office": "In, no punch out"}
 
 
+NOT_SET = "Not set"
+
+
 def _key(e: PocketEmployee, d: PocketDayStatus | None, group: str) -> str:
-    return {"location": e.location, "department": e.department, "category": e.category,
-            "manager": d.reporting_manager_name if d else None}.get(group) or "Not set"
+    v = {"location": e.location, "department": e.department, "category": e.category,
+         "manager": d.reporting_manager_name if d else None}.get(group)
+    v = (v or "").strip()
+    return NOT_SET if v in ("", "0") else v
+
+
+def canon(name: str | None) -> str:
+    """Pocket HRMS spells some names more than one way (TAMILNADU / Tamil Nadu, Arun Mishra / ARUN MISHRA): compared
+    without case, spaces or punctuation they are one group."""
+    return re.sub(r"[^A-Z0-9]", "", (name or "").upper())
+
+
+def fold_counter(c: Counter) -> Counter:
+    """Counts by name with spelling variants added together under the most used spelling."""
+    out: dict[str, Counter] = {}
+    for k, v in c.most_common():
+        out.setdefault(canon(k) or k, Counter())[k] += v
+    return Counter({max(v, key=lambda n: (v[n], n)): sum(v.values()) for v in out.values()})
+
+
+def merge_spellings(groups: dict) -> dict:
+    """Groups keyed by name -> the same groups with spelling variants folded together under the most used spelling.
+    Values are Counters (or dicts of Counters, e.g. per day), added together."""
+    by: dict[str, list[str]] = defaultdict(list)
+    for name in groups:
+        by[canon(name) or name].append(name)
+
+    def size(v) -> int:
+        return v["expected"] if isinstance(v, Counter) else sum(c["expected"] for c in v.values())
+
+    out = {}
+    for names in by.values():
+        names.sort(key=lambda n: (-size(groups[n]), n))
+        first = groups[names[0]]
+        for other in names[1:]:
+            o = groups[other]
+            if isinstance(first, Counter):
+                first.update(o)
+            else:
+                for k, c in o.items():
+                    first[k].update(c)
+        out[names[0]] = first
+    return out
 
 
 def _minutes(hhmm: str | None) -> int | None:
@@ -196,7 +241,7 @@ def live_today(s: Session, today: date, flexi_until: str, categories: "Scope | t
     working = expected - counts["off"]
     arrived = counts["in_office"] + counts["left"]
     rows = []
-    for name, g in groups.items():
+    for name, g in merge_spellings(groups).items():
         w = g["expected"] - g["off"]
         present = g["in_office"] + g["left"] + g["on_duty"]
         rows.append({"name": name, "expected": g["expected"], "arrived": g["in_office"] + g["left"], "in_office": g["in_office"],
@@ -231,7 +276,7 @@ def live_people(s: Session, today: date, flexi_until: str, state: str = "", cate
                 continue
             if window and not (m is not None and window[0] <= m < window[1]):
                 continue
-            if group and _key(e, d, group) != name:
+            if group and canon(_key(e, d, group)) != canon(name):
                 continue
             rows.append({"code": e.code, "name": e.name, "department": e.department, "hod": e.hod_name, "location": e.location,
                          "status": labels[st], "in": a.in_time if a else None, "out": a.out_time if a else None,
@@ -311,9 +356,12 @@ def people_events(s: Session, today: date, days: int = 30, category: str = "", h
                         "headcount": sum(1 for e in emps if _on_roll(e, last))})
 
     def split(attr: str) -> list[dict]:
-        j = Counter(getattr(e, attr) or "Not set" for e in join_e)
-        lv = Counter(getattr(e, attr) or "Not set" for e in leave_e)
-        hc = Counter(getattr(e, attr) or "Not set" for e in active)
+        spell = fold_counter(Counter((getattr(e, attr) or "").strip() or NOT_SET for e in every))   # one spelling per name
+        name = {canon(k): k for k in spell}
+        pick = lambda e: name.get(canon((getattr(e, attr) or "").strip() or NOT_SET), NOT_SET)  # noqa: E731
+        j = Counter(pick(e) for e in join_e)
+        lv = Counter(pick(e) for e in leave_e)
+        hc = Counter(pick(e) for e in active)
         return sorted(({"name": k, "joiners": j[k], "leavers": lv[k], "headcount": hc[k]} for k in set(j) | set(lv)),
                       key=lambda r: (-(r["joiners"] + r["leavers"]), r["name"]))
 
@@ -418,7 +466,7 @@ def _period(s: Session, start: date, end: date, today: date, late_limit: int, sc
         return out
     dates = [x["date"] for x in days]
     hm_rows = []
-    for name, by_day in cells.items():
+    for name, by_day in merge_spellings(cells).items():
         vals, num, den = [], 0, 0
         for x in days:
             c = by_day.get(date.fromisoformat(x["date"]))
