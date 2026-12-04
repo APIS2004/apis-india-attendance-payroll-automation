@@ -189,3 +189,25 @@
 }
 
 .delta-mini { white-space: nowrap; }
+
+/* Live: day picker, sync status, Sync now */
+.live-when { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
+.live-day { display: inline-flex; align-items: center; gap: .4rem; font-size: .82rem; color: var(--muted); }
+.live-day input { min-height: 34px; border: 1px solid var(--line-strong); border-radius: 7px; padding: .15rem .45rem; font: inherit; font-size: .84rem;
+  color: var(--ink); background: var(--surface); }
+.live-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin: -.2rem 0 .8rem; }
+
+/* Pocket HRMS history */
+.hist { display: grid; gap: 1rem; transition: opacity .15s; }
+.hist.dim { opacity: .6; }
+.hist-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; }
+.hist-controls select { min-height: 36px; border: 1px solid var(--line-strong); border-radius: 7px; padding: .2rem .5rem; font: inherit; font-size: .84rem; background: var(--surface); }
+.hist-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.hist-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; }
+.hist .viz-frame, .hist .panel { margin: 0; }
+.ps-list { list-style: none; margin: 0 0 .7rem; padding: 0; display: grid; gap: .25rem; font-size: .88rem; }
+.ps-edit { display: grid; gap: .3rem; font-size: .84rem; color: var(--muted); }
+.ps-edit textarea { font: 500 .9rem ui-monospace, SFMono-Regular, Consolas, monospace; border: 1px solid var(--line-strong); border-radius: 8px; padding: .5rem; resize: vertical; }
+@media (max-width: 1100px) { .hist-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .hist-pair { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .hist-kpis { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .hist { transition: none; } }

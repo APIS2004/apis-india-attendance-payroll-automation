@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,11 +14,12 @@ from command_centre import live
 from command_centre import service as cc
 from core.config import Settings
 from core.timeutils import today_ist
-from daily.settings_store import get_rules
+from daily.settings_store import get_command_centre_settings, get_rules, save_command_centre_settings
 from daily.service import current_upload
 from database.models.daily import EmployeeDay
 from database.models.staff import PocketEmployee
 from integrations.pockethrms.auth import AuthenticationManager
+from security.audit import record_activity
 from security.permissions import Perm, Principal
 
 router = APIRouter(tags=["command-centre"])
@@ -113,26 +115,49 @@ def _late_after(db: Session, settings: Settings) -> str:
     return r.flexi_until or r.late_after               # same rule as Module 1: late after the latest allowed punch-in
 
 
+def _scope(db: Session, category: str) -> live.Scope:
+    return live.parse_scope(category, get_command_centre_settings(db)["pocket_sales_codes"])
+
+
+def _day(raw: str | None, today: date) -> date | None:
+    if not raw:
+        return None
+    try:
+        d = date.fromisoformat(raw)
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Give the day as YYYY-MM-DD.") from None
+    if d > today:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "That day has not happened yet.")
+    return d
+
+
+GROUP_PATTERN = "^(location|department|manager|category)$"
+
+
 @router.get("/command-centre/live")
-def live_today(category: str = Query("", max_length=300), group: str = Query("location", pattern="^(location|department|manager|category)$"),
-               _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
-               db: Session = Depends(get_db)) -> dict:
-    """Today from the Pocket HRMS APIs: who is in, who left, on leave / on duty, not punched in yet, late; by group.
-    category: "" = Head Office and Plant, "all" = everyone, or a comma-separated list."""
-    return live.live_today(db, today_ist(), _late_after(db, settings), live.parse_categories(category), group,
-                           settings.jobs.pocket_sync_minutes or None)
+def live_today(category: str = Query("", max_length=300), group: str = Query("location", pattern=GROUP_PATTERN),
+               date_: str | None = Query(None, alias="date"), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
+               settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
+    """Today (or ?date=, any earlier day) from the Pocket HRMS APIs: who is in, who left, on leave / on duty, not punched
+    in, late; by group. category: "" = Head Office, Plant and the Pocket-tracked Sales people; "pocket_sales" = only
+    those people; "all" = everyone; or a comma-separated list of categories."""
+    today = today_ist()
+    return live.live_today(db, today, _late_after(db, settings), _scope(db, category), group,
+                           settings.jobs.pocket_sync_minutes or None, _day(date_, today))
 
 
 @router.get("/command-centre/live/people")
 def live_people(state: str = Query("", pattern="^(|in_office|left|on_duty|leave|off|not_in)$"), category: str = Query("", max_length=300),
                 group: str = Query("", pattern="^(|location|department|manager|category)$"), name: str = Query("", max_length=200),
-                late: bool = False, arrived: str = Query("", max_length=20), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
-                settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
-    """The people behind a live number (arrived = an arrival bin label from /command-centre/live)."""
+                late: bool = False, arrived: str = Query("", max_length=20), date_: str | None = Query(None, alias="date"),
+                _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
+                db: Session = Depends(get_db)) -> dict:
+    """The people behind a live number (arrived = an arrival bin label from /command-centre/live; date = a past day)."""
     if arrived and arrived not in live.BUCKET_LABELS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown arrival window.")
-    out = live.live_people(db, today_ist(), _late_after(db, settings), state, live.parse_categories(category), group, name, late,
-                           arrived)
+    today = today_ist()
+    out = live.live_people(db, today, _late_after(db, settings), state, _scope(db, category), group, name, late, arrived,
+                           _day(date_, today))
     return {**out, "rows": out["rows"][:MAX_ROWS]}
 
 
@@ -140,3 +165,51 @@ def live_people(state: str = Query("", pattern="^(|in_office|left|on_duty|leave|
 def people_events(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
     """Joiners and leavers of the last 30 days, people serving notice, work anniversaries this week, next holidays."""
     return live.people_events(db, today_ist())
+
+
+@router.get("/command-centre/history")
+def history(from_: str | None = Query(None, alias="from"), to: str | None = None, category: str = Query("", max_length=300),
+            group: str = Query("location", pattern=GROUP_PATTERN), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
+            settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
+    """Pocket HRMS attendance over a range (default the last 30 days, at most 92) against the period before it."""
+    today = today_ist()
+    end = _day(to, today) or today
+    start = _day(from_, today) or end - timedelta(days=29)
+    if start > end:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The start day must not be after the end day.")
+    if (end - start).days + 1 > live.MAX_HISTORY_DAYS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Choose at most {live.MAX_HISTORY_DAYS} days.")
+    return live.history(db, start, end, today, _late_after(db, settings), _scope(db, category), group)
+
+
+class CommandCentreSettingsIn(BaseModel):
+    pocket_sales_codes: list[str] = Field(default_factory=list, max_length=200)
+
+
+def _with_people(db: Session, codes: list[str]) -> dict:
+    found = {live.norm_code(e.code): e for e in db.scalars(select(PocketEmployee))}
+    return {"pocket_sales_codes": codes,
+            "people": [{"code": c, "name": found[live.norm_code(c)].name if live.norm_code(c) in found else None,
+                        "category": found[live.norm_code(c)].category if live.norm_code(c) in found else None,
+                        "active": bool(found[live.norm_code(c)].is_active) if live.norm_code(c) in found else False}
+                       for c in codes]}
+
+
+@router.get("/command-centre/settings")
+def cc_settings(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """Sales people whose attendance comes from Pocket HRMS punches; they join Head Office and Plant in the live view."""
+    return _with_people(db, get_command_centre_settings(db)["pocket_sales_codes"])
+
+
+@router.put("/command-centre/settings")
+def cc_settings_save(body: CommandCentreSettingsIn, principal: Principal = Depends(require(Perm.MANAGE_SETTINGS)),
+                     db: Session = Depends(get_db)) -> dict:
+    codes = list(dict.fromkeys(c.strip().upper() for c in body.pocket_sales_codes if c.strip()))
+    known = {live.norm_code(e.code) for e in db.scalars(select(PocketEmployee))}
+    unknown = [c for c in codes if live.norm_code(c) not in known]
+    if unknown:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            f"Not in the Pocket HRMS employee master: {', '.join(unknown)}.")
+    save_command_centre_settings(db, {"pocket_sales_codes": codes}, principal.username)
+    record_activity(db, "COMMAND_CENTRE_SETTINGS", "SUCCESS", username=principal.username, detail={"pocket_sales_codes": codes})
+    return _with_people(db, codes)

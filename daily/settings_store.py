@@ -56,3 +56,15 @@ def save_email_settings(session: Session, email: EmailSettings, actor: str) -> E
 
 def valid_email(address: str) -> bool:
     return bool(_EMAIL.match(address.strip()))
+
+
+def get_command_centre_settings(session: Session) -> dict:
+    """Command Centre options saved from its own screen. pocket_sales_codes: Sales people whose attendance comes from
+    Pocket HRMS punches (the rest of Sales comes from Bizom). Kept in the database, never in the public repository."""
+    saved = _get(session, "command_centre") or {}
+    return {"pocket_sales_codes": [str(c) for c in saved.get("pocket_sales_codes", [])]}
+
+
+def save_command_centre_settings(session: Session, value: dict, actor: str) -> dict:
+    _put(session, "command_centre", value, actor)
+    return get_command_centre_settings(session)
