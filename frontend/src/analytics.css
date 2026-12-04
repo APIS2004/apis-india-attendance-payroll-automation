@@ -29,16 +29,6 @@
 .viz-legend { display: flex; gap: 1rem; list-style: none; margin: 0 0 .2rem; padding: 0; font-size: .8rem; color: var(--muted); }
 .viz-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .35rem; vertical-align: -1px; }
 
-.viz-heat-scale { display: flex; align-items: center; gap: .4rem; margin-bottom: .4rem; }
-.viz-heat-scale .ramp { display: inline-flex; }
-.viz-heat-scale .ramp i { width: 18px; height: 10px; }
-.viz-heat-scroll { overflow-x: auto; }
-.viz-heat-grid { border-collapse: separate; border-spacing: 2px; font-size: .74rem; }
-.viz-heat-grid th { font-weight: 500; color: var(--muted); padding: 0 .25rem; white-space: nowrap; }
-.viz-heat-grid tbody th { text-align: left; color: var(--ink); max-width: 11rem; overflow: hidden; text-overflow: ellipsis; position: sticky; left: 0; background: var(--surface); }
-.viz-heat-grid td.num { text-align: right; padding-right: .4rem; font-variant-numeric: tabular-nums; }
-.viz-heat-grid td.cell { width: 18px; min-width: 18px; height: 18px; border-radius: 3px; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(11,11,11,.06); }
-.viz-heat-grid td.cell:hover, .viz-heat-grid td.cell:focus-visible { outline: 2px solid var(--navy); outline-offset: 0; }
 
 .stat-tile .delta { font-size: .76rem; font-weight: 600; }
 .stat-tile .delta.good { color: #006c10; }
@@ -83,3 +73,54 @@ kbd { font: 500 .7rem var(--mono); border: 1px solid var(--line-strong); border-
 .viz-tip-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: .4rem; align-items: center; }
 .viz-tip-row i { width: 10px; height: 10px; border-radius: 2px; }
 .viz-tip-row strong { font-size: .9rem; }
+
+/* Heat map (bands, labelled cells, headcount, average bar) */
+.viz-heat-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: 0 0 .5rem; padding: 0; font-size: .78rem; color: var(--muted); }
+.viz-heat-legend li { display: inline-flex; align-items: center; gap: .35rem; }
+.viz-heat-legend i { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.viz-heat-legend i.none { background: repeating-linear-gradient(135deg, #eef1f6 0 3px, #fff 3px 6px); box-shadow: inset 0 0 0 1px var(--line); }
+.viz-heat-legend .ramp { display: inline-flex; } .viz-heat-legend .ramp i { width: 18px; border-radius: 0; }
+.viz-heat-scroll { overflow-x: auto; }
+.viz-heat-grid { border-collapse: separate; border-spacing: 2px; font-size: .74rem; }
+.viz-heat-grid th { font-weight: 500; color: var(--muted); padding: 0 .3rem; white-space: nowrap; }
+.viz-heat-grid .hg-name { text-align: left; color: var(--ink); min-width: 9rem; max-width: 13rem; overflow: hidden; text-overflow: ellipsis;
+  position: sticky; left: 0; background: var(--surface); z-index: 1; font-weight: 600; }
+.viz-heat-grid thead .hg-name { color: var(--muted); font-weight: 500; }
+.viz-heat-grid .hg-day { width: var(--cell); min-width: var(--cell); padding: 0; text-align: center; vertical-align: bottom; line-height: 1.1; }
+.viz-heat-grid .hg-day b { display: block; color: var(--ink); font-weight: 600; }
+.viz-heat-grid .hg-day span { display: block; font-size: .64rem; }
+.viz-heat-grid .hg-day .hg-mon { color: var(--navy); font-weight: 700; text-transform: uppercase; font-size: .6rem; }
+.viz-heat-grid .hg-day.sun b, .viz-heat-grid .hg-day.sun span { color: var(--faint); }
+.viz-heat-grid td.num { text-align: right; padding: 0 .45rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.viz-heat-grid td.hg-avg { position: relative; min-width: 3.8rem; font-weight: 600; color: var(--ink); }
+.viz-heat-grid td.hg-avg i { position: absolute; left: .45rem; right: .45rem; bottom: 1px; height: 3px; border-radius: 2px; max-width: calc(100% - .9rem); }
+.viz-heat-grid td.cell { width: var(--cell); min-width: var(--cell); height: 26px; border-radius: 4px; cursor: pointer; text-align: center;
+  font: 600 .7rem var(--font); font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px rgba(11, 11, 11, .05); }
+.viz-heat-grid td.cell.none { cursor: default; background: repeating-linear-gradient(135deg, #eef1f6 0 3px, #fff 3px 6px) !important; }
+.viz-heat-grid td.cell:hover:not(.none), .viz-heat-grid td.cell:focus-visible { outline: 2px solid var(--navy); outline-offset: 0; }
+
+/* Chart / Table switch inside a panel */
+.viz-cot { display: grid; gap: .5rem; }
+.viz-cot-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .5rem; }
+.viz-cot-bar .seg button { padding: .28rem .65rem; font-size: .78rem; }
+
+/* Horizontal bar list */
+.hbars { display: grid; gap: 2px; }
+.hbar { display: grid; grid-template-columns: minmax(7rem, 13rem) minmax(0, 1fr) 4.6rem; gap: .7rem; align-items: center; width: 100%;
+  border: 0; background: none; padding: .32rem .4rem; border-radius: 6px; font: inherit; font-size: .84rem; color: var(--ink); text-align: left; }
+button.hbar { cursor: pointer; }
+button.hbar:hover, button.hbar:focus-visible { background: var(--blue-50); }
+.hbar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: grid; }
+.hbar-name small { color: var(--faint); font-size: .72rem; overflow: hidden; text-overflow: ellipsis; }
+.hbar-track { position: relative; height: 14px; background: var(--surface-2); border-radius: 4px; }
+.hbar-fill { display: block; height: 100%; border-radius: 0 4px 4px 0; transition: width .5s ease; }
+.hbar-stack { display: flex; gap: 2px; height: 100%; }
+.hbar-stack i { display: block; height: 100%; min-width: 2px; }
+.hbar-stack i:last-child { border-radius: 0 4px 4px 0; }
+.hbar-ref { position: absolute; top: -3px; bottom: -3px; width: 0; border-left: 1px dashed #666; }
+.hbar-val { text-align: right; font-weight: 600; color: var(--navy); }
+.hbar-refs { padding-top: 0; padding-bottom: 0; }
+.hbar-refs .hbar-track { background: none; height: 14px; }
+.hbar-refs em { position: absolute; transform: translateX(-50%); font: 400 11px var(--font); font-style: normal; color: #666; white-space: nowrap; }
+@media (max-width: 640px) { .hbar { grid-template-columns: minmax(5rem, 8rem) minmax(0, 1fr) 3.6rem; gap: .45rem; } }
+@media (prefers-reduced-motion: reduce) { .hbar-fill { transition: none; } }

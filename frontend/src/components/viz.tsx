@@ -261,41 +261,87 @@ export function GroupedColumns({ labels, series, label }: {
   );
 }
 
-/** Group x date heat-map on one blue ramp (light = low, dark = high); each cell has a tooltip and opens its drill-down. */
-export function Heatmap({ groups, dates, values, averages, unit = "%", onCell, groupLabel = "HOD" }: {
+/** Fixed bands for a percentage heat map (one blue ramp, light = low): the same 75 / 90 cut-offs as the rest of the portal. */
+export const PCT_BANDS: { from: number; label: string; bg: string; fg: string }[] = [
+  { from: 90, label: "90% and above", bg: "#1757ac", fg: "#ffffff" },
+  { from: 75, label: "75 to 90%", bg: "#338ced", fg: "#ffffff" },
+  { from: 50, label: "50 to 75%", bg: "#84b9f3", fg: "#0b1428" },
+  { from: -Infinity, label: "below 50%", bg: "#cce3fd", fg: "#0b1428" },
+];
+const band = (v: number) => PCT_BANDS.find((b) => v >= b.from)!;
+
+/**
+ * Group x day heat map. For percentages the colour comes from fixed bands (legend above); other units use the blue ramp
+ * between the lowest and highest value. Each cell shows its rounded value when there is room, has a tooltip, and opens
+ * its drill-down. Rows can carry a headcount; the average column has a small bar.
+ */
+export function Heatmap({ groups, dates, values, averages, unit = "%", onCell, groupLabel = "HOD", people }: {
   groups: string[]; dates: string[]; values: (number | null)[][]; averages?: (number | null)[]; unit?: string;
-  onCell?: (group: string, date: string) => void; groupLabel?: string;
+  onCell?: (group: string, date: string) => void; groupLabel?: string; people?: number[];
 }) {
   const [tip, setTip] = useState<{ g: number; d: number } | null>(null);
+  const [box, W] = useWidth<HTMLDivElement>(900);
   const flat = values.flat().filter((v): v is number => v !== null);
   const lo = flat.length ? Math.min(...flat) : 0, hi = flat.length ? Math.max(...flat) : 100;
-  const color = (v: number | null) => {
-    if (v === null) return "transparent";
+  const pct = unit === "%";
+  const paint = (v: number | null): { bg: string; fg: string } => {
+    if (v === null) return { bg: "transparent", fg: "#888" };
+    if (pct) return band(v);
     const k = hi === lo ? BLUE_RAMP.length - 1 : Math.round(((v - lo) / (hi - lo)) * (BLUE_RAMP.length - 1));
-    return BLUE_RAMP[k];
+    return { bg: BLUE_RAMP[k], fg: k >= 3 ? "#ffffff" : "#0b1428" };
   };
+  const fixed = 200 + (averages ? 64 : 0) + (people ? 48 : 0);
+  const cellW = Math.max(20, Math.min(46, Math.floor((W - fixed) / Math.max(1, dates.length)) - 2));
+  const showText = cellW >= 26;
+  const monthStart = (i: number) => i === 0 || dates[i].slice(0, 7) !== dates[i - 1].slice(0, 7);
   return (
-    <div className="viz-heat">
-      <div className="viz-heat-scale small muted" aria-hidden="true">
-        <span>{lo}{unit}</span><span className="ramp">{BLUE_RAMP.map((c) => <i key={c} style={{ background: c }} />)}</span><span>{hi}{unit}</span>
-      </div>
+    <div className="viz-heat" ref={box}>
+      <ul className="viz-heat-legend" aria-label="Colour key">
+        {pct ? [...PCT_BANDS].reverse().map((b) => <li key={b.label}><i style={{ background: b.bg }} />{b.label}</li>)
+          : <li><span>{lo}{unit}</span><span className="ramp">{BLUE_RAMP.map((c) => <i key={c} style={{ background: c }} />)}</span><span>{hi}{unit}</span></li>}
+        <li><i className="none" />no data or day off</li>
+      </ul>
       <div className="viz-heat-scroll">
-        <table className="viz-heat-grid" role="grid" aria-label={`Attendance by ${groupLabel} and day`}>
-          <thead><tr><th scope="col">{groupLabel}</th>{averages && <th scope="col">Avg</th>}{dates.map((d) => <th key={d} scope="col" title={fmtLong(d)}>{fmtShort(d).split(" ")[0]}</th>)}</tr></thead>
+        <table className="viz-heat-grid" role="grid" aria-label={`Attendance by ${groupLabel} and day`} style={{ ["--cell" as string]: `${cellW}px` }}>
+          <thead>
+            <tr>
+              <th scope="col" className="hg-name">{groupLabel}</th>
+              {people && <th scope="col" className="num">People</th>}
+              {averages && <th scope="col" className="num">Average</th>}
+              {dates.map((d, i) => {
+                const dt = new Date(`${d}T00:00:00`);
+                return (
+                  <th key={d} scope="col" title={fmtLong(d)} className={`hg-day${monthStart(i) ? " m0" : ""}${dt.getDay() === 0 ? " sun" : ""}`}>
+                    {monthStart(i) && <span className="hg-mon">{dt.toLocaleDateString("en-IN", { month: "short" })}</span>}
+                    <b>{dt.getDate()}</b><span>{dt.toLocaleDateString("en-IN", { weekday: "narrow" })}</span>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
           <tbody>
             {groups.map((g, gi) => (
               <tr key={g}>
-                <th scope="row">{g}</th>
-                {averages && <td className="num">{averages[gi] ?? "–"}</td>}
+                <th scope="row" className="hg-name" title={g}>{g}</th>
+                {people && <td className="num muted">{people[gi]}</td>}
+                {averages && (
+                  <td className="num hg-avg">
+                    <span>{averages[gi] === null ? "–" : `${averages[gi]}${unit}`}</span>
+                    {pct && averages[gi] !== null && <i style={{ width: `${Math.max(0, Math.min(100, averages[gi] as number))}%`, background: band(averages[gi] as number).bg }} />}
+                  </td>
+                )}
                 {dates.map((d, di) => {
                   const v = values[gi][di];
+                  const c = paint(v);
                   return (
-                    <td key={d} role="gridcell" className="cell" style={{ background: color(v) }} tabIndex={v === null ? -1 : 0}
+                    <td key={d} role="gridcell" className={`cell${v === null ? " none" : ""}`} style={{ background: c.bg, color: c.fg }} tabIndex={v === null ? -1 : 0}
                       aria-label={`${g}, ${fmtLong(d)}: ${v ?? "no data"}${v !== null ? unit : ""}`}
                       onPointerEnter={() => setTip({ g: gi, d: di })} onPointerLeave={() => setTip(null)}
                       onFocus={() => setTip({ g: gi, d: di })} onBlur={() => setTip(null)}
                       onClick={() => v !== null && onCell?.(g, d)}
-                      onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && v !== null) { e.preventDefault(); onCell?.(g, d); } }} />
+                      onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && v !== null) { e.preventDefault(); onCell?.(g, d); } }}>
+                      {showText && v !== null ? Math.round(v) : ""}
+                    </td>
                   );
                 })}
               </tr>
@@ -304,7 +350,7 @@ export function Heatmap({ groups, dates, values, averages, unit = "%", onCell, g
         </table>
       </div>
       <div className="viz-caption small" aria-live="polite">
-        {tip ? <><strong>{values[tip.g][tip.d] ?? "no data"}{values[tip.g][tip.d] !== null ? unit : ""}</strong> · {groups[tip.g]} · {fmtLong(dates[tip.d])}{onCell ? " · click to see the absent people" : ""}</>
+        {tip ? <><strong>{values[tip.g][tip.d] ?? "no data"}{values[tip.g][tip.d] !== null ? unit : ""}</strong> · {groups[tip.g]} · {fmtLong(dates[tip.d])}{onCell && values[tip.g][tip.d] !== null ? " · click to see the absent people" : ""}</>
           : <span className="muted">Point at a cell for the value; click it to see the people.</span>}
       </div>
     </div>
@@ -560,6 +606,74 @@ export function StackedColumns({ labels, series, label, onSelect, height = 240, 
           {onSelect && <span className="muted">Click to open the day</span>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Chart / Table switch for a block inside a panel (ChartFrame is the panel-level version). Chart first by default. */
+export function ChartOrTable({ label, chart, table, actions, initial = "chart" }: {
+  label: string; chart: ReactNode; table: ReactNode; actions?: ReactNode; initial?: "chart" | "table";
+}) {
+  const [view, setView] = useState(initial);
+  return (
+    <div className="viz-cot">
+      <div className="viz-cot-bar">
+        {actions}
+        <div className="seg" role="group" aria-label={`${label}: view`}>
+          <button type="button" className={view === "chart" ? "on" : ""} aria-pressed={view === "chart"} onClick={() => setView("chart")}>Chart</button>
+          <button type="button" className={view === "table" ? "on" : ""} aria-pressed={view === "table"} onClick={() => setView("table")}>Table</button>
+        </div>
+      </div>
+      {view === "chart" ? chart : <div className="viz-table">{table}</div>}
+    </div>
+  );
+}
+
+export interface BarSegment { key: string; name: string; value: number; color: string }
+export interface BarRow { label: string; value: number; display?: string; sub?: string; color?: string; segments?: BarSegment[] }
+
+/**
+ * Horizontal bars, one row per item: name, bar, value. A row can be one bar or a stack of segments (2px gaps).
+ * Dashed reference lines mark thresholds (e.g. 75% and 90%). Rows are buttons when onSelect is given.
+ * Long lists show the first `limit` rows with a "Show all" toggle.
+ */
+export function HBarList({ rows, label, max, unit = "", onSelect, refs = [], legend, limit = 12, color = SERIES[0] }: {
+  rows: BarRow[]; label: string; max?: number; unit?: string; onSelect?: (row: BarRow) => void; refs?: { value: number; label: string }[];
+  legend?: { name: string; color: string }[]; limit?: number; color?: string;
+}) {
+  const [all, setAll] = useState(false);
+  const top = max ?? Math.max(1, ...rows.map((r) => (r.segments ? r.segments.reduce((n, s) => n + s.value, 0) : r.value)));
+  const shown = all ? rows : rows.slice(0, limit);
+  if (!rows.length) return <p className="muted small">Nothing to show.</p>;
+  return (
+    <div className="hbars" role="group" aria-label={label}>
+      {legend && <ul className="viz-legend">{legend.map((l) => <li key={l.name}><i style={{ background: l.color }} />{l.name}</li>)}</ul>}
+      {refs.length > 0 && (
+        <div className="hbar hbar-refs" aria-hidden="true">
+          <span /><span className="hbar-track">{refs.map((r) => <em key={r.label} style={{ left: `${(100 * r.value) / top}%` }}>{r.label}</em>)}</span><span />
+        </div>
+      )}
+      {shown.map((r) => {
+        const body = (
+          <>
+            <span className="hbar-name" title={r.label}>{r.label}{r.sub && <small>{r.sub}</small>}</span>
+            <span className="hbar-track">
+              {r.segments
+                ? <span className="hbar-stack" style={{ width: `${(100 * r.segments.reduce((n, s) => n + s.value, 0)) / top}%` }}>
+                    {r.segments.map((s) => s.value > 0 && <i key={s.key} style={{ flexGrow: s.value, background: s.color }} title={`${s.name}: ${s.value}`} />)}
+                  </span>
+                : <span className="hbar-fill" style={{ width: `${Math.max(0, Math.min(100, (100 * r.value) / top))}%`, background: r.color ?? color }} />}
+              {refs.map((x) => <b key={x.label} className="hbar-ref" style={{ left: `${(100 * x.value) / top}%` }} />)}
+            </span>
+            <span className="hbar-val num">{r.display ?? `${r.value}${unit}`}</span>
+          </>
+        );
+        const aria = `${r.label}: ${r.display ?? `${r.value}${unit}`}${r.segments ? `; ${r.segments.map((s) => `${s.name} ${s.value}`).join(", ")}` : ""}`;
+        return onSelect
+          ? <button key={r.label} type="button" className="hbar" aria-label={aria} onClick={() => onSelect(r)}>{body}</button>
+          : <div key={r.label} className="hbar" role="img" aria-label={aria}>{body}</div>;
+      })}
+      {rows.length > limit && <button type="button" className="link-btn small" onClick={() => setAll((v) => !v)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
     </div>
   );
 }

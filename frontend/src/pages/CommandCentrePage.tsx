@@ -4,7 +4,7 @@ import { api, ApiError } from "../api/client";
 import { useApi, withQuery } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { DataTable, ErrorNotice, Loading, Notice, type BadgeKind, type Column } from "../components/ui";
-import { ChartFrame, MultiTrend, SERIES } from "../components/viz";
+import { ChartFrame, ChartOrTable, HBarList, MultiTrend, SERIES } from "../components/viz";
 import { formatDate as fmtDate, formatDateTime } from "../format";
 import { Hive, prefersReducedMotion, type HiveCell } from "./commandCentre/hive";
 import { LiveToday, minutesAgo, useLive } from "./commandCentre/LiveToday";
@@ -222,6 +222,9 @@ export function CommandCentrePage() {
   const [liveDay, setLiveDay] = useState("");
   const liveApi = useLive(scope, liveGroup, liveDay);
   const live = liveApi.data;
+  // the band and the hive always show today's default view (HO, Plant and Pocket Sales by location), whatever the panel shows
+  const bandApi = useLive("", "location");
+  const band = bandApi.data;
   const [syncing, setSyncing] = useState(false);
   const [editSales, setEditSales] = useState(false);
   const [salesVersion, setSalesVersion] = useState(0);
@@ -248,18 +251,19 @@ export function CommandCentrePage() {
   const a = data?.attendance ?? null;
   const sl = data?.sales.latest ?? null;
   // the hive shows live attendance from Pocket HRMS by location when today has data; else the last processed day
-  const liveHive = !!live && live.is_today && !liveDay && live.group === "location" && live.groups.filter((g) => g.name !== "Not set").length > 1;
+  const liveHive = !!band && band.is_today && band.groups.filter((g) => g.name !== "Not set").length > 1;
   const cells: HiveCell[] = useMemo(() => {
-    if (liveHive && live) return live.groups.filter((g) => g.name !== "Not set").map((g) => ({ name: g.name, value: g.present_pct, employees: g.expected }));
+    if (liveHive && band) return band.groups.filter((g) => g.name !== "Not set").map((g) => ({ name: g.name, value: g.present_pct, employees: g.expected }));
     if (!a) return [];
     const loc = (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS");
     return loc.length > 1
       ? loc.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }))
       : a.by_hod.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }));
-  }, [a, live, liveHive]);
+  }, [a, band, liveHive]);
+  const bandToday = !!band && band.is_today;
   const hiveByLocation = liveHive || (!!a && (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS").length > 1);
   const pickCell = (n: string) => liveHive
-    ? open(`Location: ${n} (live)`, withQuery("/v1/command-centre/live/people", { category: scope, group: "location", name: n }))
+    ? open(`Location: ${n} (live)`, withQuery("/v1/command-centre/live/people", { group: "location", name: n }))
     : open(`${hiveByLocation ? "Location" : "HOD"}: ${n}`, withQuery("/v1/command-centre/attendance",
         { date: a?.date, ...(hiveByLocation ? { location: n } : { hod: n }) }));
 
@@ -319,28 +323,35 @@ export function CommandCentrePage() {
             {" · "}updated {when(data.generated_at)}</p>
           <p className="cc-headline">{greeting()}{me ? `, ${me.display_name.split(" ")[0]}` : ""}. {headline}</p>
           <dl className="cc-today-facts">
-            <div><dt>Head Office</dt><dd>{a?.attendance_pct === null || !a ? "–" : `${a.attendance_pct}%`}<span>{a ? fmtDate(a.date) : "no day yet"}</span></dd></div>
-            <div><dt>Field Sales</dt><dd>{sl?.attendance_pct === null || !sl ? "–" : `${sl.attendance_pct}%`}<span>{sl ? fmtDate(sl.date) : "no day yet"}</span></dd></div>
-            <div><dt>In office now</dt><dd>{live && live.is_today ? live.counts.in_office : "–"}<span>{!live?.synced.attendance ? "waiting for Pocket HRMS"
-              : live.is_today ? `live, ${minutesAgo(live.synced.attendance)}` : "no punches for today yet"}</span></dd></div>
-            <div><dt>Emails waiting</dt><dd>{emails}<span>for approval</span></dd></div>
+            <div className="fact-main">
+              <dt>Present now</dt>
+              <dd>{bandToday && band.present_pct !== null && band.present_pct !== undefined ? `${band.present_pct}%` : "–"}
+                <span>{bandToday ? `${band.counts.in_office + band.counts.left} of ${band.expected} punched in · HO, Plant, Pocket Sales` : "no punches for today yet"}</span></dd>
+            </div>
+            <div><dt>In office now</dt><dd>{bandToday ? band.counts.in_office : "–"}<span>punched in, not out</span></dd></div>
+            <div><dt>Late today</dt><dd className={bandToday && band.late ? "tone-warn" : ""}>{bandToday ? band.late : "–"}<span>after {band?.late_after ?? "–"}</span></dd></div>
+            <div><dt>Field Sales</dt><dd>{sl?.attendance_pct === null || !sl ? "–" : `${sl.attendance_pct}%`}<span>{sl ? `Bizom, ${fmtDate(sl.date)}` : "no Bizom day yet"}</span></dd></div>
+            <div><dt>Emails waiting</dt><dd><Link to="/mail">{emails}</Link><span>for approval</span></dd></div>
           </dl>
           <div className="cc-today-tools">
-            <label>
-              <span>Day</span>
-              <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Day to show">
-                <option value="">Latest processed day</option>
-                {(data.days?.ho ?? []).map((d) => <option key={d} value={d}>{fmtDate(d)}</option>)}
-              </select>
-            </label>
-            <button type="button" className="btn cc-ghost-dark btn-small" onClick={reload} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
+            <span className={`cc-band-sync${band?.synced.attendance ? "" : " off"}`}>
+              <span className="live-dot" aria-hidden="true" />
+              {band?.synced.attendance ? `Pocket HRMS synced ${minutesAgo(band.synced.attendance)}` : "Waiting for the first Pocket HRMS sync"}
+            </span>
+            <button type="button" className="btn cc-ghost-dark btn-small" onClick={() => { reload(); bandApi.reload(); liveApi.reload(); }} disabled={loading}>
+              {loading ? "Refreshing..." : "Refresh"}
+            </button>
           </div>
         </div>
         <div className="cc-hive">
           <Hive cells={cells} label={`Attendance by ${hiveByLocation ? "location" : "HOD"}, ${liveHive ? "live today" : a ? fmtDate(a.date) : ""}: taller and greener is better`}
             onPick={pickCell} />
-          <p className="cc-hive-key"><span className="k-ok" /> 90% and above <span className="k-warn" /> 75 to 90% <span className="k-fail" /> below 75%
-            <em>{hiveByLocation ? "Each cell is a location" : "Each cell is an HOD"}{liveHive ? ", live from Pocket HRMS" : a ? `, ${fmtDate(a.date)}` : ""}; click one to see its people.</em></p>
+          <div className="cc-hive-key">
+            <ul aria-label="Colour key">
+              <li><i className="k-ok" />90% and above</li><li><i className="k-warn" />75 to 90%</li><li><i className="k-fail" />below 75%</li>
+            </ul>
+            <p>{hiveByLocation ? "Each cell is a location" : "Each cell is an HOD"}{liveHive ? ", live from Pocket HRMS" : a ? `, ${fmtDate(a.date)}` : ""}; taller is better. Click one to see its people.</p>
+          </div>
         </div>
       </section>
 
@@ -421,7 +432,17 @@ export function CommandCentrePage() {
 
       <div className="cc-reveal cc-sides">
         <section className="panel" aria-labelledby="ho-h">
-          <div className="panel-head"><h2 id="ho-h">Head Office and Plant</h2><span className="muted small">{a ? `${fmtDate(a.date)} · vs previous day` : "no day processed yet"}</span></div>
+          <div className="panel-head">
+            <div><h2 id="ho-h">Head Office and Plant</h2> <span className="cc-chip">Module 1</span>
+              <span className="muted small">{a ? `${fmtDate(a.date)} · vs previous day` : "no day processed yet"}</span></div>
+            <label className="cc-day">
+              <span className="sr-only">Module 1 day</span>
+              <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Day to show">
+                <option value="">Latest processed day</option>
+                {(data.days?.ho ?? []).map((d) => <option key={d} value={d}>{fmtDate(d)}</option>)}
+              </select>
+            </label>
+          </div>
           {!a ? <Notice>No Head Office day processed yet.</Notice> : (
             <div className="kpis">
               <Kpi label="Attendance" value={a.attendance_pct} unit="%" decimals={1} delta={dl("attendance_pct", "up", " pts")}
@@ -502,19 +523,18 @@ function Breakdown({ tab, data, open, att, wf }: {
     const items = tab === "department" ? data.workforce.by_department : data.workforce.by_category;
     const label = tab === "department" ? "Department" : "Category";
     if (!items.length) return <p className="muted small">The Pocket HRMS employee master is not synchronised yet.</p>;
-    const max = Math.max(...items.map((i) => i.count), 1);
+    const total = items.reduce((n, i) => n + i.count, 0);
     return (
       <>
-        <p className="muted small">Active headcount from the Pocket HRMS employee master.</p>
-        <ul className="barlist">
-          {items.map((i) => (
-            <li key={i.name}><button type="button" onClick={() => open(`${label}: ${i.name}`, wf({ [tab]: i.name }))}>
-              <span className="barlist-name">{i.name}</span>
-              <span className="barlist-track"><span style={{ width: `${(100 * i.count) / max}%` }} /></span>
-              <span className="barlist-count num">{i.count}</span>
-            </button></li>
-          ))}
-        </ul>
+        <p className="muted small">Active headcount from the Pocket HRMS employee master · {total} people · click a bar to see them</p>
+        <ChartOrTable label={`Headcount by ${label.toLowerCase()}`}
+          chart={<HBarList label={`Headcount by ${label.toLowerCase()}`} limit={15}
+            onSelect={(r) => open(`${label}: ${r.label}`, wf({ [tab]: r.label }))}
+            rows={items.map((i) => ({ label: i.name, value: i.count, display: `${i.count}`, sub: `${Math.round((1000 * i.count) / Math.max(1, total)) / 10}% of all` }))} />}
+          table={<DataTable rows={items} rowKey={(i) => i.name} pageSize={15} exportName={`headcount-by-${tab}`} search={items.length > 15}
+            columns={[{ header: label, render: (i) => <button type="button" className="link-btn" onClick={() => open(`${label}: ${i.name}`, wf({ [tab]: i.name }))}>{i.name}</button>, value: (i) => i.name },
+                      { header: "People", render: (i) => i.count, value: (i) => i.count },
+                      { header: "Share", render: (i) => `${Math.round((1000 * i.count) / Math.max(1, total)) / 10}%`, value: (i) => i.count }]} />} />
       </>
     );
   }
@@ -542,7 +562,12 @@ function Breakdown({ tab, data, open, att, wf }: {
   return (
     <>
       <p className="muted small">{fmtDate(a.date)} · lowest attendance first · click a name to see the people</p>
-      <DataTable rows={rows} rowKey={(r) => r.name} pageSize={10} columns={cols} search={rows.length > 10} />
+      <ChartOrTable label={`Attendance by ${label}`}
+        chart={<HBarList label={`Attendance by ${label}, ${fmtDate(a.date)}`} max={100} limit={15} refs={[{ value: 75, label: "75%" }, { value: 90, label: "90%" }]}
+          onSelect={(r) => open(`${label}: ${r.label}`, att("", undefined, { [key]: r.label }))}
+          rows={rows.map((r) => ({ label: r.name, value: r.attendance_pct ?? 0, display: r.attendance_pct === null ? "–" : `${r.attendance_pct}%`,
+            sub: `${r.employees} people${r.absent > 0 ? ` · ${r.absent} absent` : ""}${r.missing_punch > 0 ? ` · ${r.missing_punch} missing punch` : ""}` }))} />}
+        table={<DataTable rows={rows} rowKey={(r) => r.name} pageSize={10} columns={cols} search={rows.length > 10} exportName={`attendance-by-${tab}`} />} />
     </>
   );
 }

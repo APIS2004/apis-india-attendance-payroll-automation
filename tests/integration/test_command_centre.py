@@ -305,6 +305,7 @@ def test_pocket_sales_people_join_the_live_view_and_history(settings, engine, mo
         assert h["summary"]["present_pct"] == 66.7 and h["summary"]["absent_days"] == 1 and h["summary"]["days"] == 1
         assert h["absent_people"][0]["code"] == "SL00001" and h["previous"]["days"] == 0
         assert set(h["heatmap"]["groups"]) == {"HO Delhi", "Rudrapur", "Delhi"} and h["heatmap"]["dates"] == ["2026-11-13"]
+        assert h["heatmap"]["people"] == [1, 1, 1]
         late = c.get("/api/v1/command-centre/history", params={"from": "2026-11-13", "to": "2026-11-13", "category": "all"}).json()
         assert late["days"][0]["expected"] == EVERYONE_EXPECTED
         assert c.get("/api/v1/command-centre/history", params={"from": "2026-08-01", "to": "2026-11-16"}).status_code == 422

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useApi, withQuery } from "../../api/useApi";
 import { DataTable, ErrorNotice, Loading, Notice, type Column } from "../../components/ui";
-import { Columns, SERIES } from "../../components/viz";
+import { ChartOrTable, Columns, HBarList, SERIES } from "../../components/viz";
 import { formatDate, formatDateTime } from "../../format";
 
 export type LiveState = "in_office" | "left" | "on_duty" | "leave" | "off" | "not_in";
@@ -164,14 +164,26 @@ export function LiveToday({ live, error, scope, setScope, group, setGroup, open,
               onSelect={(b) => open(`First punch ${b.label}`, people({ arrived: b.label }))} />
           </div>
           <div className="live-groups">
-            <div className="live-groups-head">
-              <h3>By {groupLabel.toLowerCase()}</h3>
-              <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group live attendance by">
-                {GROUPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-              </select>
-            </div>
-            <DataTable rows={live.groups} rowKey={(r) => r.name} pageSize={8} columns={cols} search={live.groups.length > 8}
-              empty="Nobody in this group." />
+            <h3>By {groupLabel.toLowerCase()} <span className="muted small">· lowest present first · share of each group's people</span></h3>
+            <ChartOrTable label={`Live by ${groupLabel.toLowerCase()}`}
+              actions={<select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Group live attendance by">
+                {GROUPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
+              chart={<HBarList label={`Live attendance by ${groupLabel.toLowerCase()}`} max={100}
+                refs={[{ value: 75, label: "75%" }, { value: 90, label: "90%" }]}
+                legend={[{ name: "Punched in", color: STATE_COLORS.in_office }, { name: "On duty", color: STATE_COLORS.on_duty },
+                         { name: "On leave", color: STATE_COLORS.leave }, { name: day ? "Absent" : "Not punched in", color: STATE_COLORS.not_in }]}
+                onSelect={(r) => open(`${groupLabel}: ${r.label}`, people({ group, name: r.label }))}
+                rows={live.groups.map((g) => {
+                  const share = (n: number) => Math.round((1000 * n) / Math.max(1, g.expected)) / 10;
+                  return { label: g.name, value: g.present_pct ?? 0, display: g.present_pct === null ? "–" : `${g.present_pct}%`,
+                    sub: `${g.arrived} of ${g.expected} in${g.late ? ` · ${g.late} late` : ""}`,
+                    segments: [{ key: "in", name: "Punched in %", value: share(g.arrived), color: STATE_COLORS.in_office },
+                               { key: "od", name: "On duty %", value: share(g.on_duty), color: STATE_COLORS.on_duty },
+                               { key: "lv", name: "On leave %", value: share(g.leave), color: STATE_COLORS.leave },
+                               { key: "ni", name: "Not in %", value: share(g.not_in), color: STATE_COLORS.not_in }] };
+                })} />}
+              table={<DataTable rows={live.groups} rowKey={(r) => r.name} pageSize={8} columns={cols} search={live.groups.length > 8}
+                exportName={`live-by-${group}`} empty="Nobody in this group." />} />
           </div>
         </div>
       )}
