@@ -217,21 +217,42 @@ def _anniversary(doj: date, today: date) -> date:
         return date(today.year, 2, 28)
 
 
-def people_events(s: Session, today: date, days: int = 30) -> dict:
-    """Joiners, leavers, people serving notice, work anniversaries in the next 7 days and the next holidays."""
-    since = today - timedelta(days=days)
-    emps = list(s.scalars(select(PocketEmployee)))
+def _month_end(y: int, m: int) -> date:
+    return (date(y + (m == 12), m % 12 + 1, 1)) - timedelta(days=1)
+
+
+def _on_roll(e: PocketEmployee, day: date) -> bool:
+    """On the roll at the end of `day`: joined by then and not yet past the last working day. Without a last working
+    day, an inactive record counts as gone (Pocket HRMS sometimes deactivates without one)."""
+    if e.date_of_joining is None or e.date_of_joining > day:
+        return False
+    if e.last_working_date is not None:
+        return e.last_working_date >= day
+    return bool(e.is_active) and e.missing_since is None
+
+
+def people_events(s: Session, today: date, days: int = 30, category: str = "") -> dict:
+    """Joiners and leavers in the last `days`, people serving notice, work anniversaries in the next 7 days and the next
+    holidays; plus headcount, net change, annualised attrition, a 12-month joiner / leaver / headcount series and where
+    joiners and leavers are, by category and department. `category` ("" = everyone) narrows every figure but holidays."""
+    since = today - timedelta(days=days - 1)
+    every = list(s.scalars(select(PocketEmployee)))
+    categories = sorted({e.category for e in every if e.category})
+    emps = [e for e in every if not category or (e.category or "") == category]
     active = [e for e in emps if e.is_active and e.missing_since is None]
 
     def card(e: PocketEmployee, when: date | None, extra: dict | None = None) -> dict:
         return {"code": e.code, "name": e.name, "department": e.department, "designation": e.designation, "location": e.location,
                 "category": e.category, "date": when.isoformat() if when else None, **(extra or {})}
 
-    joiners = sorted((card(e, e.date_of_joining) for e in active if e.date_of_joining and since <= e.date_of_joining <= today),
+    join_e = [e for e in active if e.date_of_joining and since <= e.date_of_joining <= today]
+    leave_e = [e for e in emps if e.last_working_date and since <= e.last_working_date <= today]
+    joiners = sorted((card(e, e.date_of_joining) for e in join_e), key=lambda r: r["date"], reverse=True)
+    leavers = sorted((card(e, e.last_working_date, {"tenure_years": round((e.last_working_date - e.date_of_joining).days / 365.25, 1)
+                                                    if e.date_of_joining else None}) for e in leave_e),
                      key=lambda r: r["date"], reverse=True)
-    leavers = sorted((card(e, e.last_working_date) for e in emps if e.last_working_date and since <= e.last_working_date <= today),
-                     key=lambda r: r["date"], reverse=True)
-    notice = sorted((card(e, e.resignation_date, {"last_day": e.last_working_date.isoformat() if e.last_working_date else None})
+    notice = sorted((card(e, e.resignation_date, {"last_day": e.last_working_date.isoformat() if e.last_working_date else None,
+                                                  "days_left": (e.last_working_date - today).days if e.last_working_date else None})
                      for e in active if e.resignation_date and (e.last_working_date is None or e.last_working_date >= today)),
                     key=lambda r: r["last_day"] or "9999")
     week = today + timedelta(days=7)
@@ -242,13 +263,42 @@ def people_events(s: Session, today: date, days: int = 30) -> dict:
             if today <= d <= week:
                 anniv.append(card(e, d, {"years": today.year - e.date_of_joining.year}))
     anniv.sort(key=lambda r: (r["date"], -r["years"]))
+
+    start_n = sum(1 for e in emps if _on_roll(e, since - timedelta(days=1)))
+    avg_n = (start_n + len(active)) / 2
+    attrition = round(100 * len(leave_e) / avg_n * 365 / days, 1) if avg_n else None
+    months = []
+    y, m = today.year, today.month
+    for _ in range(12):
+        months.append((y, m))
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    monthly = []
+    for y, m in reversed(months):
+        first, last = date(y, m, 1), min(_month_end(y, m), today)
+        monthly.append({"month": f"{y}-{m:02d}", "partial": last < _month_end(y, m),
+                        "joiners": sum(1 for e in emps if e.date_of_joining and first <= e.date_of_joining <= last),
+                        "leavers": sum(1 for e in emps if e.last_working_date and first <= e.last_working_date <= last),
+                        "headcount": sum(1 for e in emps if _on_roll(e, last))})
+
+    def split(attr: str) -> list[dict]:
+        j = Counter(getattr(e, attr) or "Not set" for e in join_e)
+        lv = Counter(getattr(e, attr) or "Not set" for e in leave_e)
+        hc = Counter(getattr(e, attr) or "Not set" for e in active)
+        return sorted(({"name": k, "joiners": j[k], "leavers": lv[k], "headcount": hc[k]} for k in set(j) | set(lv)),
+                      key=lambda r: (-(r["joiners"] + r["leavers"]), r["name"]))
+
     hol: dict[date, dict] = {}
     for h in s.scalars(select(PocketHoliday).where(PocketHoliday.holiday_date >= today, PocketHoliday.missing_since.is_(None))
                        .order_by(PocketHoliday.holiday_date)):
         x = hol.setdefault(h.holiday_date, {"date": h.holiday_date.isoformat(), "name": h.name, "locations": set(), "optional": h.is_optional})
         x["locations"].add(h.location)
-    holidays = [{**v, "locations": sorted(v["locations"]), "days_away": (d - today).days} for d, v in sorted(hol.items())[:4]]
+    holidays = [{**v, "locations": sorted(v["locations"]), "days_away": (d - today).days, "weekday": d.strftime("%a")}
+                for d, v in sorted(hol.items())[:6]]
     return {"source": "Pocket HRMS Employee Master and Get Holidays APIs", "today": today.isoformat(), "window_days": days,
+            "from": since.isoformat(), "category": category, "categories": categories,
+            "summary": {"headcount": len(active), "start_headcount": start_n, "joiners": len(join_e), "leavers": len(leave_e),
+                        "net": len(join_e) - len(leave_e), "notice": len(notice), "attrition_pct": attrition},
+            "monthly": monthly, "by_category": split("category"), "by_department": split("department")[:12],
             "joiners": joiners, "leavers": leavers, "notice": notice, "anniversaries": anniv, "holidays": holidays,
             "synced": _last_sync(s, "EMPLOYEES")}
 

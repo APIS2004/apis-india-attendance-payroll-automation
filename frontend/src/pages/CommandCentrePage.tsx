@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useApi, withQuery } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
-import { DataTable, ErrorNotice, Loading, Notice, type BadgeKind, type Column } from "../components/ui";
+import { DataTable, ErrorNotice, Loading, Notice, type Column } from "../components/ui";
 import { ChartFrame, ChartOrTable, HBarList, MultiTrend, SERIES } from "../components/viz";
 import { formatDate as fmtDate, formatDateTime } from "../format";
 import { Hive, prefersReducedMotion, type HiveCell } from "./commandCentre/hive";
 import { LiveToday, minutesAgo, useLive } from "./commandCentre/LiveToday";
 import { useScrollMotion } from "./commandCentre/motion";
+import { Kpi, type Delta } from "./commandCentre/Kpi";
+import { LiveKpis, ModeTabs, ModuleHistory, type Mode } from "./commandCentre/ModuleViews";
 import { PeopleEvents } from "./commandCentre/PeopleEvents";
 import { PocketHistory } from "./commandCentre/PocketHistory";
 import { PocketSalesDialog } from "./commandCentre/PocketSales";
@@ -60,72 +62,6 @@ const ACTIONS: Record<string, { permission: string; path: string; body: (s: Stag
 
 export function when(iso: string | null | undefined): string {
   return iso ? formatDateTime(iso) : "never";
-}
-
-/** Counts a number up once when it first appears; static under reduced motion and in tests. */
-function useCountUp(value: number | null | undefined, decimals = 0): string {
-  const [shown, setShown] = useState<number | null>(null);
-  const target = value ?? null;
-  useEffect(() => {
-    if (target === null || typeof window.matchMedia !== "function" || prefersReducedMotion()) { setShown(target); return; }
-    let frame = 0;
-    const start = performance.now();
-    const step = (now: number) => {
-      const t = Math.min(1, (now - start) / 700);
-      setShown(target * (1 - Math.pow(1 - t, 3)));
-      if (t < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [target]);
-  if (target === null) return "–";
-  return (shown ?? target).toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-}
-
-interface Delta { by: number | null; vs: string; goodWhen: "up" | "down"; unit?: string }
-
-function DeltaMini({ d }: { d: Delta }) {
-  if (d.by === null) return null;
-  const dir = d.by === 0 ? "flat" : d.by > 0 ? "up" : "down";
-  const cls = dir === "flat" ? "flat" : dir === d.goodWhen ? "good" : "bad";
-  return (
-    <span className={`delta-mini delta ${cls}`} title={`Change against ${d.vs}`}>
-      <span aria-hidden="true">{dir === "up" ? "▲" : dir === "down" ? "▼" : "■"}</span> {d.by > 0 ? "+" : ""}{d.by}{d.unit ?? ""}
-      <span className="sr-only"> against {d.vs}{cls === "good" ? ", better" : cls === "bad" ? ", worse" : ""}</span>
-    </span>
-  );
-}
-
-function Spark({ values }: { values: (number | null | undefined)[] }) {
-  const v = values.map((x) => (typeof x === "number" ? x : null));
-  const nums = v.filter((x): x is number => x !== null);
-  if (nums.length < 2) return null;
-  const min = Math.min(...nums), max = Math.max(...nums), w = 80, h = 22;
-  const pts = v.map((x, i) => (x === null ? null : `${((i * w) / (v.length - 1)).toFixed(1)},${(h - 2 - ((x - min) / (max - min || 1)) * (h - 4)).toFixed(1)}`))
-    .filter(Boolean).join(" ");
-  const last = pts.split(" ").pop()!.split(",").map(Number);
-  return (
-    <svg className="kpi-spark" viewBox={`-3 -3 ${w + 6} ${h + 6}`} aria-hidden="true">
-      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={last[0]} cy={last[1]} r="2.6" fill="currentColor" />
-    </svg>
-  );
-}
-
-function Kpi({ label, value, unit = "", decimals = 0, tone, delta, trend, hint, onOpen }: {
-  label: string; value: number | null | undefined; unit?: string; decimals?: number; tone?: BadgeKind; delta?: Delta;
-  trend?: (number | null | undefined)[]; hint?: ReactNode; onOpen?: () => void;
-}) {
-  const shown = useCountUp(value, decimals);
-  const body = (
-    <>
-      <span className="kpi-label">{label}</span>
-      <span className={`kpi-value${tone ? ` tone-${tone}` : ""}`}>{shown}{value !== null && value !== undefined ? unit : ""}</span>
-      <span className="kpi-foot">{delta && <DeltaMini d={delta} />}{trend && <Spark values={trend} />}</span>
-      {hint && <span className="kpi-hint">{hint}</span>}
-    </>
-  );
-  return onOpen ? <button type="button" className="kpi kpi-link" onClick={onOpen}>{body}</button> : <div className="kpi">{body}</div>;
 }
 
 export function DrillPanel({ drill, onClose }: { drill: Drill; onClose: () => void }) {
@@ -209,7 +145,10 @@ const TABS: [Tab, string][] = [["hod", "HOD"], ["location", "Location"], ["manag
 
 export function CommandCentrePage() {
   const [day, setDay] = useState("");
-  const { data, error, loading, reload } = useApi<Summary>(withQuery("/v1/command-centre", { date: day }));
+  const [salesDay, setSalesDay] = useState("");
+  const { data, error, loading, reload } = useApi<Summary>(withQuery("/v1/command-centre", { date: day, sales_date: salesDay }));
+  const [hoChoice, setHoChoice] = useState<Mode | null>(null);
+  const [salesMode, setSalesMode] = useState<Mode>("day");
   const { me, hasPermission } = useAuth();
   const navigate = useNavigate();
   const [drill, setDrill] = useState<Drill | null>(null);
@@ -261,6 +200,8 @@ export function CommandCentrePage() {
       : a.by_hod.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }));
   }, [a, band, liveHive]);
   const bandToday = !!band && band.is_today;
+  // Live first when Pocket HRMS has punches for today; otherwise the last processed Module 1 day
+  const hoMode: Mode = hoChoice ?? (bandToday ? "live" : "day");
   const hiveByLocation = liveHive || (!!a && (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS").length > 1);
   const pickCell = (n: string) => liveHive
     ? open(`Location: ${n} (live)`, withQuery("/v1/command-centre/live/people", { group: "location", name: n }))
@@ -431,49 +372,79 @@ export function CommandCentrePage() {
       </section>
 
       <div className="cc-reveal cc-sides">
-        <section className="panel" aria-labelledby="ho-h">
+        <section className="panel cc-mod" aria-labelledby="ho-h">
           <div className="panel-head">
-            <div><h2 id="ho-h">Head Office and Plant</h2> <span className="cc-chip">Module 1</span>
-              <span className="muted small">{a ? `${fmtDate(a.date)} · vs previous day` : "no day processed yet"}</span></div>
+            <div><h2 id="ho-h">Head Office and Plant</h2> <span className="cc-chip">{hoMode === "live" ? "Pocket HRMS live" : hoMode === "day" ? "Module 1" : "History"}</span>
+              <span className="muted small">{hoMode === "live" ? "right now, against the last 14 days"
+                : hoMode === "day" ? (a ? `${fmtDate(a.date)} · vs previous processed day` : "no day processed yet") : "processed days and Pocket punches"}</span></div>
+            <ModeTabs label="Head Office and Plant view" mode={hoMode} setMode={setHoChoice}
+              modes={[["live", "Live"], ["day", "Day"], ["history", "History"]]} />
+          </div>
+          {hoMode === "day" && (
             <label className="cc-day">
-              <span className="sr-only">Module 1 day</span>
+              <span>Module 1 day</span>
               <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Day to show">
                 <option value="">Latest processed day</option>
                 {(data.days?.ho ?? []).map((d) => <option key={d} value={d}>{fmtDate(d)}</option>)}
               </select>
             </label>
-          </div>
-          {!a ? <Notice>No Head Office day processed yet.</Notice> : (
-            <div className="kpis">
-              <Kpi label="Attendance" value={a.attendance_pct} unit="%" decimals={1} delta={dl("attendance_pct", "up", " pts")}
-                trend={a.trend.map((t) => t.attendance_pct)} hint="Opens analytics and forecast" onOpen={() => navigate("/analytics")} />
-              <Kpi label="Present" value={a.present + a.on_duty + a.wfh} tone="ok" delta={dl("present", "up")} hint="incl. on duty and WFH"
-                onOpen={() => open("Present", att("PRESENT"))} />
-              <Kpi label="Absent" value={a.absent} tone={a.absent ? "fail" : undefined} delta={dl("absent", "down")} trend={a.trend.map((t) => t.absent)}
-                onOpen={() => open("Absent", att("ABSENT"))} />
-              <Kpi label="Missing punch" value={a.missing_punch} tone={a.missing_punch ? "warn" : undefined} delta={dl("missing_punch", "down")}
-                onOpen={() => open("Missing punch", att("MISSING_PUNCH"))} />
-              <Kpi label="Late" value={a.late} tone={a.late ? "warn" : undefined} delta={dl("late", "down")} onOpen={() => open("Late arrivals", att("", "LATE"))} />
-              <Kpi label="Half day / leave" value={a.half_day + a.leave} onOpen={() => open("Half day", att("HALF_DAY"))} />
-            </div>
           )}
+          {hoMode === "live" && <LiveKpis scope="Head Office,Plant" open={open} />}
+          {hoMode === "history" && <ModuleHistory module="ho" onPickDay={(d) => { setDay(d); setHoChoice("day"); }} />}
+          {hoMode === "day" && (!a ? <Notice>No Head Office day processed yet.</Notice> : (
+              <div className="kpis">
+                <Kpi label="Attendance" value={a.attendance_pct} unit="%" decimals={1} delta={dl("attendance_pct", "up", " pts")}
+                  trend={a.trend.map((t) => t.attendance_pct)} hint="Opens analytics and forecast" onOpen={() => navigate("/analytics")} />
+                <Kpi label="Present" value={a.present + a.on_duty + a.wfh} tone="ok" delta={dl("present", "up")} hint="incl. on duty and WFH"
+                  onOpen={() => open("Present", att("PRESENT"))} />
+                <Kpi label="Absent" value={a.absent} tone={a.absent ? "fail" : undefined} delta={dl("absent", "down")} trend={a.trend.map((t) => t.absent)}
+                  onOpen={() => open("Absent", att("ABSENT"))} />
+                <Kpi label="Missing punch" value={a.missing_punch} tone={a.missing_punch ? "warn" : undefined} delta={dl("missing_punch", "down")}
+                  onOpen={() => open("Missing punch", att("MISSING_PUNCH"))} />
+                <Kpi label="Late" value={a.late} tone={a.late ? "warn" : undefined} delta={dl("late", "down")} onOpen={() => open("Late arrivals", att("", "LATE"))} />
+                <Kpi label="Half day / leave" value={a.half_day + a.leave} onOpen={() => open("Half day", att("HALF_DAY"))} />
+              </div>
+            ))}
         </section>
-        <section className="panel" aria-labelledby="fs-h">
-          <div className="panel-head"><h2 id="fs-h">Field Sales</h2><span className="muted small">{sl ? `${fmtDate(sl.date)} · Bizom` : "no Bizom day yet"}</span></div>
-          {!sl ? <Notice>No Bizom day uploaded yet. <Link to="/sales/upload">Upload Bizom files</Link></Notice> : (
-            <div className="kpis">
-              <Kpi label="Attendance" value={sl.attendance_pct} unit="%" decimals={1} delta={sdl("attendance_pct", "up", " pts")}
-                trend={st.map((t) => t.attendance_pct)} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
-              <Kpi label="Present" value={sl.present} tone="ok" delta={sdl("present", "up")} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
-              <Kpi label="Absent" value={sl.absent} tone={sl.absent ? "fail" : undefined} delta={sdl("absent", "down")} trend={st.map((t) => t.absent)}
-                onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
-              <Kpi label="Needs checking" value={sl.needs_checking} tone={sl.needs_checking ? "warn" : undefined} onOpen={() => navigate("/sales/cases")} />
-              <Kpi label="Sales workforce" value={data.sales.sales_workforce_pocket} hint="Active in Pocket HRMS"
-                onOpen={() => open("Sales workforce", wf({ category: "Sales" }))} />
-              <Kpi label="Bizom reports" value={3 - sl.missing_reports.length} unit=" of 3" tone={sl.complete ? "ok" : "fail"}
-                hint={sl.complete ? "complete" : `missing ${sl.missing_reports.join(", ")}`} onOpen={() => navigate("/sales/upload")} />
-            </div>
+        <section className="panel cc-mod" aria-labelledby="fs-h">
+          <div className="panel-head">
+            <div><h2 id="fs-h">Field Sales</h2> <span className="cc-chip">{salesMode === "live" ? "Pocket HRMS live" : salesMode === "day" ? "Bizom" : "History"}</span>
+              <span className="muted small">{salesMode === "live" ? "Sales people tracked by Pocket HRMS punches"
+                : salesMode === "day" ? (sl ? `${fmtDate(sl.date)} · vs previous Bizom day` : "no Bizom day yet") : "Bizom days over a range"}</span></div>
+            <ModeTabs label="Field Sales view" mode={salesMode} setMode={setSalesMode}
+              modes={[["live", "Live"], ["day", "Day"], ["history", "History"]]} />
+          </div>
+          {salesMode === "day" && (
+            <label className="cc-day">
+              <span>Bizom day</span>
+              <select value={salesDay} onChange={(e) => setSalesDay(e.target.value)} aria-label="Field Sales day">
+                <option value="">Latest Bizom day</option>
+                {(data.days?.sales ?? []).map((d) => <option key={d} value={d}>{fmtDate(d)}</option>)}
+              </select>
+            </label>
           )}
+          {salesMode === "live" && (
+            <>
+              <LiveKpis scope="pocket_sales" open={open}
+                empty={<Notice>No Sales people are tracked by Pocket HRMS yet. <button type="button" className="link-btn" onClick={() => setEditSales(true)}>Choose Pocket Sales people</button></Notice>} />
+              <p className="muted small">The rest of Field Sales comes from Bizom, a day later. Sales punches usually reach Pocket HRMS the next day.</p>
+            </>
+          )}
+          {salesMode === "history" && <ModuleHistory module="sales" onPickDay={(d) => { setSalesDay(d); setSalesMode("day"); }} />}
+          {salesMode === "day" && (!sl ? <Notice>No Bizom day uploaded yet. <Link to="/sales/upload">Upload Bizom files</Link></Notice> : (
+              <div className="kpis">
+                <Kpi label="Attendance" value={sl.attendance_pct} unit="%" decimals={1} delta={sdl("attendance_pct", "up", " pts")}
+                  trend={st.map((t) => t.attendance_pct)} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+                <Kpi label="Present" value={sl.present} tone="ok" delta={sdl("present", "up")} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+                <Kpi label="Absent" value={sl.absent} tone={sl.absent ? "fail" : undefined} delta={sdl("absent", "down")} trend={st.map((t) => t.absent)}
+                  onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+                <Kpi label="Needs checking" value={sl.needs_checking} tone={sl.needs_checking ? "warn" : undefined} onOpen={() => navigate("/sales/cases")} />
+                <Kpi label="Sales workforce" value={data.sales.sales_workforce_pocket} hint="Active in Pocket HRMS"
+                  onOpen={() => open("Sales workforce", wf({ category: "Sales" }))} />
+                <Kpi label="Bizom reports" value={3 - sl.missing_reports.length} unit=" of 3" tone={sl.complete ? "ok" : "fail"}
+                  hint={sl.complete ? "complete" : `missing ${sl.missing_reports.join(", ")}`} onOpen={() => navigate("/sales/upload")} />
+              </div>
+            ))}
         </section>
       </div>
 
@@ -488,7 +459,7 @@ export function CommandCentrePage() {
       </section>
 
       <section className="cc-reveal panel" aria-labelledby="ev-h">
-        <div className="panel-head"><h2 id="ev-h">People</h2><span className="muted small">joiners, notice, leavers, anniversaries, holidays</span></div>
+        <div className="panel-head"><h2 id="ev-h">People</h2><span className="muted small">headcount, joiners, leavers, attrition, notice, anniversaries, holidays</span></div>
         <PeopleEvents />
       </section>
 
