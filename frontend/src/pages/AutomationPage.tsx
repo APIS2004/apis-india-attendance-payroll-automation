@@ -24,6 +24,7 @@ interface JobsData {
   runs: JobRun[];
   inbox: string;
   yesterday: string;
+  today?: string;
   keep_months: number;
   backup_keep_days: number;
   database: string;
@@ -145,7 +146,7 @@ export function AutomationPage() {
       {canSend && (
         <Card title="Run now">
           <div className="filter-grid">
-            <Field label="Day"><input type="date" value={day || d.yesterday} onChange={(e) => setDay(e.target.value)} /></Field>
+            <Field label="Day"><input type="date" value={day || d.yesterday} max={d.today ?? d.yesterday} onChange={(e) => setDay(e.target.value)} /></Field>
             <Field label="Emails">
               <select value={dayMode} onChange={(e) => setDayMode(e.target.value as "manual" | "auto")}>
                 <option value="manual">Manual – prepare for approval</option><option value="auto">Auto – send now</option>

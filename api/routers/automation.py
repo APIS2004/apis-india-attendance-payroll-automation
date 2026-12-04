@@ -31,6 +31,7 @@ def _locked(exc: Exception) -> HTTPException:
 def job_history(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
                 db: Session = Depends(get_db)) -> dict:
     return {"runs": jobs.history(db), "inbox": str(settings.jobs.inbox_dir), "yesterday": jobs.yesterday_ist().isoformat(),
+            "today": jobs.today_ist().isoformat(),
             "keep_months": settings.jobs.keep_months, "backup_keep_days": settings.jobs.backup_keep_days,
             "database": settings.database.backend, "previous_month": monthly.previous_month()}
 
@@ -45,6 +46,9 @@ def run_daily(body: DailyIn, principal: Principal = Depends(require(Perm.UPLOAD_
               engine: Engine = Depends(get_engine)) -> dict:
     if body.send_mode not in (None, "auto", "manual"):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "send_mode must be auto or manual.")
+    if body.report_date and body.report_date > jobs.today_ist():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            f"{body.report_date:%d-%b-%Y} is in the future; there is no attendance for it yet.")
     try:
         return jobs.run_daily(settings, engine, body.report_date, mode=body.send_mode, trigger="MANUAL", actor=principal.username)
     except jobs.JobLocked as exc:

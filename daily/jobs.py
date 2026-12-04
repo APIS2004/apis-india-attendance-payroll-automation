@@ -5,7 +5,8 @@ Each job:
   * is recorded in ``job_run`` (Automation screen) with its outcome and counts;
   * is idempotent: re-running the daily job re-processes only NEW files and sends only emails that are still
     unsent or failed, so a crash halfway never re-sends what already went out;
-  * sends an alert email when it fails (alert_emails, else the HR mailbox).
+  * sends an alert email when an unattended run fails (alert_emails, else the HR mailbox). A MANUAL run (someone
+    clicked "Run daily job") is not alerted: that person already sees the outcome on screen.
 """
 
 from __future__ import annotations
@@ -41,8 +42,12 @@ RUNNING, SUCCESS, PARTIAL, FAILED, SKIPPED = "RUNNING", "SUCCESS", "PARTIAL", "F
 FILE_TYPES = (".xlsx", ".csv", ".xls")
 
 
+def today_ist() -> date:
+    return datetime.now(IST).date()
+
+
 def yesterday_ist() -> date:
-    return datetime.now(IST).date() - timedelta(days=1)
+    return today_ist() - timedelta(days=1)
 
 
 class JobLocked(Exception):
@@ -152,6 +157,7 @@ def run_daily(settings: Settings, engine, day: date | None = None, inbox: Path |
     (unless the send mode is manual). Safe to run again: nothing already sent is sent twice."""
     day = day or yesterday_ist()
     inbox = Path(inbox or settings.jobs.inbox_dir)
+    unattended = trigger != "MANUAL"
     with job_lock(settings, "daily"):
         with session_scope(engine) as s:
             mark_abandoned(s, settings)
@@ -163,13 +169,14 @@ def run_daily(settings: Settings, engine, day: date | None = None, inbox: Path |
                 status, summary = _daily(s, settings, day, inbox, mode, actor, summary)
             with session_scope(engine) as s:
                 finish_job(s, s.get(JobRun, run_id), status, summary, summary.get("problem"))
-                if status in (FAILED, PARTIAL):
+                if status in (FAILED, PARTIAL) and unattended:
                     summary["alert"] = alert(s, settings, f"Daily attendance {day:%d-%b-%Y}: {status.lower()}",
                                              summary.get("problem") or "Some emails failed.")
         except Exception as exc:  # recorded and alerted, then re-raised for the exit code
             with session_scope(engine) as s:
                 finish_job(s, s.get(JobRun, run_id), FAILED, summary, f"{type(exc).__name__}: {exc}")
-                alert(s, settings, f"Daily attendance {day:%d-%b-%Y}: failed", f"{type(exc).__name__}: {exc}")
+                if unattended:
+                    alert(s, settings, f"Daily attendance {day:%d-%b-%Y}: failed", f"{type(exc).__name__}: {exc}")
             raise
     return {"run_id": run_id, "status": status, **summary}
 
