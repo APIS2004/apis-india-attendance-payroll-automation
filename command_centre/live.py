@@ -346,7 +346,8 @@ def _period(s: Session, start: date, end: date, today: date, late_limit: int, sc
             p = (c["in_office"] + c["left"] + c["on_duty"]) if c else 0
             vals.append(round(100 * p / w, 1) if w else None)
             num, den = num + p, den + w
-        hm_rows.append({"name": name, "values": vals, "average": round(100 * num / den, 1) if den else None})
+        hm_rows.append({"name": name, "values": vals, "average": round(100 * num / den, 1) if den else None,
+                        "people": max((c["expected"] for c in by_day.values()), default=0)})
     hm_rows.sort(key=lambda r: (r["average"] is None, r["average"] if r["average"] is not None else 0, r["name"]))
     by_code = {norm_code(e.code): e for e in emps}
 
@@ -360,7 +361,7 @@ def _period(s: Session, start: date, end: date, today: date, late_limit: int, sc
     absent_people = sorted((who(c, {"absent_days": p["absent"], "leave_days": p["leave"], "worked_days": p["worked"]})
                             for c, p in person.items() if p["absent"]), key=lambda r: (-r["absent_days"], r["code"]))
     out["heatmap"] = {"dates": dates, "groups": [r["name"] for r in hm_rows], "values": [r["values"] for r in hm_rows],
-                      "averages": [r["average"] for r in hm_rows]}
+                      "averages": [r["average"] for r in hm_rows], "people": [r["people"] for r in hm_rows]}
     out["late_people"] = late_people[:25]
     out["absent_people"] = absent_people[:25]
     return out

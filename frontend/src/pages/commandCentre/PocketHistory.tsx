@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useApi, withQuery } from "../../api/useApi";
 import { DataTable, ErrorNotice, Loading, Notice } from "../../components/ui";
-import { ChartFrame, Columns, Heatmap, SERIES, StackedColumns, StatTile, TrendChart } from "../../components/viz";
+import { ChartFrame, ChartOrTable, Columns, HBarList, Heatmap, SERIES, StackedColumns, StatTile, TrendChart } from "../../components/viz";
 import { formatDate } from "../../format";
 import { SCOPES, STATE_COLORS, type LiveState } from "./LiveToday";
 
@@ -18,7 +18,7 @@ interface AbsentPerson { code: string; name: string; department: string | null; 
 interface History {
   from: string; to: string; group: string; late_after: string; first_day: string | null; pocket_sales: number;
   days: Day[]; summary: Summary; previous: Summary & { from: string; to: string };
-  heatmap: { dates: string[]; groups: string[]; values: (number | null)[][]; averages: (number | null)[] };
+  heatmap: { dates: string[]; groups: string[]; values: (number | null)[][]; averages: (number | null)[]; people?: number[] };
   late_people: LatePerson[]; absent_people: AbsentPerson[];
 }
 
@@ -30,6 +30,25 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 const back = (days: number) => { const d = new Date(); d.setDate(d.getDate() - days + 1); return iso(d); };
 const diff = (a: number | null | undefined, b: number | null | undefined) =>
   a === null || a === undefined || b === null || b === undefined ? null : Math.round((a - b) * 10) / 10;
+/** Edit distance, for spotting the same name spelt two ways in Pocket HRMS (e.g. SAHAANPUR and SAHARANPUR). */
+function distance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+export function lookAlikes(names: string[]): [string, string][] {
+  const norm = (n: string) => n.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const out: [string, string][] = [];
+  for (let i = 0; i < names.length; i++)
+    for (let j = i + 1; j < names.length; j++) {
+      const a = norm(names[i]), b = norm(names[j]);
+      if (a.length >= 5 && b.length >= 5 && a !== b && distance(a, b) <= (Math.min(a.length, b.length) >= 8 ? 2 : 1)) out.push([names[i], names[j]]);
+    }
+  return out;
+}
+
 const short = (isoDay: string) => new Date(`${isoDay}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
 
 export function PocketHistory({ open, openDay }: { open: (title: string, path: string) => void; openDay: (d: string) => void }) {
@@ -127,27 +146,45 @@ export function PocketHistory({ open, openDay }: { open: (title: string, path: s
             table={<DataTable rows={data.heatmap.groups.map((g, i) => ({ g, avg: data.heatmap.averages[i] }))} rowKey={(r) => r.g} pageSize={15}
               columns={[{ header: groupLabel, render: (r) => r.g, value: (r) => r.g },
                 { header: "Average present", render: (r) => (r.avg === null ? "–" : `${r.avg}%`), value: (r) => r.avg ?? -1 }]} />}>
+            {lookAlikes(data.heatmap.groups).length > 0 && (
+              <Notice kind="warn">
+                These look like the same {groupLabel.toLowerCase()} spelt two ways in Pocket HRMS:{" "}
+                {lookAlikes(data.heatmap.groups).map(([a, b]) => `${a} / ${b}`).join(", ")}. Correct it in the Pocket HRMS employee master and
+                the rows join up after the next sync.
+              </Notice>
+            )}
             <Heatmap groups={data.heatmap.groups} dates={data.heatmap.dates} values={data.heatmap.values} averages={data.heatmap.averages}
-              groupLabel={groupLabel}
+              groupLabel={groupLabel} people={data.heatmap.people}
               onCell={(g, d) => open(`${groupLabel}: ${g}, absent on ${formatDate(d)}`, people({ date: d, group, name: g, state: "not_in" }))} />
           </ChartFrame>
 
           <div className="hist-pair">
             <section className="panel" aria-labelledby="late-p-h">
               <div className="panel-head"><h2 id="late-p-h">Late most often</h2><span className="muted small">{formatDate(data.from)} to {formatDate(data.to)}</span></div>
-              <DataTable rows={data.late_people} rowKey={(r) => r.code} pageSize={8} exportName="late-most-often" empty="Nobody was late."
+              <ChartOrTable label="Late most often"
+                chart={<HBarList label="Late days per person" limit={10} color={SERIES[1]}
+                  rows={data.late_people.map((r) => ({ label: r.name, value: r.late_days, display: `${r.late_days} day${r.late_days === 1 ? "" : "s"}`,
+                    sub: `${r.code} · ${r.department ?? "–"} · about ${r.avg_late_min} min late, usually in at ${r.typical_in ?? "–"}` }))} />}
+                table={<DataTable rows={data.late_people} rowKey={(r) => r.code} pageSize={8} exportName="late-most-often" empty="Nobody was late."
                 columns={[{ header: "Name", render: (r) => <span><strong>{r.name}</strong><br /><span className="muted small">{r.code} · {r.department ?? "–"}</span></span>, value: (r) => r.name },
                   { header: "Late days", render: (r) => r.late_days, value: (r) => r.late_days },
                   { header: "Avg minutes late", render: (r) => r.avg_late_min, value: (r) => r.avg_late_min },
-                  { header: "Typical in", render: (r) => r.typical_in ?? "–", value: (r) => r.typical_in ?? "" }]} />
+                  { header: "Typical in", render: (r) => r.typical_in ?? "–", value: (r) => r.typical_in ?? "" }]} />} />
             </section>
             <section className="panel" aria-labelledby="abs-p-h">
               <div className="panel-head"><h2 id="abs-p-h">Absent most often</h2><span className="muted small">no punch, no leave or on duty</span></div>
-              <DataTable rows={data.absent_people} rowKey={(r) => r.code} pageSize={8} exportName="absent-most-often" empty="Nobody was absent."
+              <ChartOrTable label="Absent most often"
+                chart={<HBarList label="Days absent, on leave and worked per person" limit={10}
+                  legend={[{ name: "Absent", color: STATE_COLORS.not_in }, { name: "On leave", color: STATE_COLORS.leave }, { name: "Worked", color: STATE_COLORS.in_office }]}
+                  rows={data.absent_people.map((r) => ({ label: r.name, value: r.absent_days, display: `${r.absent_days} absent`, sub: `${r.code} · ${r.department ?? "–"}`,
+                    segments: [{ key: "a", name: "Absent days", value: r.absent_days, color: STATE_COLORS.not_in },
+                               { key: "l", name: "Leave days", value: r.leave_days, color: STATE_COLORS.leave },
+                               { key: "w", name: "Worked days", value: r.worked_days, color: STATE_COLORS.in_office }] }))} />}
+                table={<DataTable rows={data.absent_people} rowKey={(r) => r.code} pageSize={8} exportName="absent-most-often" empty="Nobody was absent."
                 columns={[{ header: "Name", render: (r) => <span><strong>{r.name}</strong><br /><span className="muted small">{r.code} · {r.department ?? "–"}</span></span>, value: (r) => r.name },
                   { header: "Absent days", render: (r) => r.absent_days, value: (r) => r.absent_days },
                   { header: "Leave days", render: (r) => r.leave_days, value: (r) => r.leave_days },
-                  { header: "Worked days", render: (r) => r.worked_days, value: (r) => r.worked_days }]} />
+                  { header: "Worked days", render: (r) => r.worked_days, value: (r) => r.worked_days }]} />} />
             </section>
           </div>
           <p className="muted small">Source: Pocket HRMS APIs (synced). Days Pocket HRMS has no data for are left out, not counted as absent; today counts as "so far".</p>

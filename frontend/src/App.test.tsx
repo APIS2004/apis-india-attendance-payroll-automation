@@ -200,7 +200,9 @@ test("Command Centre: the day picker reloads that day and the breakdown switches
   await userEvent.selectOptions(await screen.findByLabelText("Day to show"), "2026-11-12");
   await waitFor(() => expect(seen.some((u) => u.endsWith("/v1/command-centre?date=2026-11-12"))).toBe(true));
   const bd = await screen.findByRole("region", { name: "Breakdown" });
-  expect(within(bd).getByRole("button", { name: "Ravi Kumar" })).toBeInTheDocument();            // HOD first, lowest attendance
+  expect(within(bd).getByRole("button", { name: /^Ravi Kumar: / })).toBeInTheDocument();            // HOD first, lowest attendance
+  await userEvent.click(within(bd).getByRole("button", { name: "Table" }));                       // the same numbers as a table
+  expect(within(bd).getByRole("button", { name: "Ravi Kumar" })).toBeInTheDocument();
   await userEvent.click(within(bd).getByRole("tab", { name: "Reporting manager" }));
   expect(within(bd).getByText(/routing master has no reporting managers/)).toBeInTheDocument();
   await userEvent.click(within(bd).getByRole("tab", { name: "Department" }));
