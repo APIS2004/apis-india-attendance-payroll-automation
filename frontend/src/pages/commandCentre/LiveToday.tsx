@@ -35,14 +35,15 @@ export function minutesAgo(iso: string | null | undefined, now = Date.now()): st
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : formatDateTime(iso);
 }
 
-export function useLive(scope: string, group: string, day = "") {
-  const state = useApi<Live>(withQuery("/v1/command-centre/live", { category: scope, group, date: day || undefined }));
+/** Live view from Pocket HRMS, refreshed every minute for today. enabled = false: no request (the caller shares another one). */
+export function useLive(scope: string, group: string, day = "", enabled = true) {
+  const state = useApi<Live>(enabled ? withQuery("/v1/command-centre/live", { category: scope, group, date: day || undefined }) : null);
   const { reload } = state;
   useEffect(() => {
-    if (day) return;                                   // a past day does not change: no polling
+    if (day || !enabled) return;                       // a past day does not change: no polling
     const t = window.setInterval(() => { if (document.visibilityState !== "hidden") reload(); }, REFRESH_MS);
     return () => window.clearInterval(t);
-  }, [reload, day]);
+  }, [reload, day, enabled]);
   return state;
 }
 

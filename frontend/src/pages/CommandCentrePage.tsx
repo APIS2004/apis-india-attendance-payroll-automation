@@ -4,7 +4,7 @@ import { api, ApiError } from "../api/client";
 import { useApi, withQuery } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { DataTable, ErrorNotice, Loading, Notice, type Column } from "../components/ui";
-import { ChartFrame, ChartOrTable, HBarList, MultiTrend, SERIES } from "../components/viz";
+import { ChartOrTable, HBarList } from "../components/viz";
 import { formatDate as fmtDate, formatDateTime } from "../format";
 import { Hive, prefersReducedMotion, type HiveCell } from "./commandCentre/hive";
 import { LiveToday, minutesAgo, useLive } from "./commandCentre/LiveToday";
@@ -44,7 +44,7 @@ interface PersonRow { manager?: string | null; application?: string | null; code
 
 const CONFLICT_LABEL: Record<string, string> = {
   NOT_IN_POCKET: "Not in Pocket HRMS", STATUS: "Status differs", NAME: "Name differs", DEPARTMENT: "Department differs",
-  DUPLICATE_CODE: "Duplicate code", MISSING_FROM_POCKET: "No longer in Pocket HRMS", HOD: "HOD differs",
+  DUPLICATE_CODE: "Duplicate code", SAME_PERSON: "Possible duplicate", PLACEHOLDER: "Test or candidate record", SPELLING: "Spelt two ways", LOOK_ALIKE: "Maybe a typo", MISSING_FROM_POCKET: "No longer in Pocket HRMS", HOD: "HOD differs",
 };
 const STAGE_WORD: Record<StageStatus, string> = { ok: "On track", warn: "Needs a look", fail: "Stopped", pending: "Not set up" };
 const SEV_WORD = { fail: "Fix now", warn: "Today", info: "For information" } as const;
@@ -161,8 +161,11 @@ export function CommandCentrePage() {
   const [liveDay, setLiveDay] = useState("");
   const liveApi = useLive(scope, liveGroup, liveDay);
   const live = liveApi.data;
-  // the band and the hive always show today's default view (Head Office and Plant by location), whatever the panel shows
-  const bandApi = useLive("", "location");
+  // the band, the hive and the Head Office panel always show today's default view (Head Office and Plant by location);
+  // while the Live today panel shows the same view, they share its request instead of fetching it again
+  const sameAsPanel = scope === "" && liveGroup === "location" && !liveDay;
+  const bandOwn = useLive("", "location", "", !sameAsPanel);
+  const bandApi = sameAsPanel ? liveApi : bandOwn;
   const band = bandApi.data;
   const [syncing, setSyncing] = useState(false);
   const [editSales, setEditSales] = useState(false);
@@ -230,12 +233,6 @@ export function CommandCentrePage() {
     prev && cur && typeof prev[k] === "number" && typeof cur[k] === "number"
       ? { by: Math.round(((cur[k] as number) - (prev[k] as number)) * 10) / 10, vs: fmtDate(prev.date), goodWhen, unit } : undefined;
   const st = data.sales.trend ?? [];
-  const trend = (() => {
-    const ho = new Map((a?.trend ?? []).map((t) => [t.date, t.attendance_pct] as const));
-    const fs = new Map(st.map((t) => [t.date, t.attendance_pct] as const));
-    const dates = [...new Set([...ho.keys(), ...fs.keys()])].sort();
-    return { dates, ho: dates.map((d) => ho.get(d) ?? null), fs: dates.map((d) => fs.get(d) ?? null) };
-  })();
   const sp = st.length > 1 ? st[st.length - 2] : null, sc = st.length ? st[st.length - 1] : null;
   const sdl = (k: "attendance_pct" | "absent" | "present", goodWhen: "up" | "down", unit = ""): Delta | undefined =>
     sp && sc && typeof sp[k] === "number" && typeof sc[k] === "number"
@@ -389,7 +386,7 @@ export function CommandCentrePage() {
               </select>
             </label>
           )}
-          {hoMode === "live" && <LiveKpis scope="" open={open} />}
+          {hoMode === "live" && <LiveKpis scope="" open={open} live={bandApi} />}
           {hoMode === "history" && <ModuleHistory module="ho" onPickDay={(d) => { setDay(d); setHoChoice("day"); }} />}
           {hoMode === "day" && (!a ? <Notice>No Head Office day processed yet.</Notice> : (
               <div className="kpis">
@@ -456,19 +453,6 @@ export function CommandCentrePage() {
         <PeopleEvents />
       </section>
 
-      <div className="cc-reveal">
-        <ChartFrame title="Attendance trend" subtitle="Head Office (Module 1, processed days) and Field Sales (Bizom) on one % axis · click a day to open it"
-          table={<DataTable rows={trend.dates.map((d, i) => ({ d, ho: trend.ho[i], fs: trend.fs[i] }))} rowKey={(r) => r.d} pageSize={10}
-            columns={[{ header: "Day", render: (r) => fmtDate(r.d), value: (r) => r.d },
-                      { header: "Head Office", render: (r) => (r.ho === null ? "–" : `${r.ho}%`), value: (r) => r.ho ?? -1 },
-                      { header: "Field Sales", render: (r) => (r.fs === null ? "–" : `${r.fs}%`), value: (r) => r.fs ?? -1 }]} />}>
-          {trend.dates.length > 1
-            ? <MultiTrend dates={trend.dates} label="Attendance trend" unit="%"
-                series={[{ name: "Head Office", values: trend.ho, color: SERIES[0] }, { name: "Field Sales", values: trend.fs, color: SERIES[1] }]}
-                onSelect={(d) => { if ((data.days?.ho ?? []).includes(d)) { setDay(d); window.scrollTo({ top: 0, behavior: "smooth" }); } }} />
-            : <p className="muted small">A trend appears after two processed days.</p>}
-        </ChartFrame>
-      </div>
 
       {drill && <DrillPanel drill={drill} onClose={() => setDrill(null)} />}
       {editSales && <PocketSalesDialog canEdit={hasPermission("MANAGE_SETTINGS")} onClose={() => setEditSales(false)}

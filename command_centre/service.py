@@ -43,7 +43,9 @@ def _iso(v) -> str | None:
 
 
 def _top(counter: Counter, n: int = 12) -> list[dict]:
-    return [{"name": k, "count": v} for k, v in counter.most_common(n)]
+    from command_centre.live import fold_counter       # spelling variants (TAMILNADU / Tamil Nadu) count as one
+
+    return [{"name": k, "count": v} for k, v in fold_counter(counter).most_common(n)]
 
 
 def workforce_summary(s: Session) -> dict:
@@ -316,10 +318,17 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
     labels = {"NOT_IN_POCKET": "Employees in a local master but not in Pocket HRMS", "STATUS": "Status differs from Pocket HRMS",
               "NAME": "Name differs from Pocket HRMS", "DEPARTMENT": "Department differs from Pocket HRMS",
               "HOD": "HOD differs between the routing master and Pocket HRMS",
-              "DUPLICATE_CODE": "Duplicate employee codes in Pocket HRMS", "MISSING_FROM_POCKET": "No longer returned by Pocket HRMS"}
+              "DUPLICATE_CODE": "Duplicate employee codes in Pocket HRMS", "MISSING_FROM_POCKET": "No longer returned by Pocket HRMS",
+              "SAME_PERSON": "Possible duplicate employees in Pocket HRMS", "PLACEHOLDER": "Test or candidate records counted as staff",
+              "SPELLING": "Names spelt more than one way in Pocket HRMS", "LOOK_ALIKE": "Names that may be typos of each other"}
+    rules = {"SAME_PERSON": "Two active records with the same name and joining date", "PLACEHOLDER": "Active record named Admin or Test, or a CAND- code",
+             "SPELLING": "Same location, department or HOD apart from case, spaces or punctuation",
+             "LOOK_ALIKE": "Location, department or HOD names of 8+ letters, one or two letters apart"}
     for kind, n in conflicts.items():
-        add(f"conflict_{kind.lower()}", labels.get(kind, kind), n, "fail" if kind in ("DUPLICATE_CODE", "STATUS") else "warn",
-            "Workforce data check (Pocket HRMS vs local masters)", "Compared by employee code", None, f"/command-centre?conflict={kind}")
+        add(f"conflict_{kind.lower()}", labels.get(kind, kind), n,
+            "fail" if kind in ("DUPLICATE_CODE", "STATUS", "SAME_PERSON") else "info" if kind in ("SPELLING", "LOOK_ALIKE") else "warn",
+            "Workforce data check (Pocket HRMS vs local masters)" if kind not in rules else "Data check (Pocket HRMS employee master)",
+            rules.get(kind, "Compared by employee code"), None, f"/command-centre?conflict={kind}")
     for key, api in sync["apis"].items():
         if api["status"] == "FAILED":
             run = api["last_run"] or {}
@@ -452,7 +461,7 @@ def summary(s: Session, token_configured: bool, day: date | None = None, today: 
     punches = punch_summary(s)
     sales = sales_summary(s, sales_day or day)
     sync = sync_status(s, token_configured)
-    conflicts = Counter(c.kind for c in workforce.conflicts(s))
+    conflicts = Counter(c.kind for c in workforce.conflicts(s)) + Counter(r["kind"] for r in data_checks(s))
     return {"generated_at": now_utc().isoformat(), "product": "APIS HR Command Centre", "workforce": workforce_summary(s),
             "attendance": m1, "punches": punches, "sales": sales, "sync": sync,
             "data_health": {"conflicts": dict(conflicts), "conflicts_total": sum(conflicts.values()),
@@ -463,8 +472,77 @@ def summary(s: Session, token_configured: bool, day: date | None = None, today: 
 
 
 def conflict_list(s: Session, kind: str | None = None) -> list[dict]:
-    return [{"code": c.code, "kind": c.kind, "detail": c.detail, "sources": list(c.sources)}
-            for c in workforce.conflicts(s) if kind is None or c.kind == kind]
+    rows = [{"code": c.code, "kind": c.kind, "detail": c.detail, "sources": list(c.sources)} for c in workforce.conflicts(s)]
+    return [r for r in rows + data_checks(s) if kind is None or r["kind"] == kind]
+
+
+PLACEHOLDER_NAMES = {"ADMIN", "TEST"}
+
+
+def data_checks(s: Session) -> list[dict]:
+    """Duplicates inside the Pocket HRMS employee master that make people count twice or groups split. Read-only: nothing is
+    hidden or merged in the data; HR fixes the record in Pocket HRMS.
+      SAME_PERSON  two active records with the same name and the same joining date
+      PLACEHOLDER  an active record named or coded Admin / Test, or a candidate code (CAND-...), counted as staff
+      SPELLING     one location, department or HOD spelt more than one way (case, spaces or punctuation)
+      LOOK_ALIKE   two such names of 8+ letters one or two letters apart (maybe a typo; not merged)"""
+    from collections import defaultdict
+
+    from command_centre.live import canon
+
+    active = [e for e in s.scalars(select(PocketEmployee).order_by(PocketEmployee.code)) if e.is_active and e.missing_since is None]
+    rows: list[dict] = []
+    same: dict[tuple, list[PocketEmployee]] = defaultdict(list)
+    for e in active:
+        if e.name and e.date_of_joining:
+            same[(canon(e.name), e.date_of_joining)].append(e)
+    for group in same.values():
+        if len(group) > 1:
+            for e in group:
+                others = ", ".join(o.code for o in group if o is not e)
+                rows.append({"code": e.code, "kind": "SAME_PERSON", "sources": ["POCKET_HRMS"],
+                             "detail": f"{e.name}, joined {e.date_of_joining.isoformat()}, {e.category or 'no category'}: same name and "
+                                       f"joining date as {others}. If it is one person, deactivate the extra record in Pocket HRMS."})
+    for e in active:
+        if canon(e.name) in PLACEHOLDER_NAMES or canon(e.code) in PLACEHOLDER_NAMES or e.code.upper().startswith("CAND"):
+            rows.append({"code": e.code, "kind": "PLACEHOLDER", "sources": ["POCKET_HRMS"],
+                         "detail": f"{e.name} ({e.category or 'no category'}) looks like a test, admin or candidate record but is "
+                                   "active, so it is counted as staff."})
+    for label, attr in (("Location", "location"), ("Department", "department"), ("HOD", "hod_name")):
+        spell: dict[str, Counter] = defaultdict(Counter)
+        for e in active:
+            v = (getattr(e, attr) or "").strip()
+            if v:
+                spell[canon(v)][v] += 1
+        for variants in spell.values():
+            if len(variants) > 1:
+                rows.append({"code": "-", "kind": "SPELLING", "sources": ["POCKET_HRMS"],
+                             "detail": f"{label} spelt {len(variants)} ways: "
+                                       + ", ".join(f"{k} ({n})" for k, n in variants.most_common())
+                                       + ". The Command Centre counts them as one; correct the spelling in Pocket HRMS."})
+        names = sorted(spell)
+        for i, a in enumerate(names):                  # one or two letters apart: maybe a typo, counted separately
+            for b in names[i + 1:]:
+                if min(len(a), len(b)) >= LOOK_ALIKE_MIN and _distance(a, b) <= 2:
+                    va, vb = spell[a].most_common(1)[0], spell[b].most_common(1)[0]
+                    rows.append({"code": "-", "kind": "LOOK_ALIKE", "sources": ["POCKET_HRMS"],
+                                 "detail": f"{label}: {va[0]} ({sum(spell[a].values())}) and {vb[0]} ({sum(spell[b].values())}) "
+                                           "differ by one or two letters. If they are the same, correct it in Pocket HRMS; "
+                                           "until then they are counted separately."})
+    return rows
+
+
+LOOK_ALIKE_MIN = 8      # shorter names (JAIPUR / RAIPUR, PATNA / SATNA) are often different places
+
+
+def _distance(a: str, b: str) -> int:
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
 
 
 MAX_RANGE_DAYS = 92

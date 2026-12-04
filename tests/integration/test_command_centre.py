@@ -350,3 +350,48 @@ def test_pocket_sales_people_join_the_live_view_and_history(settings, engine, mo
         assert late["days"][0]["expected"] == EVERYONE_EXPECTED
         assert c.get("/api/v1/command-centre/history", params={"from": "2026-08-01", "to": "2026-11-16"}).status_code == 422
         assert c.get("/api/v1/command-centre/history", params={"from": "2026-11-16", "to": "2026-11-10"}).status_code == 422
+
+
+def test_spelling_variants_fold_together_and_duplicates_are_flagged(settings, engine, monkeypatch):
+    """One location spelt two ways is one group (live, history, workforce, drill-down); possible duplicate people,
+    test / candidate records and two-way spellings show as data checks with the records behind them."""
+    from command_centre import live
+    from database.models.staff import PocketEmployee
+    from sqlalchemy import select
+
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    day = date(2026, 11, 13)
+    extra = [{"Code": "E6", "FName": "Second Office", "Department": "IT", "Category": "Head Office", "Location": "HO DELHI",
+              "HOD": "AMIT ANAND", "EmpStatus": "Live"},
+             {"Code": "CAND-0001", "FName": "Present OnTime", "Department": "IT", "Category": "Head Office", "Location": "HO Delhi",
+              "HOD": "Amit Anand", "EmpStatus": "Live"},
+             {"Code": "SL00009", "FName": "Typo Town", "Department": "Sales", "Category": "Sales", "Location": "RUDRAPURR",
+              "HOD": "Hod One", "EmpStatus": "Live"}]
+    with session_scope(engine) as s:
+        sync_employees(s, "t", client=pocket(EMPLOYEES + extra))
+        sync_attendance(s, day, day, "t", client=pocket(EMPLOYEES + extra, PUNCHES))
+    with session_scope(engine) as s:
+        e = {x.code: x for x in s.scalars(select(PocketEmployee))}
+        e["E1"].date_of_joining = e["CAND-0001"].date_of_joining = date(2026, 11, 1)        # same name, same joining date
+    with session_scope(engine) as s:
+        body = live.live_today(s, day, "11:00")
+        assert {g["name"]: g["expected"] for g in body["groups"]} == {"HO Delhi": 3, "Rudrapur": 1}
+        assert live.live_people(s, day, "11:00", group="location", name="HO DELHI")["total"] == 3
+        h = live.history(s, day, day, day + timedelta(days=1), "11:00", live.Scope())
+        assert h["heatmap"]["groups"][0] in ("HO Delhi", "Rudrapur") and "HO DELHI" not in h["heatmap"]["groups"]
+    with app_client(settings, engine) as c:
+        body = c.get("/api/v1/command-centre").json()
+        locs = {r["name"]: r["count"] for r in body["workforce"]["by_location"]}
+        assert locs["HO Delhi"] == 3 and "HO DELHI" not in locs
+        hods = {r["name"]: r["count"] for r in body["workforce"]["by_hod"]}
+        assert hods["Amit Anand"] == 3 and "AMIT ANAND" not in hods
+        assert c.get("/api/v1/command-centre/workforce", params={"location": "HO DELHI"}).json()["total"] == 3
+        keys = {i["key"]: i for i in body["attention"]}
+        assert keys["conflict_same_person"]["count"] == 2 and keys["conflict_same_person"]["severity"] == "fail"
+        assert keys["conflict_placeholder"]["count"] == 1 and keys["conflict_spelling"]["count"] == 2   # location and HOD
+        same = c.get("/api/v1/command-centre/conflicts", params={"kind": "SAME_PERSON"}).json()["rows"]
+        assert sorted(r["code"] for r in same) == ["CAND-0001", "E1"] and "deactivate the extra record" in same[0]["detail"]
+        spelling = c.get("/api/v1/command-centre/conflicts", params={"kind": "SPELLING"}).json()["rows"]
+        assert any("HO Delhi (2)" in r["detail"] and "HO DELHI (1)" in r["detail"] for r in spelling)
+        alike = c.get("/api/v1/command-centre/conflicts", params={"kind": "LOOK_ALIKE"}).json()["rows"]
+        assert len(alike) == 1 and "Rudrapur (1) and RUDRAPURR (1)" in alike[0]["detail"]
