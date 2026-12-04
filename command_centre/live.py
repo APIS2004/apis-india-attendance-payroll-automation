@@ -29,7 +29,8 @@ SOURCE = "Pocket HRMS APIs (Employee Master, Attendance, Get Attendance)"
 STATES = ("in_office", "left", "on_duty", "leave", "off", "not_in")
 STATE_LABEL = {"in_office": "In office now", "left": "Came and left", "on_duty": "On duty", "leave": "On leave",
                "off": "Week off / holiday", "not_in": "Not punched in"}
-DEFAULT_CATEGORIES = ("Head Office", "Plant")
+HEAD_OFFICE = "Head Office"
+DEFAULT_CATEGORIES = (HEAD_OFFICE, "Plant")
 # Half-hour arrival bins from 08:00 to 12:00, open-ended either side: label, from (minutes), to (minutes, exclusive).
 ARRIVAL_BUCKETS = (("Before 08:00", 0, 8 * 60),
                    *((f"{m // 60:02d}:{m % 60:02d}", m, m + 30) for m in range(8 * 60, 12 * 60, 30)),
@@ -40,10 +41,12 @@ GROUPS = {"location": "Location", "department": "Department", "manager": "Report
 
 @dataclass(frozen=True)
 class Scope:
-    """Who the Pocket HRMS views cover: everyone in `categories` (None = every category) plus the named employee codes
-    (Sales people tracked by Pocket HRMS punches rather than Bizom)."""
+    """Who the Pocket HRMS views cover: everyone in `categories` (None = every category) plus the named employee codes.
+    The named codes are Sales people who sit in the Head Office and mark attendance in Pocket HRMS (the rest of Sales is
+    Bizom): they count as Head Office wherever Head Office is counted."""
     categories: tuple[str, ...] | None = DEFAULT_CATEGORIES
     codes: frozenset[str] = field(default_factory=frozenset)
+    at_head_office: frozenset[str] = field(default_factory=frozenset)   # always seen as Head Office, whoever is in scope
 
     def includes(self, e: PocketEmployee) -> bool:
         return self.categories is None or (e.category or "") in self.categories or norm_code(e.code) in self.codes
@@ -54,16 +57,17 @@ def as_scope(value: "Scope | tuple[str, ...] | None") -> Scope:
 
 
 def parse_scope(raw: str | None, pocket_sales_codes: list[str] | tuple[str, ...] = ()) -> Scope:
-    """"" = Head Office, Plant and the Pocket-tracked Sales people (the default); "pocket_sales" = only those people;
-    "all" = everyone; else a comma-separated list of categories."""
+    """"" = Head Office and Plant (the default); "pocket_sales" = only the Sales people at the Head Office; "all" =
+    everyone; else a comma-separated list of categories. Those Sales people come with "Head Office" wherever it is named."""
     codes = frozenset(norm_code(c) for c in pocket_sales_codes if c)
     if raw is None or raw == "":
-        return Scope(DEFAULT_CATEGORIES, codes)
+        return Scope(DEFAULT_CATEGORIES, codes, codes)
     if raw.strip().lower() == "pocket_sales":
-        return Scope((), codes)
+        return Scope((), codes, codes)
     if raw.strip().lower() == "all":
-        return Scope(None)
-    return Scope(tuple(c.strip() for c in raw.split(",") if c.strip()))
+        return Scope(None, codes, codes)
+    cats = tuple(c.strip() for c in raw.split(",") if c.strip())
+    return Scope(cats, codes if HEAD_OFFICE in cats else frozenset(), codes)
 
 
 def labels_for(day: date | None, today: date) -> dict[str, str]:
@@ -108,9 +112,35 @@ def latest_day(s: Session, today: date) -> date | None:
     return s.scalar(select(func.max(PocketAttendance.attendance_date)).where(PocketAttendance.attendance_date <= today))
 
 
-def _employees(s: Session, scope: Scope) -> list[PocketEmployee]:
-    return [e for e in s.scalars(select(PocketEmployee).where(PocketEmployee.is_active.is_(True), PocketEmployee.missing_since.is_(None)))
-            if scope.includes(e)]
+class AtHeadOffice:
+    """A Sales person who sits in the Head Office, seen as Head Office: category "Head Office" and the main Head Office
+    location. Read-only wrapper: the synced employee record itself is never changed."""
+
+    def __init__(self, e: PocketEmployee, location: str | None):
+        self._e, self.category, self.location = e, HEAD_OFFICE, location or e.location
+
+    def __getattr__(self, name):
+        return getattr(self._e, name)
+
+
+def head_office_location(emps) -> str | None:
+    """The location most Head Office people have in Pocket HRMS (e.g. the main office)."""
+    c = Counter(e.location for e in emps if (e.category or "") == HEAD_OFFICE and e.location and e.location.strip() not in ("", "0"))
+    return c.most_common(1)[0][0] if c else None
+
+
+def as_head_office(emps, codes) -> list:
+    """`emps` with the Head Office Sales people (codes) shown as Head Office."""
+    if not codes:
+        return list(emps)
+    emps = list(emps)
+    home = head_office_location(emps)
+    return [AtHeadOffice(e, home) if norm_code(e.code) in codes else e for e in emps]
+
+
+def _employees(s: Session, scope: Scope) -> list:
+    active = list(s.scalars(select(PocketEmployee).where(PocketEmployee.is_active.is_(True), PocketEmployee.missing_since.is_(None))))
+    return [e for e in as_head_office(active, scope.at_head_office | scope.codes) if scope.includes(e)]
 
 
 def _people(s: Session, day: date, scope: Scope):
@@ -231,17 +261,17 @@ def _on_roll(e: PocketEmployee, day: date) -> bool:
     return bool(e.is_active) and e.missing_since is None
 
 
-def people_events(s: Session, today: date, days: int = 30, category: str = "") -> dict:
+def people_events(s: Session, today: date, days: int = 30, category: str = "", ho_codes=()) -> dict:
     """Joiners and leavers in the last `days`, people serving notice, work anniversaries in the next 7 days and the next
     holidays; plus headcount, net change, annualised attrition, a 12-month joiner / leaver / headcount series and where
     joiners and leavers are, by category and department. `category` ("" = everyone) narrows every figure but holidays."""
     since = today - timedelta(days=days - 1)
-    every = list(s.scalars(select(PocketEmployee)))
+    every = as_head_office(s.scalars(select(PocketEmployee)), frozenset(norm_code(c) for c in ho_codes if c))
     categories = sorted({e.category for e in every if e.category})
     emps = [e for e in every if not category or (e.category or "") == category]
     active = [e for e in emps if e.is_active and e.missing_since is None]
 
-    def card(e: PocketEmployee, when: date | None, extra: dict | None = None) -> dict:
+    def card(e, when: date | None, extra: dict | None = None) -> dict:
         return {"code": e.code, "name": e.name, "department": e.department, "designation": e.designation, "location": e.location,
                 "category": e.category, "date": when.isoformat() if when else None, **(extra or {})}
 

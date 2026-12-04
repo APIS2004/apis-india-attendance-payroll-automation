@@ -18,9 +18,10 @@ export interface Live {
 
 const ORDER: LiveState[] = ["in_office", "left", "on_duty", "leave", "off", "not_in"];
 const GROUPS: [string, string][] = [["location", "Location"], ["department", "Department"], ["manager", "Reporting manager"], ["category", "Category"]];
-/** "" = Head Office, Plant and the Sales people HR tracks through Pocket HRMS punches (the rest of Sales is Bizom). */
-export const SCOPES: [string, string][] = [["", "HO, Plant and Pocket Sales"], ["Head Office", "Head Office"], ["Plant", "Plant"],
-  ["pocket_sales", "Pocket Sales"], ["all", "Everyone in Pocket"]];
+/** "" = Head Office and Plant. The Sales people who sit in the Head Office and punch in Pocket HRMS count as Head Office
+ * (the rest of Sales is Bizom); "pocket_sales" shows only them. */
+export const SCOPES: [string, string][] = [["", "Head Office and Plant"], ["Head Office", "Head Office"], ["Plant", "Plant"],
+  ["pocket_sales", "Sales at Head Office"], ["all", "Everyone in Pocket"]];
 const REFRESH_MS = 60_000;
 /** Validated categorical slots (dataviz palette: adjacent CVD and normal-vision checks pass); "off" is the neutral gray. */
 export const STATE_COLORS: Record<LiveState, string> = {
@@ -96,7 +97,7 @@ export function LiveToday({ live, error, scope, setScope, group, setGroup, open,
               onChange={(e) => setDay(e.target.value && e.target.value !== live.today ? e.target.value : "")} />
           </label>
           {day && <button type="button" className="btn btn-small" onClick={() => setDay("")}>Back to today</button>}
-          {onEditPocketSales && <button type="button" className="link-btn small" onClick={onEditPocketSales}>Pocket Sales people</button>}
+          {onEditPocketSales && <button type="button" className="link-btn small" onClick={onEditPocketSales}>Sales at Head Office</button>}
         </div>
       </div>
       <div className="live-status">
@@ -109,7 +110,7 @@ export function LiveToday({ live, error, scope, setScope, group, setGroup, open,
         {onSync && !day && <button type="button" className="btn btn-small" onClick={onSync} disabled={syncing}>{syncing ? "Syncing..." : "Sync now"}</button>}
       </div>
       {scope === "pocket_sales" && !live.pocket_sales && (
-        <Notice>No Sales people are tracked through Pocket HRMS yet.{onEditPocketSales && <> <button type="button" className="link-btn" onClick={onEditPocketSales}>Add them</button></>}</Notice>
+        <Notice>No Sales people at the Head Office are set yet.{onEditPocketSales && <> <button type="button" className="link-btn" onClick={onEditPocketSales}>Add them</button></>}</Notice>
       )}
       {!live.date && <Notice>Pocket HRMS has not sent any attendance yet.</Notice>}
       {live.date && !live.is_today && !day && (

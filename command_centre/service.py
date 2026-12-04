@@ -141,11 +141,16 @@ def punch_summary(s: Session) -> dict | None:
 
 
 def sales_summary(s: Session, day: date | None = None) -> dict:
-    workforce_n = sum(1 for p in workforce.people(s, category="Sales") if p.is_active)
+    """Field Sales = the Sales people who mark attendance in Bizom: the Sales people who sit in the Head Office and use
+    Pocket HRMS (Command Centre settings) are counted with Head Office instead."""
+    from daily.settings_store import get_command_centre_settings
+
+    at_ho = {workforce.norm_code(c) for c in get_command_centre_settings(s)["pocket_sales_codes"]}
+    workforce_n = sum(1 for p in workforce.people(s, category="Sales") if p.is_active and workforce.norm_code(p.code) not in at_ho)
     cur = [SalesDayUpload.is_current.is_(True)] + ([SalesDayUpload.report_date <= day] if day else [])
     ups = list(s.scalars(select(SalesDayUpload).where(*cur).order_by(SalesDayUpload.report_date.desc()).limit(TREND_DAYS)))
     up = ups[0] if ups else None
-    out: dict = {"source": SALES_SOURCE, "sales_workforce_pocket": workforce_n, "latest": None, "trend": []}
+    out: dict = {"source": SALES_SOURCE, "sales_workforce_pocket": workforce_n, "sales_at_head_office": len(at_ho), "latest": None, "trend": []}
     if up is None:
         return out
     for d in reversed(ups):

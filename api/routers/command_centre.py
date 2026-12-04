@@ -167,7 +167,7 @@ def people_events(days: int = Query(30, ge=7, le=366), category: str = Query("",
                   _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
     """Joiners and leavers of the last `days` (7 to 366, default 30), people serving notice, work anniversaries this week,
     next holidays, headcount and attrition, a 12-month series; `category` narrows to one Pocket HRMS category."""
-    return live.people_events(db, today_ist(), days, category.strip())
+    return live.people_events(db, today_ist(), days, category.strip(), get_command_centre_settings(db)["pocket_sales_codes"])
 
 
 @router.get("/command-centre/module-history")

@@ -259,8 +259,7 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
   const ho = await screen.findByRole("region", { name: "Head Office and Plant" });     // Live first: today has punches
   expect(await within(ho).findByRole("button", { name: /^Not punched in/ })).toBeInTheDocument();
   expect(within(ho).getByRole("button", { name: "Live" })).toHaveAttribute("aria-pressed", "true");
-  await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/live?category=Head+Office%2CPlant")
-    || u.includes("/v1/command-centre/live?category=Head%20Office%2CPlant"))).toBe(true));
+  expect(within(screen.getByRole("region", { name: "Field Sales" })).queryByRole("button", { name: "Live" })).not.toBeInTheDocument();   // Bizom only
   const fs = screen.getByRole("region", { name: "Field Sales" });
   await userEvent.click(within(fs).getByRole("button", { name: "History" }));
   expect(await within(fs).findByText("All 3 reports")).toBeInTheDocument();
@@ -287,8 +286,8 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
   expect(within(hist).getByText("+5 pts vs previous period")).toBeInTheDocument();               // 75% against 70%
   await userEvent.click(within(hist).getByRole("button", { name: "7 days" }));
   await waitFor(() => expect(seen.filter((u) => u.includes("/v1/command-centre/history?")).length).toBeGreaterThan(1));
-  await userEvent.click(within(panel).getByRole("button", { name: "Pocket Sales people" }));
-  const ps = await screen.findByRole("dialog", { name: "Sales people tracked by Pocket HRMS" });
+  await userEvent.click(within(panel).getByRole("button", { name: "Sales at Head Office" }));
+  const ps = await screen.findByRole("dialog", { name: "Sales people at the Head Office" });
   expect(await within(ps).findByText("Asha Field")).toBeInTheDocument();
   await userEvent.click(within(ps).getByRole("button", { name: "Close" }));
   fireEvent.change(within(panel).getByLabelText("Day to show live"), { target: { value: "2026-12-01" } });   // any earlier day

@@ -30,7 +30,7 @@ interface Summary {
     half_day: number; leave: number; on_duty: number; wfh: number; missing_punch: number; late: number;
     by_hod: { name: string; employees: number; attendance_pct: number | null }[]; trend: TrendPoint[];
     by_location?: GroupRow[]; location_source?: string | null; by_manager?: GroupRow[] };
-  sales: { sales_workforce_pocket: number; trend?: (TrendPoint & { needs_checking?: number })[];
+  sales: { sales_workforce_pocket: number; sales_at_head_office?: number; trend?: (TrendPoint & { needs_checking?: number })[];
     latest: null | { date: string; people: number; attendance_pct: number | null; present: number; absent: number; needs_checking: number;
       complete: boolean; missing_reports: string[] } };
   attention: Attention[];
@@ -161,7 +161,7 @@ export function CommandCentrePage() {
   const [liveDay, setLiveDay] = useState("");
   const liveApi = useLive(scope, liveGroup, liveDay);
   const live = liveApi.data;
-  // the band and the hive always show today's default view (HO, Plant and Pocket Sales by location), whatever the panel shows
+  // the band and the hive always show today's default view (Head Office and Plant by location), whatever the panel shows
   const bandApi = useLive("", "location");
   const band = bandApi.data;
   const [syncing, setSyncing] = useState(false);
@@ -267,7 +267,7 @@ export function CommandCentrePage() {
             <div className="fact-main">
               <dt>Present now</dt>
               <dd>{bandToday && band.present_pct !== null && band.present_pct !== undefined ? `${band.present_pct}%` : "–"}
-                <span>{bandToday ? `${band.counts.in_office + band.counts.left} of ${band.expected} punched in · HO, Plant, Pocket Sales` : "no punches for today yet"}</span></dd>
+                <span>{bandToday ? `${band.counts.in_office + band.counts.left} of ${band.expected} punched in · Head Office and Plant` : "no punches for today yet"}</span></dd>
             </div>
             <div><dt>In office now</dt><dd>{bandToday ? band.counts.in_office : "–"}<span>punched in, not out</span></dd></div>
             <div><dt>Late today</dt><dd className={bandToday && band.late ? "tone-warn" : ""}>{bandToday ? band.late : "–"}<span>after {band?.late_after ?? "–"}</span></dd></div>
@@ -389,7 +389,7 @@ export function CommandCentrePage() {
               </select>
             </label>
           )}
-          {hoMode === "live" && <LiveKpis scope="Head Office,Plant" open={open} />}
+          {hoMode === "live" && <LiveKpis scope="" open={open} />}
           {hoMode === "history" && <ModuleHistory module="ho" onPickDay={(d) => { setDay(d); setHoChoice("day"); }} />}
           {hoMode === "day" && (!a ? <Notice>No Head Office day processed yet.</Notice> : (
               <div className="kpis">
@@ -408,11 +408,10 @@ export function CommandCentrePage() {
         </section>
         <section className="panel cc-mod" aria-labelledby="fs-h">
           <div className="panel-head">
-            <div><h2 id="fs-h">Field Sales</h2> <span className="cc-chip">{salesMode === "live" ? "Pocket HRMS live" : salesMode === "day" ? "Bizom" : "History"}</span>
-              <span className="muted small">{salesMode === "live" ? "Sales people tracked by Pocket HRMS punches"
-                : salesMode === "day" ? (sl ? `${fmtDate(sl.date)} · vs previous Bizom day` : "no Bizom day yet") : "Bizom days over a range"}</span></div>
+            <div><h2 id="fs-h">Field Sales</h2> <span className="cc-chip">{salesMode === "day" ? "Bizom" : "History"}</span>
+              <span className="muted small">{salesMode === "day" ? (sl ? `${fmtDate(sl.date)} · vs previous Bizom day` : "no Bizom day yet") : "Bizom days over a range"}</span></div>
             <ModeTabs label="Field Sales view" mode={salesMode} setMode={setSalesMode}
-              modes={[["live", "Live"], ["day", "Day"], ["history", "History"]]} />
+              modes={[["day", "Day"], ["history", "History"]]} />
           </div>
           {salesMode === "day" && (
             <label className="cc-day">
@@ -423,13 +422,6 @@ export function CommandCentrePage() {
               </select>
             </label>
           )}
-          {salesMode === "live" && (
-            <>
-              <LiveKpis scope="pocket_sales" open={open}
-                empty={<Notice>No Sales people are tracked by Pocket HRMS yet. <button type="button" className="link-btn" onClick={() => setEditSales(true)}>Choose Pocket Sales people</button></Notice>} />
-              <p className="muted small">The rest of Field Sales comes from Bizom, a day later. Sales punches usually reach Pocket HRMS the next day.</p>
-            </>
-          )}
           {salesMode === "history" && <ModuleHistory module="sales" onPickDay={(d) => { setSalesDay(d); setSalesMode("day"); }} />}
           {salesMode === "day" && (!sl ? <Notice>No Bizom day uploaded yet. <Link to="/sales/upload">Upload Bizom files</Link></Notice> : (
               <div className="kpis">
@@ -439,7 +431,8 @@ export function CommandCentrePage() {
                 <Kpi label="Absent" value={sl.absent} tone={sl.absent ? "fail" : undefined} delta={sdl("absent", "down")} trend={st.map((t) => t.absent)}
                   onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
                 <Kpi label="Needs checking" value={sl.needs_checking} tone={sl.needs_checking ? "warn" : undefined} onOpen={() => navigate("/sales/cases")} />
-                <Kpi label="Sales workforce" value={data.sales.sales_workforce_pocket} hint="Active in Pocket HRMS"
+                <Kpi label="Sales workforce" value={data.sales.sales_workforce_pocket}
+                hint={data.sales.sales_at_head_office ? `Active in Pocket HRMS, not counting ${data.sales.sales_at_head_office} at Head Office` : "Active in Pocket HRMS"}
                   onOpen={() => open("Sales workforce", wf({ category: "Sales" }))} />
                 <Kpi label="Bizom reports" value={3 - sl.missing_reports.length} unit=" of 3" tone={sl.complete ? "ok" : "fail"}
                   hint={sl.complete ? "complete" : `missing ${sl.missing_reports.join(", ")}`} onOpen={() => navigate("/sales/upload")} />

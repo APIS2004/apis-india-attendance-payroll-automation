@@ -41,7 +41,7 @@ interface PocketDay { date: string; partial: boolean; late: number; present_pct:
 interface PocketHistory { days: PocketDay[]; summary: { present_pct: number | null; late_per_day: number | null };
   previous: { present_pct: number | null; late_per_day: number | null } }
 
-/** Live KPIs from Pocket HRMS for one scope ("Head Office,Plant" or "pocket_sales"), each opening the people behind it. */
+/** Live KPIs from Pocket HRMS for one scope ("" = Head Office and Plant), each opening the people behind it. */
 export function LiveKpis({ scope, open, empty }: {
   scope: string; open: (title: string, path: string) => void; empty?: ReactNode;
 }) {
@@ -94,7 +94,7 @@ export function ModuleHistory({ module, onPickDay }: { module: "ho" | "sales"; o
   const [preset, setPreset] = useState(30);
   const from = daysAgo(preset - 1), to = daysAgo(0);
   const { data, error, loading } = useApi<ModuleHistoryData>(withQuery("/v1/command-centre/module-history", { module, from, to }));
-  const pocket = useApi<PocketHistory>(module === "ho" ? withQuery("/v1/command-centre/history", { from, to, category: "Head Office,Plant" }) : null);
+  const pocket = useApi<PocketHistory>(module === "ho" ? withQuery("/v1/command-centre/history", { from, to, category: "" }) : null);
   const name = module === "ho" ? "Module 1" : "Bizom";
   const controls = (
     <div className="live-scope" role="group" aria-label={`${name} history range`}>
@@ -111,7 +111,7 @@ export function ModuleHistory({ module, onPickDay }: { module: "ho" | "sales"; o
   const tiles = module === "ho" ? (
     <>
       <StatTile label="Attendance (Module 1)" value={s.attendance_pct} unit="%" change={diff(s.attendance_pct, p.attendance_pct)} hint={`${s.days} processed days · ${vsHint}`} />
-      <StatTile label="Present (Pocket punches)" value={pk?.summary.present_pct ?? null} unit="%" change={diff(pk?.summary.present_pct, pk?.previous.present_pct)} hint="HO and Plant, live source" />
+      <StatTile label="Present (Pocket punches)" value={pk?.summary.present_pct ?? null} unit="%" change={diff(pk?.summary.present_pct, pk?.previous.present_pct)} hint="Head Office and Plant, from the punches" />
       <StatTile label="Absent per day" value={s.absent_per_day} change={diff(s.absent_per_day, p.absent_per_day)} goodWhen="down" />
       <StatTile label="Late per day" value={s.late_per_day} change={diff(s.late_per_day, p.late_per_day)} goodWhen="down" />
       <StatTile label="Missing punch per day" value={s.missing_punch_per_day} change={diff(s.missing_punch_per_day, p.missing_punch_per_day)} goodWhen="down" />
