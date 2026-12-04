@@ -307,8 +307,8 @@ EVERYONE_EXPECTED = 3                                                # SL00002 h
 
 
 def test_pocket_sales_people_join_the_live_view_and_history(settings, engine, monkeypatch):
-    """HR names the few Sales people whose attendance comes from Pocket HRMS punches (the rest of Sales is Bizom); they join
-    Head Office and Plant in the live view, any earlier day can be opened, and history covers a range with the period before."""
+    """HR names the few Sales people who sit in the Head Office and punch in Pocket HRMS (the rest of Sales is Bizom); they
+    count as Head Office (category and main location) in the live view, history and people, and not in Field Sales; any earlier day can be opened, and history covers a range with the period before."""
     monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
     day = date(2026, 11, 13)
     with session_scope(engine) as s:
@@ -333,8 +333,19 @@ def test_pocket_sales_people_join_the_live_view_and_history(settings, engine, mo
         assert [d["date"] for d in h["days"]] == ["2026-11-13"]                 # days without Pocket data are skipped, not absent
         assert h["summary"]["present_pct"] == 66.7 and h["summary"]["absent_days"] == 1 and h["summary"]["days"] == 1
         assert h["absent_people"][0]["code"] == "SL00001" and h["previous"]["days"] == 0
-        assert set(h["heatmap"]["groups"]) == {"HO Delhi", "Rudrapur", "Delhi"} and h["heatmap"]["dates"] == ["2026-11-13"]
-        assert h["heatmap"]["people"] == [1, 1, 1]
+        # they sit in the Head Office: counted under its main location, not their own Pocket HRMS location ("Delhi")
+        assert h["heatmap"]["groups"] == ["HO Delhi", "Rudrapur"] and h["heatmap"]["dates"] == ["2026-11-13"]
+        assert h["heatmap"]["people"] == [2, 1] and h["heatmap"]["averages"] == [50.0, 100.0]
+        assert who["rows"][0]["location"] == "HO Delhi"
+        cats = c.get("/api/v1/command-centre/live", params={"date": "2026-11-13", "group": "category"}).json()["groups"]
+        assert {g["name"]: g["expected"] for g in cats} == {"Head Office": 2, "Plant": 1}
+        assert c.get("/api/v1/command-centre/live", params={"date": "2026-11-13", "category": "Head Office"}).json()["expected"] == 2
+        assert c.get("/api/v1/command-centre/live", params={"date": "2026-11-13", "category": "Sales"}).json()["expected"] == 0
+        sales = c.get("/api/v1/command-centre").json()["sales"]                 # Field Sales = Bizom people only
+        assert sales["sales_workforce_pocket"] == 0 and sales["sales_at_head_office"] == 1
+        ev = c.get("/api/v1/command-centre/people-events", params={"category": "Head Office"}).json()
+        assert ev["summary"]["headcount"] == 2 and "Sales" in ev["categories"]
+        assert c.get("/api/v1/command-centre/people-events", params={"category": "Sales"}).json()["summary"]["headcount"] == 0
         late = c.get("/api/v1/command-centre/history", params={"from": "2026-11-13", "to": "2026-11-13", "category": "all"}).json()
         assert late["days"][0]["expected"] == EVERYONE_EXPECTED
         assert c.get("/api/v1/command-centre/history", params={"from": "2026-08-01", "to": "2026-11-16"}).status_code == 422

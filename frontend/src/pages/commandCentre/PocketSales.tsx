@@ -1,4 +1,4 @@
-/** The few Sales people whose attendance comes from Pocket HRMS punches (the rest of Sales comes from Bizom). */
+/** The few Sales people who sit in the Head Office and punch in Pocket HRMS: counted as Head Office (the rest of Sales is Bizom). */
 import { useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { useApi } from "../../api/useApi";
@@ -29,10 +29,11 @@ export function PocketSalesDialog({ canEdit, onClose, onSaved }: { canEdit: bool
   return (
     <div className="modal-scrim" role="presentation" onClick={busy ? undefined : onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ps-h" onClick={(e) => e.stopPropagation()}>
-        <h3 id="ps-h">Sales people tracked by Pocket HRMS</h3>
+        <h3 id="ps-h">Sales people at the Head Office</h3>
         <p className="modal-body">
-          Their punches come from Pocket HRMS, so they join Head Office and Plant in Live today and History. The rest of
-          Sales is counted from the Bizom files.
+          They sit in the Head Office and mark attendance in Pocket HRMS, so the Command Centre counts them as Head Office
+          (category and location) in Live, History and People, and leaves them out of Field Sales. The rest of Sales is
+          counted from the Bizom files.
         </p>
         {!data ? <Loading lines={2} /> : (
           <>
