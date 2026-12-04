@@ -272,3 +272,40 @@ def test_sync_now_takes_yesterday_and_today(settings, engine, monkeypatch):
         seen.clear()
         c.post("/api/v1/staff/sync", json={"from_date": "2026-11-13", "to_date": "2026-11-13"}, headers=H)
         assert {k: a for k, a in seen if k != "employees"}["attendance"] == (date(2026, 11, 13), date(2026, 11, 13))
+
+
+EVERYONE_EXPECTED = 3                                                # SL00002 has resigned: not active
+
+
+def test_pocket_sales_people_join_the_live_view_and_history(settings, engine, monkeypatch):
+    """HR names the few Sales people whose attendance comes from Pocket HRMS punches (the rest of Sales is Bizom); they join
+    Head Office and Plant in the live view, any earlier day can be opened, and history covers a range with the period before."""
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    day = date(2026, 11, 13)
+    with session_scope(engine) as s:
+        sync_employees(s, "t", client=pocket(EMPLOYEES))
+        sync_attendance(s, day, day, "t", client=pocket(EMPLOYEES, PUNCHES))
+    with app_client(settings, engine) as c:
+        assert c.get("/api/v1/command-centre/settings").json()["pocket_sales_codes"] == []
+        bad = c.put("/api/v1/command-centre/settings", json={"pocket_sales_codes": ["NOPE1"]}, headers=H)
+        assert bad.status_code == 422 and "NOPE1" in bad.json()["detail"]
+        saved = c.put("/api/v1/command-centre/settings", json={"pocket_sales_codes": [" sl00001 ", "SL00001"]}, headers=H).json()
+        assert saved["pocket_sales_codes"] == ["SL00001"] and saved["people"][0]["name"] == "Asha Field"
+
+        live = c.get("/api/v1/command-centre/live", params={"date": "2026-11-13"}).json()
+        assert live["date"] == "2026-11-13" and live["expected"] == 3 and live["pocket_sales"] == 1 and live["counts"]["not_in"] == 1
+        only = c.get("/api/v1/command-centre/live", params={"date": "2026-11-13", "category": "pocket_sales"}).json()
+        assert only["expected"] == 1 and only["counts"]["not_in"] == 1
+        who = c.get("/api/v1/command-centre/live/people", params={"date": "2026-11-13", "state": "not_in"}).json()
+        assert [r["code"] for r in who["rows"]] == ["SL00001"] and who["rows"][0]["status"] == "Absent"   # a finished day
+        assert c.get("/api/v1/command-centre/live", params={"date": "2999-01-01"}).status_code == 422
+
+        h = c.get("/api/v1/command-centre/history", params={"from": "2026-11-10", "to": "2026-11-16"}).json()
+        assert [d["date"] for d in h["days"]] == ["2026-11-13"]                 # days without Pocket data are skipped, not absent
+        assert h["summary"]["present_pct"] == 66.7 and h["summary"]["absent_days"] == 1 and h["summary"]["days"] == 1
+        assert h["absent_people"][0]["code"] == "SL00001" and h["previous"]["days"] == 0
+        assert set(h["heatmap"]["groups"]) == {"HO Delhi", "Rudrapur", "Delhi"} and h["heatmap"]["dates"] == ["2026-11-13"]
+        late = c.get("/api/v1/command-centre/history", params={"from": "2026-11-13", "to": "2026-11-13", "category": "all"}).json()
+        assert late["days"][0]["expected"] == EVERYONE_EXPECTED
+        assert c.get("/api/v1/command-centre/history", params={"from": "2026-08-01", "to": "2026-11-16"}).status_code == 422
+        assert c.get("/api/v1/command-centre/history", params={"from": "2026-11-16", "to": "2026-11-10"}).status_code == 422

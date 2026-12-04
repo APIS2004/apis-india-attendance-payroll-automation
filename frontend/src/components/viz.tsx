@@ -262,9 +262,9 @@ export function GroupedColumns({ labels, series, label }: {
 }
 
 /** Group x date heat-map on one blue ramp (light = low, dark = high); each cell has a tooltip and opens its drill-down. */
-export function Heatmap({ groups, dates, values, averages, unit = "%", onCell }: {
+export function Heatmap({ groups, dates, values, averages, unit = "%", onCell, groupLabel = "HOD" }: {
   groups: string[]; dates: string[]; values: (number | null)[][]; averages?: (number | null)[]; unit?: string;
-  onCell?: (group: string, date: string) => void;
+  onCell?: (group: string, date: string) => void; groupLabel?: string;
 }) {
   const [tip, setTip] = useState<{ g: number; d: number } | null>(null);
   const flat = values.flat().filter((v): v is number => v !== null);
@@ -280,8 +280,8 @@ export function Heatmap({ groups, dates, values, averages, unit = "%", onCell }:
         <span>{lo}{unit}</span><span className="ramp">{BLUE_RAMP.map((c) => <i key={c} style={{ background: c }} />)}</span><span>{hi}{unit}</span>
       </div>
       <div className="viz-heat-scroll">
-        <table className="viz-heat-grid" role="grid" aria-label="Attendance by HOD and day">
-          <thead><tr><th scope="col">HOD</th>{averages && <th scope="col">Avg</th>}{dates.map((d) => <th key={d} scope="col" title={fmtLong(d)}>{fmtShort(d).split(" ")[0]}</th>)}</tr></thead>
+        <table className="viz-heat-grid" role="grid" aria-label={`Attendance by ${groupLabel} and day`}>
+          <thead><tr><th scope="col">{groupLabel}</th>{averages && <th scope="col">Avg</th>}{dates.map((d) => <th key={d} scope="col" title={fmtLong(d)}>{fmtShort(d).split(" ")[0]}</th>)}</tr></thead>
           <tbody>
             {groups.map((g, gi) => (
               <tr key={g}>
@@ -494,6 +494,72 @@ export function Columns({ bars, label, unit = "", onSelect, marker, legend, heig
         {hb ? <><strong>{hb.value}{unit}</strong> · {hb.label}{hb.note ? ` · ${hb.note}` : ""}{onSelect && hb.value > 0 ? " · click to see the people" : ""}</>
           : <span className="muted">Point at a column for its value{onSelect ? "; click it to see the people" : ""}.</span>}
       </div>
+    </div>
+  );
+}
+
+export interface StackSeries { key: string; name: string; color: string; values: number[] }
+
+/**
+ * One stacked column per day (e.g. where everyone was: in, on duty, leave, absent), 2px surface gaps between
+ * segments, a legend, a hover / focus tooltip with every segment, and click to open the day.
+ */
+export function StackedColumns({ labels, series, label, onSelect, height = 240, hatch }: {
+  labels: string[]; series: StackSeries[]; label: string; onSelect?: (index: number) => void; height?: number; hatch?: boolean[];
+}) {
+  const [box, W] = useWidth<HTMLDivElement>(960);
+  const H = height, L = 36, R = 8, T = 12, B = 30;
+  const totals = labels.map((_, i) => series.reduce((n, s) => n + (s.values[i] ?? 0), 0));
+  const ticks = niceTicks(0, Math.max(1, ...totals), 4, true);
+  const top = Math.max(1, ...totals, ticks[ticks.length - 1] ?? 1);
+  const y = (v: number) => T + (H - T - B) * (1 - v / top);
+  const slot = (W - L - R) / Math.max(1, labels.length);
+  const bw = Math.max(3, Math.min(28, slot - 4));
+  const [hover, setHover] = useState<number | null>(null);
+  const every = Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor((W - L) / 60))));
+  const tipLeft = hover === null ? 0 : ((L + hover * slot + slot / 2) / W) * 100;
+  return (
+    <div className="viz-trend" ref={box}>
+      <ul className="viz-legend">{series.map((s) => <li key={s.key}><i style={{ background: s.color }} />{s.name}</li>)}</ul>
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={label}>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke={t === 0 ? AXIS : GRID} />
+            <text x={L - 6} y={y(t) + 4} textAnchor="end" className="viz-tick">{t}</text>
+          </g>
+        ))}
+        {labels.map((lab, i) => {
+          const x0 = L + i * slot + (slot - bw) / 2;
+          let acc = 0;
+          const segs = series.map((s) => {
+            const v = s.values[i] ?? 0;
+            const y1 = y(acc), y2 = y(acc + v);
+            acc += v;
+            return v > 0 ? <rect key={s.key} x={x0} y={y2 + 1} width={bw} height={Math.max(0, y1 - y2 - 2)} fill={s.color}
+              opacity={hatch?.[i] ? 0.55 : 1} /> : null;
+          });
+          return (
+            <g key={lab} tabIndex={0} role={onSelect ? "button" : "img"}
+              aria-label={`${lab}: ${series.map((s) => `${s.name} ${s.values[i] ?? 0}`).join(", ")}`}
+              onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}
+              onClick={() => onSelect?.(i)} onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && onSelect) { e.preventDefault(); onSelect(i); } }}
+              style={{ cursor: onSelect ? "pointer" : "default" }}>
+              <rect x={L + i * slot} y={T} width={slot} height={H - B - T} fill={hover === i ? "rgba(30,90,168,.06)" : "transparent"} />
+              {segs}
+              {i % every === 0 && <text x={L + i * slot + slot / 2} y={H - 10} textAnchor="middle" className="viz-tick">{lab}</text>}
+            </g>
+          );
+        })}
+      </svg>
+      {hover !== null && (
+        <div className={`viz-tip${tipLeft > 65 ? " left" : ""}`} style={{ left: `${tipLeft}%` }} role="status">
+          <span className="muted">{labels[hover]}{hatch?.[hover] ? " (today, so far)" : ""}</span>
+          {[...series].reverse().map((s) => (
+            <span key={s.key} className="viz-tip-row"><i style={{ background: s.color }} />{s.name}<strong>{s.values[hover] ?? 0}</strong></span>
+          ))}
+          {onSelect && <span className="muted">Click to open the day</span>}
+        </div>
+      )}
     </div>
   );
 }

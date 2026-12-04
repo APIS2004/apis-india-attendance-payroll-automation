@@ -15,6 +15,7 @@ Read-only. People events (joiners, leavers, notice, anniversaries, holidays) com
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlalchemy import func, select
@@ -35,6 +36,44 @@ ARRIVAL_BUCKETS = (("Before 08:00", 0, 8 * 60),
                    ("After 12:00", 12 * 60, 24 * 60))
 BUCKET_LABELS = tuple(b[0] for b in ARRIVAL_BUCKETS)
 GROUPS = {"location": "Location", "department": "Department", "manager": "Reporting manager", "category": "Category"}
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Who the Pocket HRMS views cover: everyone in `categories` (None = every category) plus the named employee codes
+    (Sales people tracked by Pocket HRMS punches rather than Bizom)."""
+    categories: tuple[str, ...] | None = DEFAULT_CATEGORIES
+    codes: frozenset[str] = field(default_factory=frozenset)
+
+    def includes(self, e: PocketEmployee) -> bool:
+        return self.categories is None or (e.category or "") in self.categories or norm_code(e.code) in self.codes
+
+
+def as_scope(value: "Scope | tuple[str, ...] | None") -> Scope:
+    return value if isinstance(value, Scope) else Scope(value)
+
+
+def parse_scope(raw: str | None, pocket_sales_codes: list[str] | tuple[str, ...] = ()) -> Scope:
+    """"" = Head Office, Plant and the Pocket-tracked Sales people (the default); "pocket_sales" = only those people;
+    "all" = everyone; else a comma-separated list of categories."""
+    codes = frozenset(norm_code(c) for c in pocket_sales_codes if c)
+    if raw is None or raw == "":
+        return Scope(DEFAULT_CATEGORIES, codes)
+    if raw.strip().lower() == "pocket_sales":
+        return Scope((), codes)
+    if raw.strip().lower() == "all":
+        return Scope(None)
+    return Scope(tuple(c.strip() for c in raw.split(",") if c.strip()))
+
+
+def labels_for(day: date | None, today: date) -> dict[str, str]:
+    """On a finished day nobody is still "not punched in yet": they were absent."""
+    return STATE_LABEL if day is None or day >= today else {**STATE_LABEL, "not_in": "Absent", "in_office": "In, no punch out"}
+
+
+def _key(e: PocketEmployee, d: PocketDayStatus | None, group: str) -> str:
+    return {"location": e.location, "department": e.department, "category": e.category,
+            "manager": d.reporting_manager_name if d else None}.get(group) or "Not set"
 
 
 def _minutes(hhmm: str | None) -> int | None:
@@ -69,10 +108,13 @@ def latest_day(s: Session, today: date) -> date | None:
     return s.scalar(select(func.max(PocketAttendance.attendance_date)).where(PocketAttendance.attendance_date <= today))
 
 
-def _people(s: Session, day: date, categories: tuple[str, ...] | None):
-    emps = [e for e in s.scalars(select(PocketEmployee).where(PocketEmployee.is_active.is_(True), PocketEmployee.missing_since.is_(None)))
-            if (categories is None or (e.category or "") in categories)
-            and (e.date_of_joining is None or e.date_of_joining <= day)]
+def _employees(s: Session, scope: Scope) -> list[PocketEmployee]:
+    return [e for e in s.scalars(select(PocketEmployee).where(PocketEmployee.is_active.is_(True), PocketEmployee.missing_since.is_(None)))
+            if scope.includes(e)]
+
+
+def _people(s: Session, day: date, scope: Scope):
+    emps = [e for e in _employees(s, scope) if e.date_of_joining is None or e.date_of_joining <= day]
     att = {norm_code(a.employee_code): a for a in s.scalars(select(PocketAttendance).where(PocketAttendance.attendance_date == day))}
     ds = {norm_code(d.employee_code): d for d in s.scalars(select(PocketDayStatus).where(PocketDayStatus.attendance_date == day))}
     for e in emps:
@@ -86,28 +128,29 @@ def _last_sync(s: Session, kind: str) -> str | None:
     return ensure_utc(t).isoformat() if t else None
 
 
-def live_today(s: Session, today: date, flexi_until: str, categories: tuple[str, ...] | None = DEFAULT_CATEGORIES,
-               group: str = "location", every_minutes: int | None = None) -> dict:
-    day = latest_day(s, today)
+def live_today(s: Session, today: date, flexi_until: str, categories: "Scope | tuple[str, ...] | None" = DEFAULT_CATEGORIES,
+               group: str = "location", every_minutes: int | None = None, day: date | None = None) -> dict:
+    """Today (or `day`, any earlier day) from the synced Pocket HRMS tables."""
+    scope = as_scope(categories)
+    day = day if day is not None else latest_day(s, today)
     out: dict = {"source": SOURCE, "today": today.isoformat(), "date": day.isoformat() if day else None, "is_today": day == today,
-                 "categories": list(categories) if categories else None, "group": group, "every_minutes": every_minutes,
+                 "categories": list(scope.categories) if scope.categories is not None else None,
+                 "pocket_sales": len(scope.codes), "group": group, "every_minutes": every_minutes,
                  "synced": {"attendance": _last_sync(s, "ATTENDANCE"), "day_status": _last_sync(s, "DAY_STATUS"),
                             "employees": _last_sync(s, "EMPLOYEES")},
                  "available_categories": sorted({c for (c,) in s.execute(select(PocketEmployee.category).distinct()) if c})}
     if day is None:
-        return {**out, "expected": 0, "counts": {k: 0 for k in STATES}, "late": 0, "arrivals": [], "groups": [], "labels": STATE_LABEL}
+        return {**out, "expected": 0, "counts": {k: 0 for k in STATES}, "late": 0, "arrivals": [], "groups": [], "labels": labels_for(day, today)}
     late_limit = _minutes(flexi_until) or 11 * 60
     counts: Counter = Counter()
     arrivals: Counter = Counter()
     late = 0
     first_in: list[int] = []
     groups: dict[str, Counter] = defaultdict(Counter)
-    for e, a, d in _people(s, day, categories):
+    for e, a, d in _people(s, day, scope):
         st = _state(a, d)
         counts[st] += 1
-        key = {"location": e.location, "department": e.department, "category": e.category,
-               "manager": d.reporting_manager_name if d else None}.get(group) or "Not set"
-        g = groups[key]
+        g = groups[_key(e, d, group)]
         g["expected"] += 1
         g[st] += 1
         m = _minutes(a.in_time) if a is not None else None
@@ -131,7 +174,7 @@ def live_today(s: Session, today: date, flexi_until: str, categories: tuple[str,
                      "present_pct": round(100 * present / w, 1) if w else None})
     rows.sort(key=lambda r: (r["present_pct"] is None, r["present_pct"] if r["present_pct"] is not None else 0, r["name"]))
     first_in.sort()
-    return {**out, "expected": expected, "counts": {k: counts.get(k, 0) for k in STATES}, "labels": STATE_LABEL,
+    return {**out, "expected": expected, "counts": {k: counts.get(k, 0) for k in STATES}, "labels": labels_for(day, today),
             "present_pct": round(100 * (arrived + counts["on_duty"]) / working, 1) if working else None,
             "late": late, "late_after": flexi_until,
             "median_in": f"{first_in[len(first_in) // 2] // 60:02d}:{first_in[len(first_in) // 2] % 60:02d}" if first_in else None,
@@ -140,14 +183,16 @@ def live_today(s: Session, today: date, flexi_until: str, categories: tuple[str,
             "groups": rows}
 
 
-def live_people(s: Session, today: date, flexi_until: str, state: str = "", categories: tuple[str, ...] | None = DEFAULT_CATEGORIES,
-                group: str = "", name: str = "", late: bool = False, arrived: str = "") -> dict:
-    day = latest_day(s, today)
+def live_people(s: Session, today: date, flexi_until: str, state: str = "", categories: "Scope | tuple[str, ...] | None" = DEFAULT_CATEGORIES,
+                group: str = "", name: str = "", late: bool = False, arrived: str = "", day: date | None = None) -> dict:
+    scope = as_scope(categories)
+    day = day if day is not None else latest_day(s, today)
     window = next(((lo, hi) for label, lo, hi in ARRIVAL_BUCKETS if label == arrived), None)
+    labels = labels_for(day, today)
     rows = []
     if day is not None:
         late_limit = _minutes(flexi_until) or 11 * 60
-        for e, a, d in _people(s, day, categories):
+        for e, a, d in _people(s, day, scope):
             st = _state(a, d)
             if state and st != state:
                 continue
@@ -156,13 +201,10 @@ def live_people(s: Session, today: date, flexi_until: str, state: str = "", cate
                 continue
             if window and not (m is not None and window[0] <= m < window[1]):
                 continue
-            if group:
-                key = {"location": e.location, "department": e.department, "category": e.category,
-                       "manager": d.reporting_manager_name if d else None}.get(group) or "Not set"
-                if key != name:
-                    continue
+            if group and _key(e, d, group) != name:
+                continue
             rows.append({"code": e.code, "name": e.name, "department": e.department, "hod": e.hod_name, "location": e.location,
-                         "status": STATE_LABEL[st], "in": a.in_time if a else None, "out": a.out_time if a else None,
+                         "status": labels[st], "in": a.in_time if a else None, "out": a.out_time if a else None,
                          "manager": d.reporting_manager_name if d else None, "application": d.apply_type if d else None})
     rows.sort(key=lambda r: (r["in"] or "99:99", r["code"]))
     return {"source": SOURCE, "date": day.isoformat() if day else None, "total": len(rows), "rows": rows}
@@ -211,11 +253,129 @@ def people_events(s: Session, today: date, days: int = 30) -> dict:
             "synced": _last_sync(s, "EMPLOYEES")}
 
 
-def parse_categories(raw: str | None) -> tuple[str, ...] | None:
-    """"" = the default (Head Office and Plant); "all" = everyone; else a comma-separated list."""
-    if raw is None or raw == "":
-        return DEFAULT_CATEGORIES
-    if raw.strip().lower() == "all":
-        return None
-    return tuple(c.strip() for c in raw.split(",") if c.strip())
 
+
+MAX_HISTORY_DAYS = 92
+
+
+def _hhmm(m: int | None) -> str | None:
+    return f"{m // 60:02d}:{m % 60:02d}" if m is not None else None
+
+
+def _median(values: list[int]) -> int | None:
+    v = sorted(values)
+    return v[len(v) // 2] if v else None
+
+
+def _range_rows(s: Session, start: date, end: date):
+    att = {(a.attendance_date, norm_code(a.employee_code)): a for a in s.scalars(
+        select(PocketAttendance).where(PocketAttendance.attendance_date.between(start, end)))}
+    ds = {(d.attendance_date, norm_code(d.employee_code)): d for d in s.scalars(
+        select(PocketDayStatus).where(PocketDayStatus.attendance_date.between(start, end)))}
+    return att, ds
+
+
+def _period(s: Session, start: date, end: date, today: date, late_limit: int, scope: Scope, group: str, detail: bool) -> dict:
+    """Every day of start..end for the people in scope. Days Pocket HRMS has nothing for are skipped (not counted as
+    absent). Today is marked partial and is not counted in the absence figures."""
+    emps = _employees(s, scope)
+    att, ds = _range_rows(s, start, end)
+    have = {d for d, _ in att} | {d for d, _ in ds}
+    days, totals, first_all = [], Counter(), []
+    cells: dict[str, dict[date, Counter]] = defaultdict(lambda: defaultdict(Counter))
+    person: dict[str, Counter] = defaultdict(Counter)
+    person_in: dict[str, list[int]] = defaultdict(list)
+    d = start
+    while d <= end:
+        if d in have:
+            counts, late, first = Counter(), 0, []
+            for e in emps:
+                if e.date_of_joining is not None and e.date_of_joining > d:
+                    continue
+                code = norm_code(e.code)
+                a, st_row = att.get((d, code)), ds.get((d, code))
+                st = _state(a, st_row)
+                counts[st] += 1
+                m = _minutes(a.in_time) if a is not None else None
+                is_late = m is not None and m > late_limit
+                if m is not None:
+                    first.append(m)
+                late += is_late
+                if detail:
+                    c = cells[_key(e, st_row, group)][d]
+                    c["expected"] += 1
+                    c[st] += 1
+                    p = person[code]
+                    p["late"] += is_late
+                    p["late_minutes"] += (m - late_limit) if is_late else 0
+                    if d != today:
+                        p["absent"] += st == "not_in"
+                        p["leave"] += st == "leave"
+                        p["worked"] += st in ("in_office", "left", "on_duty")
+                    if m is not None:
+                        person_in[code].append(m)
+            working = sum(counts.values()) - counts["off"]
+            present = counts["in_office"] + counts["left"] + counts["on_duty"]
+            days.append({"date": d.isoformat(), "weekday": d.strftime("%a"), "partial": d == today, "expected": sum(counts.values()),
+                         "working": working, "counts": {k: counts.get(k, 0) for k in STATES}, "late": late,
+                         "present_pct": round(100 * present / working, 1) if working else None, "median_in": _hhmm(_median(first))})
+            totals["working"] += working
+            totals["present"] += present
+            totals["late"] += late
+            totals["days"] += 1 if working else 0
+            if d != today:
+                totals["absent"] += counts["not_in"]
+                totals["leave"] += counts["leave"]
+                totals["on_duty"] += counts["on_duty"]
+            first_all.extend(first)
+        d += timedelta(days=1)
+    summary = {"days": totals["days"], "present_pct": round(100 * totals["present"] / totals["working"], 1) if totals["working"] else None,
+               "late": totals["late"], "late_per_day": round(totals["late"] / totals["days"], 1) if totals["days"] else None,
+               "absent_days": totals["absent"], "leave_days": totals["leave"], "on_duty_days": totals["on_duty"],
+               "median_in": _hhmm(_median(first_all))}
+    out = {"days": days, "summary": summary}
+    if not detail:
+        return out
+    dates = [x["date"] for x in days]
+    hm_rows = []
+    for name, by_day in cells.items():
+        vals, num, den = [], 0, 0
+        for x in days:
+            c = by_day.get(date.fromisoformat(x["date"]))
+            w = (c["expected"] - c["off"]) if c else 0
+            p = (c["in_office"] + c["left"] + c["on_duty"]) if c else 0
+            vals.append(round(100 * p / w, 1) if w else None)
+            num, den = num + p, den + w
+        hm_rows.append({"name": name, "values": vals, "average": round(100 * num / den, 1) if den else None})
+    hm_rows.sort(key=lambda r: (r["average"] is None, r["average"] if r["average"] is not None else 0, r["name"]))
+    by_code = {norm_code(e.code): e for e in emps}
+
+    def who(code: str, extra: dict) -> dict:
+        e = by_code[code]
+        return {"code": e.code, "name": e.name, "department": e.department, "location": e.location, "category": e.category, **extra}
+
+    late_people = sorted((who(c, {"late_days": p["late"], "avg_late_min": round(p["late_minutes"] / p["late"]) if p["late"] else 0,
+                                  "typical_in": _hhmm(_median(person_in[c]))})
+                          for c, p in person.items() if p["late"]), key=lambda r: (-r["late_days"], -r["avg_late_min"], r["code"]))
+    absent_people = sorted((who(c, {"absent_days": p["absent"], "leave_days": p["leave"], "worked_days": p["worked"]})
+                            for c, p in person.items() if p["absent"]), key=lambda r: (-r["absent_days"], r["code"]))
+    out["heatmap"] = {"dates": dates, "groups": [r["name"] for r in hm_rows], "values": [r["values"] for r in hm_rows],
+                      "averages": [r["average"] for r in hm_rows]}
+    out["late_people"] = late_people[:25]
+    out["absent_people"] = absent_people[:25]
+    return out
+
+
+def history(s: Session, start: date, end: date, today: date, flexi_until: str, scope: Scope, group: str = "location") -> dict:
+    """Pocket HRMS attendance over a range (at most MAX_HISTORY_DAYS), with the same-length period before it for
+    comparison: daily series, a group x day heat map, and who was late or absent most often."""
+    late_limit = _minutes(flexi_until) or 11 * 60
+    cur = _period(s, start, end, today, late_limit, scope, group, detail=True)
+    length = (end - start).days + 1
+    prev = _period(s, start - timedelta(days=length), start - timedelta(days=1), today, late_limit, scope, group, detail=False)
+    first = s.scalar(select(func.min(PocketAttendance.attendance_date)))
+    return {"source": SOURCE, "from": start.isoformat(), "to": end.isoformat(), "group": group, "late_after": flexi_until,
+            "categories": list(scope.categories) if scope.categories is not None else None, "pocket_sales": len(scope.codes),
+            "first_day": first.isoformat() if first else None, **cur,
+            "previous": {"from": (start - timedelta(days=length)).isoformat(), "to": (start - timedelta(days=1)).isoformat(),
+                         **prev["summary"]}}

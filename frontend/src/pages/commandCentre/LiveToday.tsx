@@ -10,6 +10,7 @@ export interface LiveGroup { name: string; expected: number; arrived: number; in
   late: number; present_pct: number | null }
 export interface Live {
   source: string; today: string; date: string | null; is_today: boolean; categories: string[] | null; group: string; every_minutes: number | null;
+  pocket_sales?: number;
   synced: { attendance: string | null; day_status: string | null; employees: string | null }; available_categories: string[];
   expected: number; counts: Record<LiveState, number>; labels: Record<LiveState, string>; present_pct?: number | null; late: number;
   late_after?: string; median_in?: string | null; arrivals: { label: string; count: number; late?: boolean }[]; groups: LiveGroup[];
@@ -17,7 +18,9 @@ export interface Live {
 
 const ORDER: LiveState[] = ["in_office", "left", "on_duty", "leave", "off", "not_in"];
 const GROUPS: [string, string][] = [["location", "Location"], ["department", "Department"], ["manager", "Reporting manager"], ["category", "Category"]];
-const SCOPES: [string, string][] = [["", "Head Office and Plant"], ["Head Office", "Head Office"], ["Plant", "Plant"], ["Sales", "Sales"], ["all", "Everyone"]];
+/** "" = Head Office, Plant and the Sales people HR tracks through Pocket HRMS punches (the rest of Sales is Bizom). */
+export const SCOPES: [string, string][] = [["", "HO, Plant and Pocket Sales"], ["Head Office", "Head Office"], ["Plant", "Plant"],
+  ["pocket_sales", "Pocket Sales"], ["all", "Everyone in Pocket"]];
 const REFRESH_MS = 60_000;
 /** Validated categorical slots (dataviz palette: adjacent CVD and normal-vision checks pass); "off" is the neutral gray. */
 export const STATE_COLORS: Record<LiveState, string> = {
@@ -31,23 +34,34 @@ export function minutesAgo(iso: string | null | undefined, now = Date.now()): st
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : formatDateTime(iso);
 }
 
-export function useLive(scope: string, group: string) {
-  const state = useApi<Live>(withQuery("/v1/command-centre/live", { category: scope, group }));
+export function useLive(scope: string, group: string, day = "") {
+  const state = useApi<Live>(withQuery("/v1/command-centre/live", { category: scope, group, date: day || undefined }));
   const { reload } = state;
   useEffect(() => {
+    if (day) return;                                   // a past day does not change: no polling
     const t = window.setInterval(() => { if (document.visibilityState !== "hidden") reload(); }, REFRESH_MS);
     return () => window.clearInterval(t);
-  }, [reload]);
+  }, [reload, day]);
   return state;
 }
 
-export function LiveToday({ live, error, scope, setScope, group, setGroup, open }: {
+/** "about 11:25" for the next automatic sync, from the last one and the interval. */
+export function nextSync(last: string | null | undefined, every: number | null | undefined, now = Date.now()): string | null {
+  if (!last || !every) return null;
+  let t = new Date(last).getTime() + every * 60_000;
+  while (t < now) t += every * 60_000;
+  return new Date(t).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+export function LiveToday({ live, error, scope, setScope, group, setGroup, open, day, setDay, onSync, syncing, onEditPocketSales }: {
   live: Live | null; error: Parameters<typeof ErrorNotice>[0]["error"] | null; scope: string; setScope: (s: string) => void;
   group: string; setGroup: (g: string) => void; open: (title: string, path: string) => void;
+  day: string; setDay: (d: string) => void; onSync?: () => void; syncing?: boolean; onEditPocketSales?: () => void;
 }) {
   const [, tick] = useState(0);                         // keep "x min ago" current between refreshes
   useEffect(() => { const t = window.setInterval(() => tick((n) => n + 1), 30_000); return () => window.clearInterval(t); }, []);
-  const people = (params: Record<string, string | undefined>) => withQuery("/v1/command-centre/live/people", { category: scope, ...params });
+  const people = (params: Record<string, string | undefined>) =>
+    withQuery("/v1/command-centre/live/people", { category: scope, date: day || undefined, ...params });
   if (!live) return error ? <ErrorNotice error={error} /> : <Loading lines={4} />;
   const total = Math.max(live.expected, 1);
   const lastSync = live.synced.attendance;
@@ -69,17 +83,39 @@ export function LiveToday({ live, error, scope, setScope, group, setGroup, open 
     <>
       <div className="live-bar">
         <div className="live-scope" role="group" aria-label="Who to show">
-          {SCOPES.map(([k, l]) => <button key={k || "default"} type="button" aria-pressed={scope === k} className={scope === k ? "on" : ""} onClick={() => setScope(k)}>{l}</button>)}
+          {SCOPES.map(([k, l]) => (
+            <button key={k || "default"} type="button" aria-pressed={scope === k} className={scope === k ? "on" : ""} onClick={() => setScope(k)}>
+              {l}{k === "pocket_sales" ? ` (${live.pocket_sales ?? 0})` : ""}
+            </button>
+          ))}
         </div>
+        <div className="live-when">
+          <label className="live-day">
+            <span>Day</span>
+            <input type="date" value={day || live.today} max={live.today} aria-label="Day to show live"
+              onChange={(e) => setDay(e.target.value && e.target.value !== live.today ? e.target.value : "")} />
+          </label>
+          {day && <button type="button" className="btn btn-small" onClick={() => setDay("")}>Back to today</button>}
+          {onEditPocketSales && <button type="button" className="link-btn small" onClick={onEditPocketSales}>Pocket Sales people</button>}
+        </div>
+      </div>
+      <div className="live-status">
         <span className={`live-sync${stale ? " stale" : ""}`}>
           <span className="live-dot" aria-hidden="true" />
-          Pocket HRMS synced {minutesAgo(lastSync)}{live.every_minutes ? ` · syncs every ${live.every_minutes} min` : ""}
+          Pocket HRMS synced {minutesAgo(lastSync)}
+          {live.every_minutes ? ` · every ${live.every_minutes} min` : ""}
+          {!day && nextSync(lastSync, live.every_minutes) ? ` · next about ${nextSync(lastSync, live.every_minutes)}` : ""}
         </span>
+        {onSync && !day && <button type="button" className="btn btn-small" onClick={onSync} disabled={syncing}>{syncing ? "Syncing..." : "Sync now"}</button>}
       </div>
+      {scope === "pocket_sales" && !live.pocket_sales && (
+        <Notice>No Sales people are tracked through Pocket HRMS yet.{onEditPocketSales && <> <button type="button" className="link-btn" onClick={onEditPocketSales}>Add them</button></>}</Notice>
+      )}
       {!live.date && <Notice>Pocket HRMS has not sent any attendance yet.</Notice>}
-      {live.date && !live.is_today && (
+      {live.date && !live.is_today && !day && (
         <Notice kind="warn">Pocket HRMS has sent nothing for today yet. Showing {formatDate(live.date)}, the latest day it has.</Notice>
       )}
+      {day && live.date && <Notice>Showing {formatDate(live.date)} as Pocket HRMS has it now. "In office now" means punched in with no punch out recorded.</Notice>}
       {live.date && (
         <div className="live-grid">
           <div className="live-states">
