@@ -222,8 +222,17 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
              { name: "HO Delhi", expected: 4, arrived: 3, in_office: 2, on_duty: 1, leave: 0, not_in: 0, late: 1, present_pct: 100 }] };
   const EVENTS = { source: "Pocket HRMS Employee Master", today: "2026-12-03", window_days: 30, synced: now,
     joiners: [{ code: "E9", name: "Neha Joiner", department: "IT", designation: "Analyst", location: "HO Delhi", category: "Head Office", date: "2026-11-20" }],
-    leavers: [], notice: [], anniversaries: [],
-    holidays: [{ date: "2026-12-25", name: "Christmas", locations: ["HO Delhi", "Rudrapur"], optional: false, days_away: 22 }] };
+    leavers: [], notice: [], anniversaries: [], from: "2026-11-04", categories: ["Head Office", "Plant", "Sales"],
+    summary: { headcount: 180, start_headcount: 178, joiners: 3, leavers: 1, net: 2, notice: 0, attrition_pct: 6.8 },
+    monthly: [{ month: "2026-11", partial: false, joiners: 3, leavers: 1, headcount: 179 }, { month: "2026-12", partial: true, joiners: 1, leavers: 0, headcount: 180 }],
+    by_department: [{ name: "IT", joiners: 2, leavers: 1, headcount: 20 }], by_category: [{ name: "Head Office", joiners: 3, leavers: 1, headcount: 93 }],
+    holidays: [{ date: "2026-12-25", weekday: "Fri", name: "Christmas", locations: ["HO Delhi", "Rudrapur"], optional: false, days_away: 22 }] };
+  const MODULE = { from: "2026-11-04", to: "2026-12-03", module: "sales",
+    days: [{ date: "2026-12-01", employees: 520, attendance_pct: 92.8, present: 502, absent: 15, late: 4, half_day_leave: 3, needs_checking: 9, complete: true },
+           { date: "2026-12-02", employees: 520, attendance_pct: 93.4, present: 505, absent: 12, late: 2, half_day_leave: 3, needs_checking: 7, complete: false }],
+    summary: { days: 2, attendance_pct: 93.1, present_per_day: 503.5, absent_per_day: 13.5, late_per_day: 3, missing_punch_per_day: null, needs_checking_per_day: 8, complete_days: 1 },
+    previous: { from: "2026-10-05", to: "2026-11-03", days: 0, attendance_pct: null, present_per_day: null, absent_per_day: null, late_per_day: null,
+      missing_punch_per_day: null, needs_checking_per_day: null, complete_days: 0 } };
   const day = (date: string, present: number, late: number) => ({ date, weekday: "Mon", partial: false, expected: 10, working: 10, late,
     counts: { in_office: 0, left: present, on_duty: 1, leave: 1, off: 0, not_in: 8 - present }, present_pct: (present + 1) * 10, median_in: "09:30" });
   const HISTORY = { from: "2026-11-04", to: "2026-12-03", group: "location", late_after: "11:00", first_day: "2026-11-01", pocket_sales: 1,
@@ -243,9 +252,21 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
     if (url.includes("/v1/command-centre/history")) return json(200, HISTORY);
     if (url.includes("/v1/command-centre/settings")) return json(200, { pocket_sales_codes: ["SL0001"], people: [{ code: "SL0001", name: "Asha Field", category: "Sales", active: true }] });
     if (url.includes("/v1/command-centre/people-events")) return json(200, EVENTS);
+    if (url.includes("/v1/command-centre/module-history")) return json(200, MODULE);
     return json(404, { detail: "nope" });
   }));
   renderApp("/command-centre");
+  const ho = await screen.findByRole("region", { name: "Head Office and Plant" });     // Live first: today has punches
+  expect(await within(ho).findByRole("button", { name: /^Not punched in/ })).toBeInTheDocument();
+  expect(within(ho).getByRole("button", { name: "Live" })).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/live?category=Head+Office%2CPlant")
+    || u.includes("/v1/command-centre/live?category=Head%20Office%2CPlant"))).toBe(true));
+  const fs = screen.getByRole("region", { name: "Field Sales" });
+  await userEvent.click(within(fs).getByRole("button", { name: "History" }));
+  expect(await within(fs).findByText("All 3 reports")).toBeInTheDocument();
+  expect(seen.some((u) => u.includes("/v1/command-centre/module-history?module=sales"))).toBe(true);
+  await userEvent.click(within(fs).getByRole("button", { name: "Table" }));
+  expect(within(fs).getByText("incomplete")).toBeInTheDocument();
   const panel = await screen.findByRole("region", { name: "Live today" });
   expect(await within(panel).findByText(/Pocket HRMS synced just now/)).toBeInTheDocument();
   expect(within(panel).getByText("09:40")).toBeInTheDocument();
@@ -276,6 +297,12 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
   expect(await within(people).findByText("Neha Joiner")).toBeInTheDocument();
   expect(within(people).getByText("Christmas")).toBeInTheDocument();
   expect(within(people).getByText("in 22 days")).toBeInTheDocument();
+  expect(within(people).getByText("6.8%")).toBeInTheDocument();                                 // attrition, annualised
+  const joiners = within(people).getByRole("region", { name: "New joiners, last 30 days" });
+  await userEvent.click(within(joiners).getByRole("button", { name: "Table" }));
+  expect(within(joiners).getByRole("button", { name: /Export|CSV/ })).toBeInTheDocument();
+  await userEvent.click(within(people).getByRole("button", { name: "12 months" }));
+  await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/people-events?days=365"))).toBe(true));
 });
 
 test("Head Office insights keep their KPIs, highlights and downloads inside the shell", async () => {

@@ -439,12 +439,13 @@ def available_days(s: Session, limit: int = 62) -> dict:
     return {"ho": ho, "sales": fs}
 
 
-def summary(s: Session, token_configured: bool, day: date | None = None, today: date | None = None) -> dict:
+def summary(s: Session, token_configured: bool, day: date | None = None, today: date | None = None,
+            sales_day: date | None = None) -> dict:
     from core.timeutils import today_ist
 
     m1 = m1_attendance(s, day)
     punches = punch_summary(s)
-    sales = sales_summary(s, day)
+    sales = sales_summary(s, sales_day or day)
     sync = sync_status(s, token_configured)
     conflicts = Counter(c.kind for c in workforce.conflicts(s))
     return {"generated_at": now_utc().isoformat(), "product": "APIS HR Command Centre", "workforce": workforce_summary(s),
@@ -459,3 +460,56 @@ def summary(s: Session, token_configured: bool, day: date | None = None, today: 
 def conflict_list(s: Session, kind: str | None = None) -> list[dict]:
     return [{"code": c.code, "kind": c.kind, "detail": c.detail, "sources": list(c.sources)}
             for c in workforce.conflicts(s) if kind is None or c.kind == kind]
+
+
+MAX_RANGE_DAYS = 92
+
+
+def _avg(values: list, digits: int = 1) -> float | None:
+    v = [x for x in values if isinstance(x, (int, float))]
+    return round(sum(v) / len(v), digits) if v else None
+
+
+def _m1_rows(s: Session, start: date, end: date) -> list[dict]:
+    rows = []
+    for up in s.scalars(select(DayUpload).where(DayUpload.is_current.is_(True), DayUpload.report_date.between(start, end))
+                        .order_by(DayUpload.report_date)):
+        sm = json.loads(up.insights)["scopes"]["ALL"]["summary"]
+        c = sm["counts"]
+        rows.append({"date": up.report_date.isoformat(), "employees": sm["employees"], "attendance_pct": sm["attendance_pct"],
+                     "present": c.get("PRESENT", 0) + c.get("ON_DUTY", 0) + c.get("WFH", 0), "absent": c.get("ABSENT", 0),
+                     "missing_punch": c.get("MISSING_PUNCH", 0), "late": sm.get("late", 0),
+                     "half_day_leave": c.get("HALF_DAY", 0) + c.get("LEAVE", 0)})
+    return rows
+
+
+def _sales_rows(s: Session, start: date, end: date) -> list[dict]:
+    rows = []
+    for up in s.scalars(select(SalesDayUpload).where(SalesDayUpload.is_current.is_(True), SalesDayUpload.report_date.between(start, end))
+                        .order_by(SalesDayUpload.report_date)):
+        sm = json.loads(up.summary)
+        c = sm.get("counts", {})
+        rows.append({"date": up.report_date.isoformat(), "employees": up.people, "attendance_pct": sm.get("attendance_pct"),
+                     "present": c.get("PRESENT", 0) + c.get("LATE", 0), "absent": c.get("ABSENT", 0), "late": c.get("LATE", 0),
+                     "half_day_leave": c.get("HALF_DAY", 0) + c.get("LEAVE", 0), "needs_checking": sm.get("people_flagged", 0),
+                     "complete": all(bool(getattr(up, col)) for _, col, _ in BIZOM_REPORTS)})
+    return rows
+
+
+def _range_summary(rows: list[dict]) -> dict:
+    keys = ("present", "absent", "late", "missing_punch", "half_day_leave", "needs_checking")
+    return {"days": len(rows), "attendance_pct": _avg([r["attendance_pct"] for r in rows]),
+            **{f"{k}_per_day": _avg([r[k] for r in rows if k in r]) for k in keys},
+            "complete_days": sum(1 for r in rows if r.get("complete"))}
+
+
+def module_history(s: Session, module: str, start: date, end: date) -> dict:
+    """Processed days over a range: Module 1 (Head Office, uploaded file) or Module 2 (Field Sales, Bizom reports),
+    with averages per day against the same-length period before it. Days with no processed upload are left out."""
+    fetch = _m1_rows if module == "ho" else _sales_rows
+    rows = fetch(s, start, end)
+    length = (end - start).days + 1
+    p_start, p_end = start - timedelta(days=length), start - timedelta(days=1)
+    return {"source": M1_SOURCE if module == "ho" else SALES_SOURCE, "module": module, "from": start.isoformat(), "to": end.isoformat(),
+            "days": rows, "summary": _range_summary(rows),
+            "previous": {"from": p_start.isoformat(), "to": p_end.isoformat(), **_range_summary(fetch(s, p_start, p_end))}}

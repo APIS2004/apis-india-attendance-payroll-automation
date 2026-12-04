@@ -1,7 +1,8 @@
 /* Command Centre v2: APIS navy band with the hive, the morning run, the action inbox, both sides, breakdown, trends.
    Status colours carry meaning (with words beside them); gold is the APIS accent and the "on track" hive colour band only. */
 
-.cc2 { display: grid; gap: 1rem; }
+/* minmax(0, 1fr): a wide chart or table scrolls inside its panel instead of widening the whole page */
+.cc2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .cc2 .panel { margin: 0; }
 
 /* Today band */
@@ -182,8 +183,39 @@
 .ev-who span { font-size: .74rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ev-when { grid-column: 2; font-size: .72rem; color: var(--faint); }
 .ev-hol .ev-when { color: var(--warn-fg); font-weight: 600; }
+.ev.dim { opacity: .6; }
+.ev-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin-bottom: .2rem; }
+.ev-controls select { min-height: 36px; border: 1px solid var(--line-strong); border-radius: 7px; padding: .2rem .5rem; font: inherit; font-size: .84rem; background: var(--surface); }
+.ev .ev-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.ev-charts { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1rem; margin-bottom: 1.1rem; }
+.ev-chart { border: 1px solid var(--line); border-radius: 10px; padding: .75rem .9rem; min-width: 0; }
+.ev-chart h3, .ev-col h3 { font-size: .85rem; margin: 0 0 .5rem; color: var(--navy); }
+.ev-col { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: .7rem .8rem; }
+.ev-col.ev-wide { grid-column: 1 / -1; }
+.ev-col.ev-empty { background: var(--surface-2); border-style: dashed; }
+.ev-view { margin-left: auto; }
+.ev-when { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .4rem; }
+.ev-tag { font-style: normal; font-size: .66rem; font-weight: 600; padding: 0 .4rem; border-radius: 99px; background: var(--blue-50); color: var(--blue-700); }
+.ev-loc { color: var(--muted); }
+.ev-locs summary { cursor: pointer; font-size: .74rem; color: var(--muted); }
+.ev-locs span { display: block; white-space: normal !important; font-size: .72rem; margin-top: .15rem; }
+/* Live / Day / History panels */
+.cc-mod .panel-head { flex-wrap: wrap; align-items: center; }
+.cc-modes button { min-height: 32px; padding: .3rem .7rem; font-size: .8rem; }
+.cc-mod .cc-day { display: inline-flex; align-items: center; gap: .45rem; margin: 0 0 .6rem; font-size: .8rem; color: var(--muted); }
+.cc-live-foot { display: flex; align-items: center; gap: .4rem; margin: .6rem 0 0; color: var(--ok-fg); }
+.cc-live-foot .live-dot { flex: none; }
+.cc-mh { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.cc-mh.dim { opacity: .6; }
+.cc-mh > .live-scope { justify-self: start; }
+.cc-mh > .live-scope button { min-height: 28px; padding: .15rem .6rem; font-size: .76rem; }
+.cc-mh > .live-scope button.on { background: var(--blue-50); color: var(--blue-700); }
+.cc-mh .cc-mh-tiles { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin: .3rem 0 .2rem; }
+.cc-mh-tiles .metric-value { font-size: 1.25rem; }
 
 @media (max-width: 1300px) {
+  .ev .ev-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ev-charts { grid-template-columns: minmax(0, 1fr); }
   .live-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .live-groups { grid-column: 1 / -1; }
   .ev-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -211,7 +243,7 @@
 .live-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin: -.2rem 0 .8rem; }
 
 /* Pocket HRMS history */
-.hist { display: grid; gap: 1rem; transition: opacity .15s; }
+.hist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; transition: opacity .15s; }
 .hist.dim { opacity: .6; }
 .hist-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; }
 .hist-controls select { min-height: 36px; border: 1px solid var(--line-strong); border-radius: 7px; padding: .2rem .5rem; font: inherit; font-size: .84rem; background: var(--surface); }

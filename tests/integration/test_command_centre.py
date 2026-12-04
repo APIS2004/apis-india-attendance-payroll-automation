@@ -108,6 +108,12 @@ def test_numbers_and_drilldowns_come_from_the_real_pipelines(settings, staffed, 
     with app_client(settings, engine) as c:
         sl = c.get("/api/v1/command-centre").json()["sales"]["latest"]
         assert sl["complete"] is True and sl["missing_reports"] == []
+        d = date.fromisoformat(sl["date"])
+        h = c.get("/api/v1/command-centre/module-history",
+                  params={"module": "sales", "from": (d - timedelta(days=6)).isoformat(), "to": d.isoformat()}).json()
+        assert [x["date"] for x in h["days"]] == [sl["date"]] and h["days"][0]["complete"] is True
+        assert h["summary"]["complete_days"] == 1 and h["summary"]["attendance_pct"] == sl["attendance_pct"]
+        assert c.get("/api/v1/command-centre", params={"sales_date": (d - timedelta(days=1)).isoformat()}).json()["sales"]["latest"] is None
 
 
 def test_sync_centre_shows_status_next_run_and_history(settings, engine, monkeypatch):
@@ -163,6 +169,13 @@ def test_day_picker_shows_the_latest_day_on_or_before_the_date(settings, staffed
         before = c.get("/api/v1/command-centre", params={"date": "2026-11-12"}).json()
         assert before["attendance"] is None and before["selected_day"] == "2026-11-12"
         assert c.get("/api/v1/command-centre", params={"date": "not-a-day"}).status_code == 422
+        h = c.get("/api/v1/command-centre/module-history", params={"module": "ho", "from": "2026-11-01", "to": "2026-11-30"}).json()
+        assert [d["date"] for d in h["days"]] == ["2026-11-13"] and h["summary"]["days"] == 1
+        assert h["summary"]["attendance_pct"] == body["attendance"]["attendance_pct"] and h["days"][0]["absent"] == 1
+        assert h["previous"]["from"] == "2026-10-02" and h["previous"]["days"] == 0 and h["previous"]["attendance_pct"] is None
+        assert c.get("/api/v1/command-centre/module-history", params={"module": "payroll"}).status_code == 422
+        assert c.get("/api/v1/command-centre/module-history", params={"module": "ho", "from": "2026-01-01", "to": "2026-11-30"}).status_code == 422
+        assert c.get("/api/v1/command-centre/module-history", params={"module": "ho", "from": "2026-11-30", "to": "2026-11-01"}).status_code == 422
 
 
 def test_live_today_comes_straight_from_pocket_hrms(settings, engine, monkeypatch):
@@ -222,7 +235,23 @@ def test_people_events_from_the_employee_master(settings, engine, monkeypatch):
     assert [n["code"] for n in ev["notice"]] == ["E5"] and ev["notice"][0]["last_day"] == "2026-12-24"
     assert ev["anniversaries"][0]["code"] == "E5" and ev["anniversaries"][0]["years"] == 7
     assert ev["holidays"][0]["name"] == "Christmas" and ev["holidays"][0]["locations"] == ["HO Delhi", "Rudrapur"]
-    assert ev["holidays"][0]["days_away"] == 22
+    assert ev["holidays"][0]["days_away"] == 22 and ev["holidays"][0]["weekday"] == "Fri"
+    sm = ev["summary"]                                                 # SL00002 is inactive: 3 on the roll today
+    assert (sm["headcount"], sm["joiners"], sm["leavers"], sm["net"], sm["notice"]) == (3, 1, 1, 0, 1)
+    assert sm["start_headcount"] == 1 and sm["attrition_pct"] > 0      # only E5 was on the roll a month ago
+    assert len(ev["monthly"]) == 12 and ev["monthly"][-1]["month"] == "2026-12" and ev["monthly"][-1]["partial"]
+    nov = ev["monthly"][-2]
+    assert (nov["month"], nov["joiners"], nov["leavers"], nov["partial"]) == ("2026-11", 1, 1, False)
+    cats = {r["name"]: r for r in ev["by_category"]}
+    assert cats["Head Office"]["joiners"] == 1 and cats["Sales"]["leavers"] == 1 and ev["categories"] == ["Head Office", "Plant", "Sales"]
+    with session_scope(engine) as s:
+        plant = live.people_events(s, today, 90, "Plant")
+    assert plant["window_days"] == 90 and plant["from"] == "2026-09-05"
+    assert (plant["summary"]["headcount"], plant["summary"]["joiners"], plant["summary"]["notice"]) == (1, 0, 1) and not plant["leavers"]
+    with app_client(settings, engine) as c:
+        assert c.get("/api/v1/command-centre/people-events", params={"days": 5}).status_code == 422
+        r = c.get("/api/v1/command-centre/people-events", params={"days": 365, "category": "Sales"}).json()
+        assert r["window_days"] == 365 and r["summary"]["headcount"] == 1
 
 
 def test_auto_sync_loop_survives_a_busy_lock_and_errors(settings, engine, monkeypatch):

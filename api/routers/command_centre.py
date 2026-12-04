@@ -29,10 +29,11 @@ M1_FLAGS = {"LATE", "LEFT_EARLY", "SHORT_HOURS", "PERMISSION_PENDING", "ON_DUTY_
 
 
 @router.get("/command-centre")
-def command_centre(day: date | None = Query(None, alias="date"), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
-                   db: Session = Depends(get_db)) -> dict:
-    """Everything on the Command Centre in one call; `date` shows the latest processed day on or before it."""
-    return cc.summary(db, AuthenticationManager().is_configured, day)
+def command_centre(day: date | None = Query(None, alias="date"), sales_day: date | None = Query(None, alias="sales_date"),
+                   _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """Everything on the Command Centre in one call; `date` shows the latest processed day on or before it, and
+    `sales_date` does the same for Field Sales alone (default: follows `date`)."""
+    return cc.summary(db, AuthenticationManager().is_configured, day, sales_day=sales_day)
 
 
 @router.get("/command-centre/attendance")
@@ -162,9 +163,25 @@ def live_people(state: str = Query("", pattern="^(|in_office|left|on_duty|leave|
 
 
 @router.get("/command-centre/people-events")
-def people_events(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
-    """Joiners and leavers of the last 30 days, people serving notice, work anniversaries this week, next holidays."""
-    return live.people_events(db, today_ist())
+def people_events(days: int = Query(30, ge=7, le=366), category: str = Query("", max_length=100),
+                  _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """Joiners and leavers of the last `days` (7 to 366, default 30), people serving notice, work anniversaries this week,
+    next holidays, headcount and attrition, a 12-month series; `category` narrows to one Pocket HRMS category."""
+    return live.people_events(db, today_ist(), days, category.strip())
+
+
+@router.get("/command-centre/module-history")
+def module_history(module: str = Query(..., pattern="^(ho|sales)$"), from_: str | None = Query(None, alias="from"),
+                   to: str | None = None, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), db: Session = Depends(get_db)) -> dict:
+    """Processed days over a range (default the last 30, at most 92): ho = Module 1 (Head Office file), sales = Bizom."""
+    today = today_ist()
+    end = _day(to, today) or today
+    start = _day(from_, today) or end - timedelta(days=29)
+    if start > end:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The start day must not be after the end day.")
+    if (end - start).days + 1 > cc.MAX_RANGE_DAYS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Choose at most {cc.MAX_RANGE_DAYS} days.")
+    return cc.module_history(db, module, start, end)
 
 
 @router.get("/command-centre/history")
