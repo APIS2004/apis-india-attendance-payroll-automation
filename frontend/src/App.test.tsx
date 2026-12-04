@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
@@ -207,7 +207,7 @@ test("Command Centre: the day picker reloads that day and the breakdown switches
   expect(within(bd).getByRole("button", { name: /^IT/ })).toBeInTheDocument();
 });
 
-test("Command Centre: live today from Pocket HRMS opens its people, and people events are listed", async () => {
+test("Command Centre: live today from Pocket HRMS opens its people, history, Pocket Sales and people events", { timeout: 20_000 }, async () => {
   const now = new Date().toISOString();
   const LIVE = { source: "Pocket HRMS APIs", today: "2026-12-03", date: "2026-12-03", is_today: true, categories: ["Head Office", "Plant"],
     group: "location", every_minutes: 10, synced: { attendance: now, day_status: now, employees: now }, available_categories: ["Head Office", "Plant", "Sales"],
@@ -222,6 +222,15 @@ test("Command Centre: live today from Pocket HRMS opens its people, and people e
     joiners: [{ code: "E9", name: "Neha Joiner", department: "IT", designation: "Analyst", location: "HO Delhi", category: "Head Office", date: "2026-11-20" }],
     leavers: [], notice: [], anniversaries: [],
     holidays: [{ date: "2026-12-25", name: "Christmas", locations: ["HO Delhi", "Rudrapur"], optional: false, days_away: 22 }] };
+  const day = (date: string, present: number, late: number) => ({ date, weekday: "Mon", partial: false, expected: 10, working: 10, late,
+    counts: { in_office: 0, left: present, on_duty: 1, leave: 1, off: 0, not_in: 8 - present }, present_pct: (present + 1) * 10, median_in: "09:30" });
+  const HISTORY = { from: "2026-11-04", to: "2026-12-03", group: "location", late_after: "11:00", first_day: "2026-11-01", pocket_sales: 1,
+    days: [day("2026-12-01", 7, 2), day("2026-12-02", 6, 1)],
+    summary: { days: 2, present_pct: 75, late: 3, late_per_day: 1.5, absent_days: 3, leave_days: 2, on_duty_days: 2, median_in: "09:30" },
+    previous: { from: "2026-10-05", to: "2026-11-03", days: 2, present_pct: 70, late: 4, late_per_day: 2, absent_days: 5, leave_days: 1, on_duty_days: 0, median_in: "09:40" },
+    heatmap: { dates: ["2026-12-01", "2026-12-02"], groups: ["Rudrapur", "HO Delhi"], values: [[60, 50], [90, 80]], averages: [55, 85] },
+    late_people: [{ code: "E3", name: "Lata Late", department: "IT", location: "HO Delhi", late_days: 2, avg_late_min: 25, typical_in: "11:20" }],
+    absent_people: [{ code: "E4", name: "Ajay Away", department: "Stores", location: "Rudrapur", absent_days: 2, leave_days: 0, worked_days: 0 }] };
   const seen: string[] = [];
   mockFetch(api(CC_ME, (url) => {
     seen.push(url);
@@ -229,6 +238,8 @@ test("Command Centre: live today from Pocket HRMS opens its people, and people e
     if (url.includes("/v1/command-centre/live/people")) return json(200, { source: "Pocket HRMS", date: "2026-12-03", total: 1,
       rows: [{ code: "E7", name: "Ravi NotIn", department: "Production", location: "Rudrapur", status: "Not punched in", in: null, out: null, manager: "Sunil", application: null }] });
     if (url.includes("/v1/command-centre/live")) return json(200, LIVE);
+    if (url.includes("/v1/command-centre/history")) return json(200, HISTORY);
+    if (url.includes("/v1/command-centre/settings")) return json(200, { pocket_sales_codes: ["SL0001"], people: [{ code: "SL0001", name: "Asha Field", category: "Sales", active: true }] });
     if (url.includes("/v1/command-centre/people-events")) return json(200, EVENTS);
     return json(404, { detail: "nope" });
   }));
@@ -245,8 +256,20 @@ test("Command Centre: live today from Pocket HRMS opens its people, and people e
   await screen.findByRole("dialog", { name: "First punch 11:00" });
   expect(seen.some((u) => u.includes("/v1/command-centre/live/people?") && u.includes("arrived=11%3A00"))).toBe(true);
   await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
-  await userEvent.click(within(panel).getByRole("button", { name: "Everyone" }));
+  await userEvent.click(within(panel).getByRole("button", { name: "Everyone in Pocket" }));
   await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/live?category=all"))).toBe(true));
+  const hist = screen.getByRole("region", { name: "Pocket HRMS history" });
+  expect(await within(hist).findByText("Lata Late")).toBeInTheDocument();
+  expect(within(hist).getByText("Ajay Away")).toBeInTheDocument();
+  expect(within(hist).getByText("+5 pts vs previous period")).toBeInTheDocument();               // 75% against 70%
+  await userEvent.click(within(hist).getByRole("button", { name: "7 days" }));
+  await waitFor(() => expect(seen.filter((u) => u.includes("/v1/command-centre/history?")).length).toBeGreaterThan(1));
+  await userEvent.click(within(panel).getByRole("button", { name: "Pocket Sales people" }));
+  const ps = await screen.findByRole("dialog", { name: "Sales people tracked by Pocket HRMS" });
+  expect(await within(ps).findByText("Asha Field")).toBeInTheDocument();
+  await userEvent.click(within(ps).getByRole("button", { name: "Close" }));
+  fireEvent.change(within(panel).getByLabelText("Day to show live"), { target: { value: "2026-12-01" } });   // any earlier day
+  await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/live?") && u.includes("date=2026-12-01"))).toBe(true));
   const people = screen.getByRole("region", { name: "People" });
   expect(await within(people).findByText("Neha Joiner")).toBeInTheDocument();
   expect(within(people).getByText("Christmas")).toBeInTheDocument();

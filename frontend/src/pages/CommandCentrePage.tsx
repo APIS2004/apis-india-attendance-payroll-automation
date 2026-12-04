@@ -10,6 +10,8 @@ import { Hive, prefersReducedMotion, type HiveCell } from "./commandCentre/hive"
 import { LiveToday, minutesAgo, useLive } from "./commandCentre/LiveToday";
 import { useScrollMotion } from "./commandCentre/motion";
 import { PeopleEvents } from "./commandCentre/PeopleEvents";
+import { PocketHistory } from "./commandCentre/PocketHistory";
+import { PocketSalesDialog } from "./commandCentre/PocketSales";
 import "./commandCentre/commandCentre.css";
 
 interface Named { name: string; count: number }
@@ -217,8 +219,28 @@ export function CommandCentrePage() {
   const [showInfo, setShowInfo] = useState(false);
   const [scope, setScope] = useState("");
   const [liveGroup, setLiveGroup] = useState("location");
-  const liveApi = useLive(scope, liveGroup);
+  const [liveDay, setLiveDay] = useState("");
+  const liveApi = useLive(scope, liveGroup, liveDay);
   const live = liveApi.data;
+  const [syncing, setSyncing] = useState(false);
+  const [editSales, setEditSales] = useState(false);
+  const [salesVersion, setSalesVersion] = useState(0);
+  const syncNow = async () => {
+    setSyncing(true);
+    try {
+      await api.post("/v1/staff/sync", {});
+      setFlash("Pocket HRMS synced: employees, today's punches and day status are up to date.");
+    } catch (e) {
+      setFlash(e instanceof ApiError ? e.message : "The sync did not finish. Please try again.");
+    } finally {
+      setSyncing(false);
+      liveApi.reload();
+    }
+  };
+  const openLiveDay = (d: string) => {
+    setLiveDay(d === live?.today ? "" : d);
+    document.getElementById("live-h")?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+  };
   const root = useRef<HTMLDivElement>(null);
   useScrollMotion(root, !!data);
   const open = (title: string, path: string) => setDrill({ title, path });
@@ -226,7 +248,7 @@ export function CommandCentrePage() {
   const a = data?.attendance ?? null;
   const sl = data?.sales.latest ?? null;
   // the hive shows live attendance from Pocket HRMS by location when today has data; else the last processed day
-  const liveHive = !!live && live.is_today && live.group === "location" && live.groups.filter((g) => g.name !== "Not set").length > 1;
+  const liveHive = !!live && live.is_today && !liveDay && live.group === "location" && live.groups.filter((g) => g.name !== "Not set").length > 1;
   const cells: HiveCell[] = useMemo(() => {
     if (liveHive && live) return live.groups.filter((g) => g.name !== "Not set").map((g) => ({ name: g.name, value: g.present_pct, employees: g.expected }));
     if (!a) return [];
@@ -326,8 +348,18 @@ export function CommandCentrePage() {
       {error && <ErrorNotice error={error} />}
 
       <section className="cc-reveal panel cc-live" aria-labelledby="live-h">
-        <div className="panel-head"><h2 id="live-h">Live today</h2><span className="muted small">straight from Pocket HRMS · this panel refreshes every minute</span></div>
-        <LiveToday live={live} error={liveApi.error} scope={scope} setScope={setScope} group={liveGroup} setGroup={setLiveGroup} open={open} />
+        <div className="panel-head">
+          <h2 id="live-h">{liveDay ? `Pocket HRMS, ${fmtDate(liveDay)}` : "Live today"}</h2>
+          <span className="muted small">straight from Pocket HRMS · {liveDay ? "a past day" : "this panel refreshes every minute"}</span>
+        </div>
+        <LiveToday live={live} error={liveApi.error} scope={scope} setScope={setScope} group={liveGroup} setGroup={setLiveGroup} open={open}
+          day={liveDay} setDay={setLiveDay} onSync={hasPermission("MANAGE_EMPLOYEES") ? syncNow : undefined} syncing={syncing}
+          onEditPocketSales={() => setEditSales(true)} />
+      </section>
+
+      <section className="cc-reveal panel cc-hist" aria-labelledby="hist-h">
+        <div className="panel-head"><h2 id="hist-h">Pocket HRMS history</h2><span className="muted small">any range up to 92 days, against the period before it</span></div>
+        <PocketHistory key={salesVersion} open={open} openDay={openLiveDay} />
       </section>
 
       <section className="cc-reveal cc-pipe" aria-labelledby="pipe-h">
@@ -454,6 +486,8 @@ export function CommandCentrePage() {
       </div>
 
       {drill && <DrillPanel drill={drill} onClose={() => setDrill(null)} />}
+      {editSales && <PocketSalesDialog canEdit={hasPermission("MANAGE_SETTINGS")} onClose={() => setEditSales(false)}
+        onSaved={() => { setEditSales(false); setFlash("Pocket Sales people saved."); setSalesVersion((v) => v + 1); liveApi.reload(); }} />}
       {running && <ConfirmRun stage={running} onClose={() => setRunning(null)} onDone={(m) => { setRunning(null); setFlash(m); reload(); }} />}
     </div>
   );
