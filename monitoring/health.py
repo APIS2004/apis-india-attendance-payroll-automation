@@ -66,8 +66,8 @@ def check_db(engine: Engine | None, settings: Settings) -> HealthCheck:
     if status.schema_revision != head_revision():
         return HealthCheck("Database", Status.WARN, f"[{status.profile}] tables not up to date -- run: python main.py init-db")
     if status.backend == "sqlite":
-        return HealthCheck("Database", Status.OK, f"[{status.profile}] SQLite (fine for a single PC; SQL Server for a shared server)")
-    return HealthCheck("Database", Status.OK, f"[{status.profile}] SQL Server")
+        return HealthCheck("Database", Status.OK, f"[{status.profile}] SQLite")
+    return HealthCheck("Database", Status.OK, f"[{status.profile}] PostgreSQL")
 
 
 def check_email(settings: Settings, engine: Engine | None) -> HealthCheck:

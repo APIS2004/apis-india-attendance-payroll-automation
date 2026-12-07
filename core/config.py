@@ -243,12 +243,10 @@ class AuthSection(_Strict):
 
 class DatabaseProfile(_Strict):
     name: str
-    backend: Literal["sqlite", "mssql"]
+    backend: Literal["sqlite", "postgresql"]
     path: Path | None = None
-    driver: str | None = None
     port: int | None = None
-    encrypt: bool = True
-    trust_server_certificate: bool = False
+    sslmode: str | None = None        # PostgreSQL: libpq sslmode (disable / prefer / require / verify-full)
     connect_timeout_seconds: int = 15
     pool_size: int = 5
     max_overflow: int = 5
@@ -368,10 +366,8 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
     profile = {"name": profile_name, **profiles[profile_name]}
     if profile.get("backend") == "sqlite":
         profile["path"] = resolve_path(env.get("DB_SQLITE_PATH") or profile.get("path") or "storage/dev/dev.db")
-    if env.get("DB_DRIVER"):
-        profile["driver"] = env["DB_DRIVER"]
-    if env.get("DB_TRUST_SERVER_CERT"):
-        profile["trust_server_certificate"] = env["DB_TRUST_SERVER_CERT"].strip().lower() in {"1", "yes", "true"}
+    if env.get("DB_SSLMODE"):
+        profile["sslmode"] = env["DB_SSLMODE"]
 
     api_cfg = dict(raw.get("api", {}))
     if "secret_key" in api_cfg:

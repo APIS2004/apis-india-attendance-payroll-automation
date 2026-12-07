@@ -4,31 +4,54 @@ import pytest
 
 from core.config import DatabaseProfile
 from core.exceptions import DatabaseConfigurationError
-from database.connection import build_url
+from database.connection import DOMAIN_SCHEMAS, LOGICAL_SCHEMAS, build_url
 
-MSSQL = DatabaseProfile(name="mssql", backend="mssql", driver="ODBC Driver 18 for SQL Server", port=1433)
+PG = DatabaseProfile(name="postgresql", backend="postgresql", port=5432)
 
 
-def test_mssql_requires_host_and_name():
+def test_postgresql_requires_host_and_name():
     with pytest.raises(DatabaseConfigurationError, match="DB_HOST"):
-        build_url(MSSQL, env={})
+        build_url(PG, env={})
 
 
-def test_mssql_requires_credentials_or_trusted_connection():
+def test_postgresql_requires_user_and_password():
     with pytest.raises(DatabaseConfigurationError, match="DB_USER"):
-        build_url(MSSQL, env={"DB_HOST": "h", "DB_NAME": "d"})
+        build_url(PG, env={"DB_HOST": "h", "DB_NAME": "d"})
 
 
-def test_mssql_sql_auth_url():
-    url = build_url(MSSQL, env={"DB_HOST": "srv", "DB_NAME": "mis", "DB_USER": "u", "DB_PASSWORD": "p@ss;word"})
-    assert url.drivername == "mssql+pyodbc"
-    assert url.host == "srv" and url.port == 1433 and url.database == "mis"
-    assert url.query["Encrypt"] == "yes" and url.query["TrustServerCertificate"] == "no"
+def test_postgresql_url():
+    url = build_url(PG, env={"DB_HOST": "localhost", "DB_NAME": "apis", "DB_USER": "u", "DB_PASSWORD": "p@ss;word"})
+    assert url.drivername == "postgresql+psycopg"
+    assert url.host == "localhost" and url.port == 5432 and url.database == "apis"
+    assert url.query["application_name"] == "APIS-HR-Portal" and "sslmode" not in url.query
     # Password never appears in the rendered (loggable) form.
     assert "p@ss;word" not in url.render_as_string(hide_password=True)
 
 
-def test_mssql_trusted_connection_url():
-    url = build_url(MSSQL, env={"DB_HOST": "srv", "DB_NAME": "mis", "DB_TRUSTED_CONNECTION": "yes", "DB_PORT": "1500"})
-    assert url.query["Trusted_Connection"] == "yes"
-    assert url.username is None and url.port == 1500
+def test_postgresql_port_and_sslmode():
+    profile = PG.model_copy(update={"sslmode": "require"})
+    url = build_url(profile, env={"DB_HOST": "h", "DB_NAME": "d", "DB_USER": "u", "DB_PASSWORD": "p", "DB_PORT": "6543"})
+    assert url.port == 6543 and url.query["sslmode"] == "require"
+
+
+def test_every_model_table_lives_in_a_domain_schema():
+    from database.models import Base
+
+    assert {t.schema for t in Base.metadata.tables.values()} <= set(DOMAIN_SCHEMAS)
+    assert set(DOMAIN_SCHEMAS) <= set(LOGICAL_SCHEMAS)
+
+
+def test_migration_0029_moves_every_table_to_its_model_schema():
+    """The move list in 0029 is written out by hand (migrations never import models); it must match the models."""
+    import importlib.util
+
+    from core.paths import PROJECT_ROOT
+    from database.models import Base
+
+    path = PROJECT_ROOT / "database" / "migrations" / "versions" / "0029_domain_schemas.py"
+    spec = importlib.util.spec_from_file_location("m0029", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    moved = {t: new for t, (_old, new) in mod.MOVES.items()}
+    models = {t.name: t.schema for t in Base.metadata.tables.values() if t.schema not in ("security", "audit")}
+    assert moved == models

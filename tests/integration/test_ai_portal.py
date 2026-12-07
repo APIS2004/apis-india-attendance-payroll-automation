@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 import json
 
 import httpx
@@ -170,6 +172,7 @@ def _seed_days(engine):
         s.add(old)
 
 
+@pytest.mark.sqlite_only          # SQLite SQL; the PostgreSQL variant is in test_postgres.py
 def test_query_data_is_exact_read_only_and_follows_permissions(settings, engine):
     from ai import dataquery as dq
     _seed_days(engine)
@@ -199,6 +202,7 @@ def test_query_data_is_exact_read_only_and_follows_permissions(settings, engine)
         pass
 
 
+@pytest.mark.sqlite_only          # SQLite SQL; the PostgreSQL variant is in test_postgres.py
 def test_a_query_answers_through_the_assistant(settings, engine, tmp_path, make_user):
     make_user("hr.one", ["HR"])
     _seed_days(engine)

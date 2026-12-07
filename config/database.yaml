@@ -18,15 +18,11 @@ profiles:
     production: true
     path: data/database/attendance.db     # override: DB_SQLITE_PATH (e.g. D:\APIS_Attendance_Automation\data\database\attendance.db)
 
-  # Primary target: Microsoft SQL Server.
-  # Required env vars: DB_HOST, DB_NAME and either DB_TRUSTED_CONNECTION=yes
-  # or DB_USER + DB_PASSWORD. Optional: DB_PORT, DB_DRIVER.
-  mssql:
-    backend: mssql
-    driver: "ODBC Driver 18 for SQL Server"   # override: DB_DRIVER
-    port: 1433
-    encrypt: true
-    trust_server_certificate: false           # override: DB_TRUST_SERVER_CERT
+  # Target: PostgreSQL (docs/architecture/DATABASE_BLUEPRINT.md). Server-side, local connections only.
+  # Required env vars (server .env only): DB_HOST, DB_NAME, DB_USER, DB_PASSWORD. Optional: DB_PORT, DB_SSLMODE.
+  postgresql:
+    backend: postgresql
+    port: 5432
     connect_timeout_seconds: 15
-    pool_size: 5
+    pool_size: 10
     max_overflow: 5

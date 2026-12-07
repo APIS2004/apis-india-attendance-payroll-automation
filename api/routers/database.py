@@ -20,7 +20,7 @@ from security.permissions import Perm, Principal
 
 router = APIRouter(tags=["database"])
 
-LOGICAL_SCHEMAS = ("daily", "security", "audit")      # other databases keep the tables in these schemas
+from database.connection import DOMAIN_SCHEMAS as LOGICAL_SCHEMAS   # PostgreSQL keeps the tables in these schemas
 CELL_LIMIT = 2000                                     # characters per cell on screen (CSV has the full value)
 CSV_LIMIT = 200_000
 MASK = "•••••• (hidden)"

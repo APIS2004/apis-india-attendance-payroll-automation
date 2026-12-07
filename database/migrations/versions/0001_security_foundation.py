@@ -20,9 +20,9 @@ BIGID = sa.BigInteger().with_variant(sa.Integer, "sqlite")
 
 
 def upgrade() -> None:
-    if op.get_bind().dialect.name == "mssql":
+    if op.get_bind().dialect.name == "postgresql":
         for schema in SCHEMAS:
-            op.execute(f"IF SCHEMA_ID(N'{schema}') IS NULL EXEC(N'CREATE SCHEMA [{schema}]')")
+            op.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
 
     op.create_table(
         "app_user",

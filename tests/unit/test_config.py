@@ -40,7 +40,7 @@ def test_production_guards(isolated_env, monkeypatch, config_copy):
     monkeypatch.setenv("APP_ENV", "production")
     with pytest.raises(ConfigurationError, match="SQLite"):
         load_settings(config_copy)
-    _edit(config_copy / "database.yaml", lambda d: d.update(default_profile="mssql"))
+    _edit(config_copy / "database.yaml", lambda d: d.update(default_profile="postgresql"))
     monkeypatch.delenv("DB_PROFILE", raising=False)
     monkeypatch.setenv("AUTH_MODE", "local")
     with pytest.raises(ConfigurationError, match="APP_SECRET_KEY"):

@@ -20,7 +20,7 @@ msoffcrypto-tool==6.1.0             # Module 4: opening APIS's password-protecte
 # Database
 SQLAlchemy==2.1.8
 alembic==1.20.1
-pyodbc==5.5.0
+psycopg[binary]==3.3.9              # PostgreSQL driver (docs/architecture/DATABASE_BLUEPRINT.md)
 
 # Security / config
 bcrypt==5.0.0

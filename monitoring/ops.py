@@ -79,8 +79,6 @@ def check_database(engine: Engine, settings: Settings) -> Result:
 
 
 def check_backup(engine: Engine, settings: Settings) -> Result:
-    if settings.database.backend != "sqlite":
-        return Result("Backup", Status.OK, "SQL Server: backed up with its own tools (not checked here)")
     from database.connection import session_scope
     from database.models.daily import JobRun
 
