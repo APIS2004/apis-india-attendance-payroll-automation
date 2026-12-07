@@ -1,9 +1,8 @@
-"""Database connection abstraction (PRD 10.1).
+"""Database connection abstraction (PRD 10.1; docs/architecture/DATABASE_BLUEPRINT.md).
 
-* ``mssql``  -- primary target, via pyodbc. Credentials only from environment variables.
-* ``sqlite`` -- temporary development database. The logical SQL Server schemas
-  (security, audit, ...) are flattened via ``schema_translate_map``; table names are
-  unique across schemas so nothing collides. Rejected in production by Settings.
+* ``postgresql`` -- the target, via psycopg 3. Credentials only from environment variables (server ``.env``).
+* ``sqlite``     -- today's production database and the development / test database. The schemas are flattened via
+  ``schema_translate_map``; table names are unique across schemas so nothing collides.
 """
 
 from __future__ import annotations
@@ -23,7 +22,12 @@ from core.exceptions import DatabaseConfigurationError
 
 log = logging.getLogger(__name__)
 
-LOGICAL_SCHEMAS: tuple[str, ...] = ("staging", "hr", "attendance", "audit", "security", "reporting", "daily")
+# Domain schemas of the blueprint (section 6). Tables live here on PostgreSQL (migration 0029 moved them).
+DOMAIN_SCHEMAS: tuple[str, ...] = ("ref", "hr", "attendance", "payroll", "sales", "comms", "audit", "security", "ops")
+# Schemas the first migrations (0001-0028) created tables in; on PostgreSQL 0029 moves the tables out of them.
+LEGACY_SCHEMAS: tuple[str, ...] = ("staging", "reporting", "daily")
+# Every schema name a model or migration may use: all flattened on SQLite; all exist on PostgreSQL.
+LOGICAL_SCHEMAS: tuple[str, ...] = DOMAIN_SCHEMAS + LEGACY_SCHEMAS
 
 
 def _truthy(value: str | None) -> bool:
@@ -39,28 +43,16 @@ def build_url(profile: DatabaseProfile, env: Mapping[str, str] | None = None) ->
 
     host, database = env.get("DB_HOST"), env.get("DB_NAME")
     if not host or not database:
-        raise DatabaseConfigurationError("mssql profile requires DB_HOST and DB_NAME environment variables")
-
-    query: dict[str, str] = {
-        "driver": profile.driver or "ODBC Driver 18 for SQL Server",
-        "Encrypt": "yes" if profile.encrypt else "no",
-        "TrustServerCertificate": "yes" if profile.trust_server_certificate else "no",
-        "Connection Timeout": str(profile.connect_timeout_seconds),
-        "APP": "APIS-Attendance-MIS",
-    }
-    username = password = None
-    if _truthy(env.get("DB_TRUSTED_CONNECTION")):
-        query["Trusted_Connection"] = "yes"
-    else:
-        username, password = env.get("DB_USER"), env.get("DB_PASSWORD")
-        if not username or not password:
-            raise DatabaseConfigurationError(
-                "mssql profile requires DB_USER and DB_PASSWORD, or DB_TRUSTED_CONNECTION=yes"
-            )
-    port = int(env["DB_PORT"]) if env.get("DB_PORT") else profile.port
-    return URL.create(
-        "mssql+pyodbc", username=username, password=password, host=host, port=port, database=database, query=query
-    )
+        raise DatabaseConfigurationError("postgresql profile requires DB_HOST and DB_NAME environment variables")
+    username, password = env.get("DB_USER"), env.get("DB_PASSWORD")
+    if not username or not password:
+        raise DatabaseConfigurationError("postgresql profile requires DB_USER and DB_PASSWORD environment variables")
+    port = int(env["DB_PORT"]) if env.get("DB_PORT") else (profile.port or 5432)
+    query = {"connect_timeout": str(profile.connect_timeout_seconds), "application_name": "APIS-HR-Portal"}
+    if profile.sslmode:
+        query["sslmode"] = profile.sslmode
+    return URL.create("postgresql+psycopg", username=username, password=password, host=host, port=port,
+                      database=database, query=query)
 
 
 def _enable_sqlite_foreign_keys(dbapi_conn, _record) -> None:
@@ -90,7 +82,8 @@ def create_db_engine(settings: Settings, env: Mapping[str, str] | None = None) -
             pool_pre_ping=True,
             pool_size=profile.pool_size,
             max_overflow=profile.max_overflow,
-            fast_executemany=True,
+            # Sessions run in UTC so naive and aware values mean the same instant as on SQLite (storage is UTC).
+            connect_args={"options": "-c timezone=UTC"},
         )
     # Never log the URL with credentials.
     log.info("database engine created", extra={"db_profile": profile.name, "backend": profile.backend})

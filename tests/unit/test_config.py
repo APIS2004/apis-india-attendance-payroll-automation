@@ -17,6 +17,7 @@ def test_shipped_configuration_is_valid(isolated_env):
     assert validate_all_configs() == []
 
 
+@pytest.mark.sqlite_only
 def test_env_overrides_are_applied(settings, isolated_env):
     assert settings.environment == "testing"
     assert str(settings.storage.base_dir) == isolated_env["APP_STORAGE_DIR"]
@@ -36,11 +37,12 @@ def test_rules_validation():
         Rules(exclude_codes=["(unclosed"])
 
 
+@pytest.mark.sqlite_only
 def test_production_guards(isolated_env, monkeypatch, config_copy):
     monkeypatch.setenv("APP_ENV", "production")
     with pytest.raises(ConfigurationError, match="SQLite"):
         load_settings(config_copy)
-    _edit(config_copy / "database.yaml", lambda d: d.update(default_profile="mssql"))
+    _edit(config_copy / "database.yaml", lambda d: d.update(default_profile="postgresql"))
     monkeypatch.delenv("DB_PROFILE", raising=False)
     monkeypatch.setenv("AUTH_MODE", "local")
     with pytest.raises(ConfigurationError, match="APP_SECRET_KEY"):

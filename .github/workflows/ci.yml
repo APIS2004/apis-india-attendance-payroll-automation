@@ -66,6 +66,41 @@ jobs:
           path: reports/
           retention-days: 30
 
+  postgres:
+    # The whole backend suite on PostgreSQL (docs/architecture/DATABASE_BLUEPRINT.md, Phase 1). Linux, because GitHub
+    # service containers run only on Linux runners. Every test gets its own database cloned from a migrated template.
+    name: backend on PostgreSQL (Linux, Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust         # throwaway CI container on the runner only: no password needed
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      APIS_TEST_PG_URL: postgresql+psycopg://postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Unit, security and integration tests on PostgreSQL
+        run: python -m pytest tests -p no:cacheprovider --junitxml=reports/postgres.xml
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: postgres-test-reports
+          path: reports/
+          retention-days: 30
+
   frontend:
     name: frontend (type check, tests, build)
     runs-on: ubuntu-latest

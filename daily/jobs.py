@@ -265,30 +265,75 @@ def _move_done(files: list[InboxFile], used: list[InboxFile], inbox: Path, day: 
 
 
 # ---------------------------------------------------------------------------- backup
+def pg_tool(name: str) -> str:
+    """Path of a PostgreSQL client program (pg_dump / pg_restore): PG_BIN_DIR from .env, else the PATH."""
+    folder = os.environ.get("PG_BIN_DIR")
+    exe = name + (".exe" if os.name == "nt" else "")
+    if folder and (Path(folder) / exe).is_file():
+        return str(Path(folder) / exe)
+    found = shutil.which(name)
+    if not found:
+        raise RuntimeError(f"{name} not found: install the PostgreSQL client tools or set PG_BIN_DIR in .env")
+    return found
+
+
+def pg_env(settings: Settings) -> tuple[list[str], dict]:
+    """Connection arguments for the PostgreSQL client programs. The password goes in the environment, never on the
+    command line (other users could read the process list)."""
+    from database.connection import build_url
+
+    url = build_url(settings.database)
+    env = dict(os.environ)
+    env["PGPASSWORD"] = url.password or ""
+    if settings.database.sslmode:
+        env["PGSSLMODE"] = settings.database.sslmode
+    return ["-h", url.host or "localhost", "-p", str(url.port or 5432), "-U", url.username or "", "-d",
+            url.database or ""], env
+
+
+def _backup_postgres(settings: Settings, dest: Path) -> str:
+    """pg_dump in custom format (compressed, restorable table by table), then pg_restore --list reads it back as the
+    integrity check. Point-in-time restore (base backups + WAL archiving) is set up on the server (runbook)."""
+    import subprocess
+
+    args, env = pg_env(settings)
+    run = subprocess.run([pg_tool("pg_dump"), *args, "-Fc", "--no-owner", "-f", str(dest)], env=env,
+                         capture_output=True, text=True, timeout=3600)
+    if run.returncode != 0:
+        raise RuntimeError(f"pg_dump failed: {run.stderr.strip()[:300]}")
+    listing = subprocess.run([pg_tool("pg_restore"), "--list", str(dest)], capture_output=True, text=True, timeout=600)
+    if listing.returncode != 0 or "TABLE DATA" not in listing.stdout:
+        raise RuntimeError(f"backup could not be read back: {listing.stderr.strip()[:300]}")
+    return "ok"
+
+
 def backup(settings: Settings, engine, trigger: str = "SCHEDULED", actor: str = "scheduler") -> dict:
-    """Online SQLite backup (consistent while the app runs), integrity-checked, older copies pruned."""
-    if settings.database.backend != "sqlite":
-        raise RuntimeError("Backups here are for SQLite; back up SQL Server with its own tools.")
+    """Database backup, checked, older copies pruned. SQLite: online backup + integrity_check. PostgreSQL: pg_dump
+    (custom format) + read-back with pg_restore --list."""
+    postgres = settings.database.backend == "postgresql"
     folder = settings.storage.area("backups")
     folder.mkdir(parents=True, exist_ok=True)
     with job_lock(settings, "backup"):
         with session_scope(engine) as s:
             run_id = start_job(s, "BACKUP", date.today().isoformat(), trigger, actor).id
-        dest = folder / f"attendance_{datetime.now(IST):%Y%m%d_%H%M%S}.db"
+        dest = folder / f"attendance_{datetime.now(IST):%Y%m%d_%H%M%S}.{'dump' if postgres else 'db'}"
         try:
-            src = sqlite3.connect(str(settings.database.path))
-            out = sqlite3.connect(str(dest))
-            try:
-                src.backup(out)
-            finally:
-                src.close()
-            check = out.execute("PRAGMA integrity_check").fetchone()[0]
-            out.close()
+            if postgres:
+                check = _backup_postgres(settings, dest)
+            else:
+                src = sqlite3.connect(str(settings.database.path))
+                out = sqlite3.connect(str(dest))
+                try:
+                    src.backup(out)
+                finally:
+                    src.close()
+                check = out.execute("PRAGMA integrity_check").fetchone()[0]
+                out.close()
             if check != "ok":
                 raise RuntimeError(f"Backup integrity check failed: {check}")
             cutoff = time.time() - settings.jobs.backup_keep_days * 86400
             pruned = 0
-            for old in folder.glob("attendance_*.db"):
+            for old in folder.glob(f"attendance_*.{'dump' if postgres else 'db'}"):
                 if old != dest and old.stat().st_mtime < cutoff:
                     old.unlink()
                     pruned += 1

@@ -14,13 +14,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 from core.timeutils import now_utc
 from database.models.base import Base, BigId, UtcDateTime
 
-SCHEMA = "daily"
 
 
 class SalesEmployee(Base):
     """Field sales staff list (from HR): who should mark attendance in Bizom, and who their managers are."""
     __tablename__ = "sales_employee"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "sales"}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(30), nullable=False, unique=True)         # EMP_CODE, upper case
@@ -50,7 +49,7 @@ class SalesEmployee(Base):
 class SalesDayUpload(Base):
     """One processed Bizom day (attendance report, plus optional EOD and call reports)."""
     __tablename__ = "sales_day_upload"
-    __table_args__ = (Index("ix_sales_day_upload_date", "report_date", "is_current"), {"schema": SCHEMA})
+    __table_args__ = (Index("ix_sales_day_upload_date", "report_date", "is_current"), {"schema": "sales"})
 
     upload_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     report_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -69,10 +68,10 @@ class SalesEmployeeDay(Base):
     """One person's day: status, field-work times and the warning signs ("needs checking")."""
     __tablename__ = "sales_employee_day"
     __table_args__ = (Index("ix_sales_employee_day_upload", "upload_id"), Index("ix_sales_employee_day_code", "code"),
-                      {"schema": SCHEMA})
+                      {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
-    upload_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.sales_day_upload.upload_id"), nullable=False)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("sales.sales_day_upload.upload_id"), nullable=False)
     code: Mapped[str] = mapped_column(String(30), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     designation: Mapped[str | None] = mapped_column(String(60))
@@ -111,10 +110,10 @@ class SalesEmployeeDay(Base):
 class SalesMailItem(Base):
     """One planned / sent Field Sales email (also the send log)."""
     __tablename__ = "sales_mail_item"
-    __table_args__ = (Index("ix_sales_mail_item_date", "report_date"), {"schema": SCHEMA})
+    __table_args__ = (Index("ix_sales_mail_item_date", "report_date"), {"schema": "comms"})
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    upload_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.sales_day_upload.upload_id"), nullable=False)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("sales.sales_day_upload.upload_id"), nullable=False)
     report_date: Mapped[date] = mapped_column(Date, nullable=False)
     recipient_key: Mapped[str] = mapped_column(String(200), nullable=False)
     recipient_name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -136,7 +135,7 @@ class SalesMailItem(Base):
 class SalesJobRun(Base):
     """History of Field Sales jobs (daily from the inbox, month-end), separate from Module 1's job history."""
     __tablename__ = "sales_job_run"
-    __table_args__ = (Index("ix_sales_job_run_started", "started_at"), {"schema": SCHEMA})
+    __table_args__ = (Index("ix_sales_job_run_started", "started_at"), {"schema": "ops"})
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     job: Mapped[str] = mapped_column(String(20), nullable=False)              # DAILY | MONTHLY
@@ -154,7 +153,7 @@ class SalesLocation(Base):
     """Where someone marked attendance (ATT) or ended the day (EOD) on a day. Kept 6 months."""
     __tablename__ = "sales_location"
     __table_args__ = (UniqueConstraint("code", "day", "kind", name="uq_sales_location"), Index("ix_sales_location_day", "day"),
-                      {"schema": SCHEMA})
+                      {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(30), nullable=False)
@@ -170,7 +169,7 @@ class SalesDevice(Base):
     """The phone used to mark attendance, as a scrambled code (never the IMEI itself). Kept 6 months."""
     __tablename__ = "sales_device"
     __table_args__ = (UniqueConstraint("code", "day", name="uq_sales_device"), Index("ix_sales_device_day", "day", "device"),
-                      {"schema": SCHEMA})
+                      {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(30), nullable=False)
@@ -181,10 +180,10 @@ class SalesDevice(Base):
 class SalesCall(Base):
     """One outlet visit with its location (Call Variance report). Kept 6 months."""
     __tablename__ = "sales_call"
-    __table_args__ = (Index("ix_sales_call_upload", "upload_id"), Index("ix_sales_call_day_code", "day", "code"), {"schema": SCHEMA})
+    __table_args__ = (Index("ix_sales_call_upload", "upload_id"), Index("ix_sales_call_day_code", "day", "code"), {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
-    upload_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.sales_day_upload.upload_id"), nullable=False)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("sales.sales_day_upload.upload_id"), nullable=False)
     code: Mapped[str] = mapped_column(String(30), nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -203,7 +202,7 @@ class SalesCall(Base):
 class SalesOutlet(Base):
     """Outlets seen in Call Variance reports: name, beat and fixed location (business data, no phone numbers)."""
     __tablename__ = "sales_outlet"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "sales"}
 
     outlet_id: Mapped[str] = mapped_column(String(40), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -219,7 +218,7 @@ class SalesOutlet(Base):
 class SalesCase(Base):
     """The review of one person's day that needs checking: open / checked - OK / action taken, with a note."""
     __tablename__ = "sales_case"
-    __table_args__ = (UniqueConstraint("code", "day", name="uq_sales_case"), {"schema": SCHEMA})
+    __table_args__ = (UniqueConstraint("code", "day", name="uq_sales_case"), {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(30), nullable=False)
@@ -235,7 +234,7 @@ class SalesHistoryDay(Base):
     """Attendance status per person per day from Bizom's multi-day AttendanceReport (days without a full daily upload)."""
     __tablename__ = "sales_history_day"
     __table_args__ = (UniqueConstraint("code", "day", name="uq_sales_history_day"), Index("ix_sales_history_day_day", "day"),
-                      {"schema": SCHEMA})
+                      {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(30), nullable=False)
@@ -250,7 +249,7 @@ class SalesPhoto(Base):
     """An attendance selfie's fingerprint (the photo itself is never stored) and its warning signs. Kept keep_months."""
     __tablename__ = "sales_photo"
     __table_args__ = (UniqueConstraint("url", name="uq_sales_photo_url"), Index("ix_sales_photo_status", "status"),
-                      Index("ix_sales_photo_day_code", "day", "code"), Index("ix_sales_photo_sha", "sha256"), {"schema": SCHEMA})
+                      Index("ix_sales_photo_day_code", "day", "code"), Index("ix_sales_photo_sha", "sha256"), {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     url: Mapped[str] = mapped_column(String(600), nullable=False)
@@ -279,7 +278,7 @@ class SalesDayScore(Base):
     """The learned scores of one person-day: how unusual it is for that person (0-1), whether it counts as an unusual day,
     the risk score 0-100 (all warning signs + unusual-day score) and the plain-language reasons."""
     __tablename__ = "sales_day_score"
-    __table_args__ = (UniqueConstraint("code", "day", name="uq_sales_day_score"), Index("ix_sales_day_score_day", "day"), {"schema": SCHEMA})
+    __table_args__ = (UniqueConstraint("code", "day", name="uq_sales_day_score"), Index("ix_sales_day_score_day", "day"), {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(30), nullable=False)
@@ -294,7 +293,7 @@ class SalesPhotoPair(Base):
     """A pair of selfies whose fingerprints look alike, confirmed (or not) by comparing image details (ORB keypoints +
     RANSAC: how many details line up). Only confirmed pairs become 'reused' / 'same as another person'."""
     __tablename__ = "sales_photo_pair"
-    __table_args__ = (UniqueConstraint("a_id", "b_id", name="uq_sales_photo_pair"), {"schema": SCHEMA})
+    __table_args__ = (UniqueConstraint("a_id", "b_id", name="uq_sales_photo_pair"), {"schema": "sales"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     a_id: Mapped[int] = mapped_column(BigId, nullable=False)          # the lower photo id

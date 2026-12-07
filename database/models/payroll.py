@@ -14,7 +14,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from core.timeutils import now_utc
 from database.models.base import Base, BigId, UtcDateTime
 
-SCHEMA = "daily"
 Money = Numeric(14, 2)
 
 
@@ -22,7 +21,7 @@ class PayrollEmployee(Base):
     """Salary master: one row per employee (fixed salary per the compensation structure, statutory options, bank)."""
 
     __tablename__ = "payroll_employee"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "payroll"}
 
     code: Mapped[str] = mapped_column(String(50), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -74,7 +73,7 @@ class PayrollEmployeeChange(Base):
     """History of salary-master changes ({field: [old, new]}); bank and PAN values are masked."""
 
     __tablename__ = "payroll_employee_change"
-    __table_args__ = (Index("ix_payroll_employee_change_code", "employee_code"), {"schema": SCHEMA})
+    __table_args__ = (Index("ix_payroll_employee_change_code", "employee_code"), {"schema": "payroll"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     employee_code: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -89,7 +88,7 @@ class PayrollRun(Base):
     """One payroll month. DRAFT -> SUBMITTED -> APPROVED -> LOCKED (REJECTED goes back to DRAFT)."""
 
     __tablename__ = "payroll_run"
-    __table_args__ = (UniqueConstraint("month", name="uq_payroll_run_month"), {"schema": SCHEMA})
+    __table_args__ = (UniqueConstraint("month", name="uq_payroll_run_month"), {"schema": "payroll"})
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     month: Mapped[str] = mapped_column(String(7), nullable=False)             # YYYY-MM
@@ -117,10 +116,10 @@ class PayrollLine(Base):
 
     __tablename__ = "payroll_line"
     __table_args__ = (UniqueConstraint("run_id", "employee_code", name="uq_payroll_line_run_code"),
-                      Index("ix_payroll_line_run", "run_id"), {"schema": SCHEMA})
+                      Index("ix_payroll_line_run", "run_id"), {"schema": "payroll"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
-    run_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.payroll_run.id"), nullable=False)
+    run_id: Mapped[int] = mapped_column(ForeignKey("payroll.payroll_run.id"), nullable=False)
     employee_code: Mapped[str] = mapped_column(String(50), nullable=False)
     employee_name: Mapped[str] = mapped_column(String(200), nullable=False)
     department: Mapped[str | None] = mapped_column(String(150))
@@ -145,7 +144,7 @@ class PayrollEvent(Base):
     """Approval trail of a run: created, calculated, inputs changed, submitted, approved, rejected, locked, sent."""
 
     __tablename__ = "payroll_event"
-    __table_args__ = (Index("ix_payroll_event_run", "run_id"), {"schema": SCHEMA})
+    __table_args__ = (Index("ix_payroll_event_run", "run_id"), {"schema": "payroll"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     run_id: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -161,7 +160,7 @@ class PayslipDispatch(Base):
 
     __tablename__ = "payslip_dispatch"
     __table_args__ = (UniqueConstraint("run_id", "employee_code", name="uq_payslip_dispatch_run_code"),
-                      Index("ix_payslip_dispatch_run", "run_id"), {"schema": SCHEMA})
+                      Index("ix_payslip_dispatch_run", "run_id"), {"schema": "payroll"})
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     run_id: Mapped[int] = mapped_column(Integer, nullable=False)

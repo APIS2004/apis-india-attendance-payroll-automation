@@ -181,6 +181,7 @@ def test_manual_mode_only_prepares(engine, settings, master):
 
 
 # ---------------------------------------------------------------------------- backup
+@pytest.mark.sqlite_only
 def test_backup_is_consistent_and_pruned(engine, settings):
     folder = settings.storage.area("backups")
     folder.mkdir(parents=True)

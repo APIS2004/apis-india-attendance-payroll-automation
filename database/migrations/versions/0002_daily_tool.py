@@ -19,8 +19,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    if op.get_bind().dialect.name == "mssql":
-        op.execute("IF SCHEMA_ID(N'daily') IS NULL EXEC(N'CREATE SCHEMA [daily]')")
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute('CREATE SCHEMA IF NOT EXISTS "daily"')
     op.create_table('app_setting',
         sa.Column('key', sa.String(length=50), nullable=False),
         sa.Column('value', sa.Text(), nullable=False),

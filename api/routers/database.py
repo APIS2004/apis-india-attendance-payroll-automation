@@ -20,7 +20,7 @@ from security.permissions import Perm, Principal
 
 router = APIRouter(tags=["database"])
 
-LOGICAL_SCHEMAS = ("daily", "security", "audit")      # other databases keep the tables in these schemas
+from database.connection import DOMAIN_SCHEMAS as LOGICAL_SCHEMAS   # PostgreSQL keeps the tables in these schemas
 CELL_LIMIT = 2000                                     # characters per cell on screen (CSV has the full value)
 CSV_LIMIT = 200_000
 MASK = "•••••• (hidden)"
@@ -53,16 +53,21 @@ def _secret(column: str) -> bool:
 
 
 def _tables(engine: Engine) -> dict[str, str | None]:
-    """{display name: schema} for every table, read from the live database."""
+    """{display name: schema} for every table, read from the live database. On PostgreSQL the display name is the
+    bare table name (the same as on SQLite); only a name found in two schemas is shown as schema.table."""
     insp = inspect(engine)
     if engine.dialect.name == "sqlite":
         return {name: None for name in insp.get_table_names()}
-    out: dict[str, str | None] = {}
+    found: list[tuple[str | None, str]] = []
     available = set(insp.get_schema_names())
     for schema in LOGICAL_SCHEMAS:
         if schema in available:
-            out.update({f"{schema}.{name}": schema for name in insp.get_table_names(schema=schema)})
-    return out
+            found += [(schema, name) for name in insp.get_table_names(schema=schema)]
+    found += [(None, name) for name in insp.get_table_names() if name == "alembic_version"]
+    seen: dict[str, int] = {}
+    for _schema, name in found:
+        seen[name] = seen.get(name, 0) + 1
+    return {(name if seen[name] == 1 or schema is None else f"{schema}.{name}"): schema for schema, name in found}
 
 
 def _table(engine: Engine, name: str) -> Table:

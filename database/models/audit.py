@@ -10,7 +10,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from core.timeutils import now_utc
 from database.models.base import Base, BigId, UtcDateTime
 
-SCHEMA = "audit"
 
 
 class UserActivityLog(Base):
@@ -18,7 +17,7 @@ class UserActivityLog(Base):
     __table_args__ = (
         Index("ix_user_activity_log_occurred_at", "occurred_at"),
         Index("ix_user_activity_log_user_id", "user_id"),
-        {"schema": SCHEMA},
+        {"schema": "audit"},
     )
 
     activity_id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
@@ -34,7 +33,7 @@ class PageViewDaily(Base):
     """How often each screen is opened per day, by role (roadmap step 0). Deliberately no user id or name: this
     measures which pages matter, not who works how. One row per (day, page, role); `views` is a counter."""
     __tablename__ = "page_view_daily"
-    __table_args__ = ({"schema": SCHEMA},)
+    __table_args__ = ({"schema": "audit"},)
 
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     slug: Mapped[str] = mapped_column(String(64), primary_key=True)

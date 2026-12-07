@@ -10,6 +10,9 @@
     python main.py upload FILE           Process one day's file and email the reports
     python main.py serve                 Start the app (UI + API)
     python main.py monitor [--alert]     Operational checks (exit 0 ok / 1 warn / 2 fail)
+    python main.py db-profile --sqlite F What in a SQLite file PostgreSQL would reject (read-only)
+    python main.py db-copy --sqlite F    Copy a SQLite file into the PostgreSQL profile, then verify (dry run unless --yes)
+    python main.py db-copy-back --to F   Copy the PostgreSQL database into a NEW SQLite file, then verify (rollback)
 """
 
 from __future__ import annotations
@@ -428,6 +431,55 @@ def _in_use(db) -> bool:
     return False
 
 
+def _restore_postgres(settings, args) -> int:
+    """Put a pg_dump backup back into the PostgreSQL database (pg_restore --clean). For a point in time, use the
+    base backup + WAL archive procedure in the runbook instead."""
+    import subprocess
+    from pathlib import Path
+
+    from sqlalchemy import text
+
+    from daily.jobs import pg_env, pg_tool
+
+    folder = settings.storage.area("backups")
+    if args.file:
+        src = Path(args.file)
+    else:
+        copies = sorted(folder.glob("attendance_*.dump"))
+        if not copies:
+            print(f"No PostgreSQL backups in {folder}.")
+            return 2
+        src = copies[-1]
+    if not src.is_file():
+        print(f"Backup file not found: {src}")
+        return 2
+    listing = subprocess.run([pg_tool("pg_restore"), "--list", str(src)], capture_output=True, text=True, timeout=600)
+    if listing.returncode != 0:
+        print(f"Backup {src.name} cannot be read ({listing.stderr.strip()[:200]}); not restored.")
+        return 3
+    print(f"Backup: {src} (readable)")
+    print(f"Target: PostgreSQL database from DB_NAME (profile {settings.database.name}); its tables will be replaced.")
+    if not args.yes:
+        print("Dry run only. Stop the app and the scheduled tasks, then run again with --yes.")
+        return 0
+    engine = _engine()
+    with engine.connect() as c:
+        others = c.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                "AND pid <> pg_backend_pid()")).scalar()
+    engine.dispose()
+    if others:
+        print(f"The database is in use ({others} other connection(s)). Stop the app service and the scheduled tasks first.")
+        return 4
+    conn_args, env = pg_env(settings)
+    run = subprocess.run([pg_tool("pg_restore"), *conn_args, "--clean", "--if-exists", "--no-owner",
+                          "--single-transaction", str(src)], env=env, capture_output=True, text=True, timeout=7200)
+    if run.returncode != 0:
+        print(f"Restore failed (nothing changed: one transaction): {run.stderr.strip()[:300]}")
+        return 3
+    print("Restored.")
+    return 0
+
+
 def cmd_restore(args: argparse.Namespace) -> int:
     """Put a backup back as the live database. Stop the app service and the scheduled tasks first.
     The current database is kept next to it as <name>.before-restore-<time>.db, so the restore can be undone."""
@@ -437,9 +489,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
     from pathlib import Path
 
     settings = get_settings()
-    if settings.database.backend != "sqlite":
-        print("Restore is for the SQLite database only.")
-        return 2
+    if settings.database.backend == "postgresql":
+        return _restore_postgres(settings, args)
     folder = settings.storage.area("backups")
     if args.file:
         src = Path(args.file)
@@ -487,6 +538,131 @@ def cmd_restore(args: argparse.Namespace) -> int:
         source.close()
         dest.close()
     print(f"Restored. Previous database kept as {keep}." if keep else "Restored.")
+    return 0
+
+
+# ---------------------------------------------------------------------------- SQLite <-> PostgreSQL (blueprint 17)
+def _print_profile(report) -> None:
+    print(f"Revision {report.revision}; {sum(report.tables.values()):,} rows in {len(report.tables)} tables; "
+          f"{len(report.errors)} error(s), {len(report.findings) - len(report.errors)} warning(s).")
+    for f in report.findings:
+        print(f"  [{f.severity:<5}] {f.table}.{f.column}: {f.kind} x {f.count:,} (rowids {f.rowids})")
+
+
+def _snapshot(src, folder):
+    """A consistent copy of a SQLite file (SQLite's online backup; the source is opened read-only and never changed)."""
+    import sqlite3
+    from datetime import datetime
+
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"source_{datetime.now():%Y%m%d_%H%M%S}.db"
+    a = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
+    b = sqlite3.connect(str(dest))
+    try:
+        a.backup(b)
+    finally:
+        a.close()
+        b.close()
+    return dest
+
+
+def cmd_db_profile(args: argparse.Namespace) -> int:
+    import json
+    from pathlib import Path
+
+    from database.transfer import TransferError, profile_sqlite
+
+    try:
+        report = profile_sqlite(Path(args.sqlite))
+    except TransferError as exc:
+        print(exc)
+        return 2
+    _print_profile(report)
+    if args.json:
+        Path(args.json).write_text(json.dumps(report.as_dict(), indent=2), encoding="utf-8")
+    return 1 if report.errors else 0
+
+
+def cmd_db_copy(args: argparse.Namespace) -> int:
+    """SQLite -> PostgreSQL. Works on a snapshot of the given file (migrated to head), never on the file itself."""
+    import json
+    from datetime import datetime
+    from pathlib import Path
+
+    from database.connection import create_db_engine
+    from database.migrate import upgrade_to_head
+    from database.transfer import TransferError, copy_database, profile_sqlite, quarantine_writer, sqlite_engine
+
+    settings = get_settings()
+    if settings.database.backend != "postgresql":
+        print("The target is the active database profile, and it is not PostgreSQL. Set DB_PROFILE=postgresql first.")
+        return 2
+    src = Path(args.sqlite)
+    if not src.is_file():
+        print(f"SQLite file not found: {src}")
+        return 2
+    folder = settings.storage.area("transfer")
+    snap = _snapshot(src, folder)
+    work = sqlite_engine(snap, read_only=False)
+    upgrade_to_head(work)
+    work.dispose()
+    report = profile_sqlite(snap)
+    _print_profile(report)
+    if report.errors and not args.quarantine:
+        print("Not copied: fix the errors at the source, or run again with --quarantine to set those rows aside "
+              "(they are written to a file on this server and listed in the report).")
+        return 3
+    print(f"Source snapshot: {snap}")
+    print(f"Target: PostgreSQL database from DB_NAME (profile {settings.database.name}); it will be EMPTIED and refilled.")
+    if not args.yes:
+        print("Dry run only. Run again with --yes to copy.")
+        return 0
+    target = create_db_engine(settings)
+    upgrade_to_head(target)
+    stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
+    sink = quarantine_writer(folder / f"quarantine_{stamp}.jsonl") if args.quarantine and report.errors else None
+    try:
+        result = copy_database(sqlite_engine(snap, read_only=True), target,
+                               quarantine=report.bad_rows() if sink else None, quarantine_sink=sink,
+                               progress=lambda t, n: print(f"  {t}: {n:,}"))
+    except TransferError as exc:
+        print(f"Copy failed: {exc}")
+        return 3
+    out = folder / f"copy_report_{stamp}.json"
+    out.write_text(json.dumps({"profile": report.as_dict(), "copy": result.as_dict()}, indent=2), encoding="utf-8")
+    print(f"Copied and verified: {sum(result.copied.values()):,} rows in {len(result.copied)} tables, every table "
+          f"identical. Set aside: {sum(result.quarantined.values()):,}. Report: {out}")
+    return 0
+
+
+def cmd_db_copy_back(args: argparse.Namespace) -> int:
+    """PostgreSQL -> a NEW SQLite file (the rollback path). The PostgreSQL database is only read."""
+    from pathlib import Path
+
+    from database.connection import create_db_engine
+    from database.migrate import upgrade_to_head
+    from database.transfer import TransferError, copy_database, sqlite_engine
+
+    settings = get_settings()
+    if settings.database.backend != "postgresql":
+        print("The source is the active database profile, and it is not PostgreSQL. Set DB_PROFILE=postgresql first.")
+        return 2
+    dest = Path(args.to)
+    if dest.exists():
+        print(f"{dest} exists. The rollback copy always goes into a new file; choose another name.")
+        return 2
+    if not args.yes:
+        print(f"Dry run only. Would copy the PostgreSQL database into the new file {dest}. Run again with --yes.")
+        return 0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    target = sqlite_engine(dest, read_only=False)
+    upgrade_to_head(target)
+    try:
+        result = copy_database(create_db_engine(settings), target, progress=lambda t, n: print(f"  {t}: {n:,}"))
+    except TransferError as exc:
+        print(f"Copy failed: {exc}")
+        return 3
+    print(f"Copied and verified: {sum(result.copied.values()):,} rows in {len(result.copied)} tables into {dest}.")
     return 0
 
 
@@ -783,13 +959,27 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--manual", action="store_true", help="record as a manual run instead of SCHEDULED")
     rd.set_defaults(func=cmd_run_daily)
 
-    bk = sub.add_parser("backup", help="online backup of the SQLite database (integrity-checked; old copies pruned)")
+    bk = sub.add_parser("backup", help="database backup (SQLite online backup or PostgreSQL pg_dump; checked; old copies pruned)")
     bk.add_argument("--manual", action="store_true")
     bk.set_defaults(func=cmd_backup)
     rs = sub.add_parser("restore", help="put a backup back as the database (newest backup unless --file; dry run unless --yes)")
     rs.add_argument("--file", help="backup file (default: newest in the backups folder)")
     rs.add_argument("--yes", action="store_true", help="really restore (stop the app and scheduled tasks first)")
     rs.set_defaults(func=cmd_restore)
+
+    dp = sub.add_parser("db-profile", help="list what in a SQLite file PostgreSQL would reject (read-only)")
+    dp.add_argument("--sqlite", required=True, help="SQLite file (opened read-only)")
+    dp.add_argument("--json", help="also write the report to this file")
+    dp.set_defaults(func=cmd_db_profile)
+    dc = sub.add_parser("db-copy", help="copy a SQLite file into the PostgreSQL profile and verify (dry run unless --yes)")
+    dc.add_argument("--sqlite", required=True, help="SQLite file, ideally a backup (only read; a snapshot is used)")
+    dc.add_argument("--quarantine", action="store_true", help="set rows PostgreSQL would reject aside instead of stopping")
+    dc.add_argument("--yes", action="store_true", help="really copy (empties the PostgreSQL database first)")
+    dc.set_defaults(func=cmd_db_copy)
+    db = sub.add_parser("db-copy-back", help="copy the PostgreSQL database into a NEW SQLite file and verify (rollback)")
+    db.add_argument("--to", required=True, help="new SQLite file (must not exist)")
+    db.add_argument("--yes", action="store_true")
+    db.set_defaults(func=cmd_db_copy_back)
 
     mo = sub.add_parser("monthly", help="month-end reports + archive (default: previous month)")
     mo.add_argument("--month", help="YYYY-MM (default: previous month)")

@@ -10,12 +10,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from core.timeutils import now_utc
 from database.models.base import Base, UtcDateTime
 
-SCHEMA = "security"
 
 
 class AppUser(Base):
     __tablename__ = "app_user"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "security"}
 
     user_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
@@ -42,7 +41,7 @@ class AppUser(Base):
 
 class AppRole(Base):
     __tablename__ = "app_role"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "security"}
 
     role_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     role_code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
@@ -53,7 +52,7 @@ class AppRole(Base):
 
 class Permission(Base):
     __tablename__ = "permission"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "security"}
 
     permission_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     permission_code: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
@@ -62,10 +61,10 @@ class Permission(Base):
 
 class UserRole(Base):
     __tablename__ = "user_role"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "security"}
 
-    user_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.app_user.user_id"), primary_key=True)
-    role_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.app_role.role_id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("security.app_user.user_id"), primary_key=True)
+    role_id: Mapped[int] = mapped_column(ForeignKey("security.app_role.role_id"), primary_key=True)
     granted_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
     granted_by: Mapped[str | None] = mapped_column(String(100))
 
@@ -75,10 +74,10 @@ class UserRole(Base):
 
 class RolePermission(Base):
     __tablename__ = "role_permission"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "security"}
 
-    role_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.app_role.role_id"), primary_key=True)
-    permission_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.permission.permission_id"), primary_key=True)
+    role_id: Mapped[int] = mapped_column(ForeignKey("security.app_role.role_id"), primary_key=True)
+    permission_id: Mapped[int] = mapped_column(ForeignKey("security.permission.permission_id"), primary_key=True)
 
     role: Mapped[AppRole] = relationship(back_populates="permissions")
     permission: Mapped[Permission] = relationship()
@@ -89,9 +88,9 @@ class UserDepartmentAccess(Base):
     hr.dim_department once the department master exists (Phase 4/7)."""
 
     __tablename__ = "user_department_access"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = {"schema": "security"}
 
-    user_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.app_user.user_id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("security.app_user.user_id"), primary_key=True)
     department_code: Mapped[str] = mapped_column(String(50), primary_key=True)
     granted_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
     granted_by: Mapped[str | None] = mapped_column(String(100))

@@ -9,6 +9,7 @@ from database.models.security import AppRole, RolePermission
 from database.repositories.security_repository import SecurityRepository
 
 
+@pytest.mark.sqlite_only
 def test_migration_creates_tables_and_is_idempotent(engine, settings):
     tables = set(inspect(engine).get_table_names())
     assert {"app_user", "app_role", "permission", "user_role", "role_permission",
@@ -47,6 +48,7 @@ def test_unknown_role_rejected(engine, make_user):
         make_user("bob", ["SUPERUSER"])
 
 
+@pytest.mark.sqlite_only
 def test_foreign_keys_enforced_on_sqlite(engine):
     from sqlalchemy import text
     from sqlalchemy.exc import IntegrityError

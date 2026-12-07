@@ -116,13 +116,18 @@ def reconcile(session: Session) -> dict:
 def last_known(session: Session, before: date | None = None) -> dict[str, tuple]:
     """code -> (designation, zone, manager) from each person's most recent row in Bizom's own file (before `before`)."""
     from sqlalchemy import func
+    # ROW_NUMBER, not SQLite's bare columns beside MAX(): PostgreSQL rejects those (works on both).
+    rank = func.row_number().over(partition_by=SalesEmployeeDay.code,
+                                  order_by=(SalesDayUpload.report_date.desc(), SalesEmployeeDay.id.desc()))
     q = (select(SalesEmployeeDay.code, SalesEmployeeDay.designation, SalesEmployeeDay.zone, SalesEmployeeDay.manager_name,
-                func.max(SalesDayUpload.report_date))
+                rank.label("rn"))
          .join(SalesDayUpload, SalesDayUpload.upload_id == SalesEmployeeDay.upload_id)
          .where(SalesDayUpload.is_current.is_(True), SalesEmployeeDay.bizom_status.is_not(None)))
     if before is not None:
         q = q.where(SalesDayUpload.report_date < before)
-    return {code: (des, zone, mgr) for code, des, zone, mgr, _ in session.execute(q.group_by(SalesEmployeeDay.code))}
+    sub = q.subquery()
+    rows = session.execute(select(sub.c.code, sub.c.designation, sub.c.zone, sub.c.manager_name).where(sub.c.rn == 1))
+    return {code: (des, zone, mgr) for code, des, zone, mgr in rows}
 
 
 def fill_details(session: Session) -> int:

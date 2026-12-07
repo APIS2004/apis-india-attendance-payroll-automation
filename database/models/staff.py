@@ -10,7 +10,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from core.timeutils import now_utc
 from database.models.base import Base, BigId, UtcDateTime
 
-SCHEMA = "daily"
 
 
 class PocketEmployee(Base):
@@ -22,7 +21,7 @@ class PocketEmployee(Base):
         Index("ix_pocket_employee_dept", "department"),
         Index("ix_pocket_employee_loc", "location"),
         Index("ix_pocket_employee_hod", "hod_name"),
-        {"schema": SCHEMA},
+        {"schema": "hr"},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -64,7 +63,7 @@ class PocketAttendance(Base):
         UniqueConstraint("employee_code", "attendance_date", name="uq_pocket_att_code_date"),
         Index("ix_pocket_att_date", "attendance_date"),
         Index("ix_pocket_att_code", "employee_code"),
-        {"schema": SCHEMA},
+        {"schema": "attendance"},
     )
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
@@ -94,7 +93,7 @@ class PocketSyncRun(Base):
     __tablename__ = "pocket_sync_run"
     __table_args__ = (
         Index("ix_pocket_sync_started", "started_at"),
-        {"schema": SCHEMA},
+        {"schema": "ops"},
     )
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
@@ -125,7 +124,7 @@ class PocketChange(Base):
     __table_args__ = (
         Index("ix_pocket_change_code", "entity", "employee_code"),
         Index("ix_pocket_change_occurred", "occurred_at"),
-        {"schema": SCHEMA},
+        {"schema": "hr"},
     )
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
@@ -148,7 +147,7 @@ class PocketDayStatus(Base):
         UniqueConstraint("employee_code", "attendance_date", name="uq_pocket_day_status_code_date"),
         Index("ix_pocket_day_status_date", "attendance_date"),
         Index("ix_pocket_day_status_rm", "reporting_manager_code"),
-        {"schema": SCHEMA},
+        {"schema": "attendance"},
     )
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
@@ -183,7 +182,7 @@ class PocketHoliday(Base):
     __table_args__ = (
         UniqueConstraint("location", "holiday_date", name="uq_pocket_holiday_loc_date"),
         Index("ix_pocket_holiday_year", "year"),
-        {"schema": SCHEMA},
+        {"schema": "ref"},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -202,7 +201,7 @@ class PocketReportingLine(Base):
     an employee code."""
 
     __tablename__ = "pocket_reporting_line"
-    __table_args__ = ({"schema": SCHEMA},)
+    __table_args__ = ({"schema": "hr"},)
 
     employee_code: Mapped[str] = mapped_column(String(50), primary_key=True)
     manager_raw: Mapped[str | None] = mapped_column(String(200))
@@ -218,7 +217,7 @@ class PocketLookup(Base):
     __tablename__ = "pocket_lookup"
     __table_args__ = (
         UniqueConstraint("field", "name", name="uq_pocket_lookup_field_name"),
-        {"schema": SCHEMA},
+        {"schema": "ref"},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -238,7 +237,7 @@ class PocketSalary(Base):
     __table_args__ = (
         UniqueConstraint("employee_code", "fetch_month", name="uq_pocket_salary_code_month"),
         Index("ix_pocket_salary_month", "fetch_month"),
-        {"schema": SCHEMA},
+        {"schema": "payroll"},
     )
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)

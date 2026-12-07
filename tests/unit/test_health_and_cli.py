@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from demo.synthetic import build_permission_xlsx, build_summary_xlsx
 from monitoring.health import Status, check_storage, run_all
 
@@ -10,6 +12,7 @@ def test_storage_check_ok(settings):
     assert check_storage(settings).status is Status.OK
 
 
+@pytest.mark.sqlite_only
 def test_health_before_and_after_init(isolated_env, settings):
     import main
     from database.connection import create_db_engine
@@ -98,6 +101,7 @@ def test_cli_password_reset_unlock_and_list(isolated_env, monkeypatch, capsys):
     assert main.main(["unlock-user", "--username", "nobody"]) == 2
 
 
+@pytest.mark.sqlite_only
 def test_cli_backup_and_restore(isolated_env, capsys):
     import sqlite3
 

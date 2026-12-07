@@ -113,11 +113,8 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
         messages = messages[1:]
 
     today = today_ist()
-    # exact answers from the database (SQLite, the production profile); read-only, guarded per user (ai/dataquery.py)
-    query = None
-    if use_tools and settings.database.backend == "sqlite" and settings.database.path:
-        db_path, perms = settings.database.path, principal.permissions
-        query = lambda sql: dataquery.run(db_path, sql, perms)    # noqa: E731
+    # exact answers from the database (SQLite or PostgreSQL); read-only, guarded per user (ai/dataquery.py)
+    query = dataquery.runner(settings, db.get_bind(), principal.permissions) if use_tools else None
     if use_tools:
         # the data route looks things up itself: no page guide or holiday list in the instruction (fewer tokens)
         sources, budget = [context.PolicyFiles(ai.policy_dir)], 2_500
@@ -127,7 +124,7 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
     reference, titles = context.reference_text(sources, db, messages[-1].content, today, budget)
     system = prompts.system_instruction(route, reference, today, _page_name(body.page), data_access=use_tools,
                                         catalog=(portal.CATALOG_SHORT if query else portal.CATALOG) if use_tools else "",
-                                        schema=dataquery.SCHEMA if query else "")
+                                        schema=dataquery.schema_text(settings.database.backend) if query else "")
 
     outcome = gateway.Outcome()
     tool_log = agent.AgentLog()
