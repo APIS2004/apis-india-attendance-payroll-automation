@@ -1,6 +1,6 @@
-# HR Assistant (Groq + Google Gemini)
+# APISIQ, the HR Assistant (Groq + Google Gemini; local model ready)
 
-A drafting and policy helper for the HR team, opened from **HR Assistant** in the top bar. Administrators and HR
+A drafting and policy helper for the HR team, opened from **APISIQ** (the beehive, bottom-right). Administrators and HR
 Operators have it (permission `USE_AI`); Management / HOD users do not. It is **off** until switched on on the server.
 
 ## Portal data and actions (since Dec-2026)
@@ -83,8 +83,45 @@ GEMINI_API_KEY=...          # from a billing-enabled Google Cloud project
 - Every question is in the audit log as `AI_CHAT`: user, mode, provider, model, usage counts, fallback, masked counts,
   stopped or failed. **Never the question or the answer text.**
 
-## Adding company policies (RAG-ready)
+## Adding company policies
 
-Put each policy as a Markdown or text file in `config/hr_policies/` on the server (e.g. `leave_policy.md`). Deep Analyst
-receives up to 60,000 characters of them with every question; Quick Assist up to 12,000. To move to retrieval later,
-add a source class in `ai/context.py` that returns only the matching passages; the API and screen do not change.
+Put each policy as a Markdown or text file in `config/hr_policies/` on the server (e.g. `leave_policy.md`), then run
+`python main.py ai-index`. The files are split into passages at their headings; each question receives only the
+passages that match it (`ai.search_top_k`, default 6). Until the index is built, whole files are sent as before.
+Unchanged files are skipped on the next `ai-index`; a removed file stops being used.
+
+Search: PostgreSQL full text (SQLite: keyword ranking in Python). With an embedding model on the local Ollama
+(`OLLAMA_URL`, `AI_OLLAMA_EMBED_MODEL`, then `python main.py ai-embed`) the keyword and meaning rankings are combined.
+
+## Exact figures (fixed tools)
+
+For the common questions the data route calls tested lookups instead of writing SQL: `get_headcount`,
+`get_attendance`, `get_leave`, `get_pay_summary` (needs `VIEW_PAYROLL`), `get_sync_status`, `get_data_issues`, and
+`calculate` for arithmetic. `query_data` stays for everything else.
+
+## Answer cache
+
+The same single data question from a user with the same permissions, while the data has not changed, is answered
+from `ai.answer_cache` (default 15 minutes, `ai.answer_cache_minutes`; 0 switches it off). Any change to the data
+changes the key, so a cached answer is never out of date. The answer shows "cached" in its details.
+
+## "Wrong answer"
+
+Every answer has a **Wrong answer** button. It sends the question, with personal identifiers masked, to
+`ai.ai_feedback` (never the answer text). An administrator reviews them (`GET /api/v1/ai/feedback`); a confirmed one
+with its expected result becomes a held-out evaluation case.
+
+## The local model (Ollama) and the switch-over gate
+
+Groq and Gemini stay until a local model has proven itself (blueprint 10.6). Nothing below is switched on by default,
+and Ollama is not installed yet (it needs the hardware of decision D10 and the user's approval).
+
+1. Build the model from `deploy/ollama/Modelfile.apisiq` (`ollama create apisiq -f ...`) and set `OLLAMA_URL`.
+2. `python main.py ai-eval --provider ollama` runs the regression set (must be 100%); `--split HELD_OUT` the
+   held-out set. Each run is stored with its figures and timings.
+3. `AI_SHADOW=true`: the local model also answers each data question in the background; only the comparison is kept
+   (`ai.shadow_result`: figures, tools used, timings, a hash of the question).
+4. `python main.py ai-gate --model apisiq`: passes only with regression 100%, held-out at least 95% and at least 200
+   shadow comparisons in 14 days agreeing at least 98%. The decision is recorded.
+5. `python main.py ai-switch --to ollama --model apisiq` refuses unless the latest gate passed (within 30 days).
+   `python main.py ai-switch --to groq` switches back at any time. Groq remains the fallback while switched.

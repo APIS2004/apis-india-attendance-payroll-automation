@@ -125,6 +125,9 @@ class Employee(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc, onupdate=now_utc)
     updated_by: Mapped[str | None] = mapped_column(String(100))
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")   # 0032; If-Match
+
+    __mapper_args__ = {"version_id_col": row_version}
 
 
 class EmployeeChange(Base):

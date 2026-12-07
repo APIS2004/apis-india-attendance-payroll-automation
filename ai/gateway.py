@@ -76,6 +76,42 @@ def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+HEARTBEAT_S = 15.0
+
+
+async def numbered(stream: AsyncIterator[str], heartbeat: float = HEARTBEAT_S) -> AsyncIterator[str]:
+    """Give each event an `id:` (1, 2, ...) and send a comment line (`: ping`) when nothing was sent for `heartbeat`
+    seconds, so proxies keep a slow answer open. Clients ignore both (SSE format); the ids let a client say how far it
+    got. A heartbeat never cancels the pending step."""
+    n = 0
+    it = stream.__aiter__()
+    pending = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(it.__anext__())
+            done, _ = await asyncio.wait({pending}, timeout=heartbeat)
+            if not done:
+                yield ": ping\n\n"
+                continue
+            task, pending = pending, None
+            try:
+                chunk = task.result()
+            except StopAsyncIteration:
+                return
+            if chunk.startswith("event:"):
+                n += 1
+                yield f"id: {n}\n{chunk}"
+            else:
+                yield chunk
+    finally:
+        if pending is not None:
+            pending.cancel()
+        aclose = getattr(it, "aclose", None)
+        if aclose is not None:
+            await aclose()
+
+
 async def chat(ai: AiSection, mode: str, system: str, messages: list[Message], *, masked: dict[str, int],
                references: list[str], outcome: Outcome, transport: httpx.AsyncBaseTransport | None = None,
                extra_meta: dict | None = None) -> AsyncIterator[str]:

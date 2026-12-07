@@ -222,6 +222,14 @@ class AiSection(_Strict):
     policy_max_chars: int = Field(default=60000, ge=0, le=2000000)     # policy text sent with each Deep Analyst question
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
+    # APISIQ (blueprint 10): exact answer cache, policy search, and the local model (Ollama). The local model stays off
+    # until `main.py ai-gate` has passed for it and `main.py ai-switch` was run; shadow mode only records comparisons.
+    answer_cache_minutes: int = Field(default=15, ge=0, le=1440)        # 0 = no answer cache
+    search_top_k: int = Field(default=6, ge=1, le=30)                   # policy passages per question
+    ollama_url: str | None = None                                       # e.g. http://localhost:11434 (env OLLAMA_URL)
+    ollama_model: str = "apisiq"                                        # built from deploy/ollama/Modelfile.apisiq
+    ollama_embed_model: str | None = None                               # pinned embedding model tag; None = keyword search
+    shadow: bool = False                                                # local model answers invisibly beside Groq
 
 
 class DefaultUser(_Strict):
@@ -399,6 +407,12 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
     for key in ("AI_GROQ_FALLBACK_MODEL", "AI_GEMINI_FALLBACK_MODEL"):
         if key in env:
             ai_cfg[key[3:].lower()] = env[key].strip() or None     # empty value = no fallback model
+    for key, field_ in (("OLLAMA_URL", "ollama_url"), ("AI_OLLAMA_MODEL", "ollama_model"),
+                        ("AI_OLLAMA_EMBED_MODEL", "ollama_embed_model")):
+        if env.get(key, "").strip():
+            ai_cfg[field_] = env[key].strip()
+    if env.get("AI_SHADOW"):
+        ai_cfg["shadow"] = env["AI_SHADOW"].strip().lower() in {"1", "yes", "true"}
     ai_cfg["policy_dir"] = resolve_path(env.get("AI_POLICY_DIR") or ai_cfg.get("policy_dir") or "config/hr_policies")
     auth_cfg = dict(raw.get("auth", {}))
     if env.get("AUTH_MODE"):

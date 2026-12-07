@@ -40,6 +40,14 @@ Both screens now read the configured value (`GET /api/v1/sales/retention`); noth
 | Module 1 month-end summary and archive | kept | — |
 | Page-use counts (`page_view_daily`: day, page, role, number of opens - **no user id or name**) | kept; about 120 small rows a day at most | not deleted automatically; Administrators see the totals under Administration › Page use |
 | HR Assistant usage (audit `AI_CHAT`: user, provider, model, usage counts, masked counts - **no question or answer text**); conversations themselves are not stored, only kept in the open browser tab | as the audit log | not deleted automatically (see `docs/modules/HR_ASSISTANT.md`) |
+| Raw source versions (`ingest.raw_record`: each distinct version of a Pocket HRMS answer, and the parsed rows of each upload) | Pocket HRMS sources: 395 days after a version was last seen (decision D5); uploaded files: as long as their day | `python main.py ingest-prune` (schedule it with the nightly tasks) |
+| Ingest batch log (`ingest.ingest_batch`: source, times, counts, file name and SHA-256, never file contents) | as the audit log | not deleted automatically |
+| Data-quality issues (`ingest.dq_issue`) | open until resolved; closed ones kept as history | not deleted automatically |
+| Row history (`audit.row_change`: old and new values of master and hand-typed tables, secrets masked) | as the audit log | not deleted automatically |
+| APISIQ answer cache (`ai.answer_cache`: answer text of single data questions, no question text) | `ai.answer_cache_minutes` (default 15) | expired entries removed on the next store |
+| APISIQ "Wrong answer" reports (`ai.ai_feedback`: the masked question and the user's note, never the answer) (D9) | until reviewed; confirmed ones become evaluation cases | by an administrator |
+| APISIQ shadow comparisons (`ai.shadow_result`: figures, tools, timings and a hash of the question) | for the gate window | not deleted automatically |
+| Request timings (`ops.latency_daily`: per route and day, no user or parameters) | indefinitely (small) | - |
 | Pocket HRMS employees and punches | kept (`missing_since` instead of deleting) | — |
 | Pocket HRMS change history (`pocket_change`) | kept | — |
 | Pocket HRMS sync run log | 30 days | `prune_run_log` after each sync |

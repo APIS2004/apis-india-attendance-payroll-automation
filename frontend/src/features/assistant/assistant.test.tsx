@@ -45,7 +45,7 @@ test("a question streams into a Markdown answer with the fallback and masking no
   const onAsked = vi.fn();
   render(<AssistantDrawer open onClose={() => {}} status={STATUS} onAsked={onAsked} />);
 
-  const dialog = screen.getByRole("dialog", { name: "HR Assistant" });
+  const dialog = screen.getByRole("dialog", { name: "APISIQ" });
   expect(within(dialog).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByText("147 of 150 questions left today")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("radio", { name: /Deep Analyst/ }));
@@ -107,31 +107,31 @@ function shell() {
     <Route path="command-centre" element={<p>page</p>} /></Route></Routes></MemoryRouter>);
 }
 
-test("the top bar shows the HR Assistant only when it is switched on and the user may use it", async () => {
+test("the top bar shows APISIQ only when it is switched on and the user may use it", async () => {
   const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
   const spy = vi.spyOn(globalThis, "fetch").mockImplementation(((u: RequestInfo | URL) =>
     Promise.resolve(String(u).includes("/ai/status") ? json(STATUS) : new Response(null, { status: 204 }))) as typeof fetch);
   auth.value = ME(["VIEW_INSIGHTS", "USE_AI"]);
   const { unmount } = shell();
-  const launcher = await screen.findByRole("button", { name: "Open HR Assistant" });   // the beehive, bottom-right
+  const launcher = await screen.findByRole("button", { name: "Open APISIQ" });   // the beehive, bottom-right
   expect(launcher).toHaveClass("hive-launcher");
   await userEvent.click(launcher);
-  expect(await screen.findByRole("dialog", { name: "HR Assistant" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Open HR Assistant" })).not.toBeInTheDocument();   // hidden while open
+  expect(await screen.findByRole("dialog", { name: "APISIQ" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open APISIQ" })).not.toBeInTheDocument();   // hidden while open
   await userEvent.type(screen.getByLabelText("Your question"), "What is this page for?{Enter}");
   await waitFor(() => expect(spy.mock.calls.some(([u]) => String(u).includes("/ai/chat"))).toBe(true));
   const chat = spy.mock.calls.find(([u]) => String(u).includes("/ai/chat"))!;
   expect(JSON.parse(String(chat[1]!.body)).page).toBe("command-centre");          // the open page goes with the question
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Open HR Assistant" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open APISIQ" })).toBeInTheDocument();
   unmount();
 
   spy.mockClear();
   auth.value = ME(["VIEW_INSIGHTS"]);                                    // Management / HOD: no USE_AI
   shell();
   await screen.findByText("page");
-  expect(screen.queryByRole("button", { name: "Open HR Assistant" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open APISIQ" })).not.toBeInTheDocument();
   expect(spy.mock.calls.some(([u]) => String(u).includes("/ai/status"))).toBe(false);
 });
 

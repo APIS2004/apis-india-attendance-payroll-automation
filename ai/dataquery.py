@@ -24,6 +24,7 @@ from pathlib import Path
 MAX_ROWS = 200
 MAX_CHARS = 4000
 TIME_LIMIT_S = 4.0
+READONLY_ROLE = "apis_readonly"      # PostgreSQL: created by the install script, granted in migration 0033
 
 # table -> permission needed to read it (None: any user of the assistant, who has VIEW_INSIGHTS)
 TABLES: dict[str, str | None] = {
@@ -235,6 +236,12 @@ def run_postgres(engine, sql: str, permissions: frozenset[str]) -> str:
             if bad_table or bad_column:
                 raise QueryError("Not allowed: the query touches a table or column this user may not read "
                                  "(or a protected column such as bank account / PAN). Leave it out.")
+            if conn.execute(_text("SELECT pg_has_role(current_user, oid, 'MEMBER') FROM pg_roles WHERE rolname = :r"),
+                            {"r": READONLY_ROLE}).scalar():
+                # second wall (migration 0033): column grants without the protected columns, and row-level security
+                # on payroll / access tables keyed on this user's permissions
+                conn.execute(_text("SELECT set_config('app.permissions', :p, true)"), {"p": ",".join(sorted(permissions))})
+                conn.exec_driver_sql(f"SET LOCAL ROLE {READONLY_ROLE}")
             try:
                 result = conn.execute(_text(q))
                 rows = result.fetchmany(MAX_ROWS + 1)

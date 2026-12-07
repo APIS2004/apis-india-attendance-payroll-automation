@@ -57,10 +57,11 @@ def test_reads_the_portal_as_the_user_and_answers_from_it(settings, engine, tmp_
     assert (meta["provider"], meta["route"], meta["auto"], meta["data"]) == ("groq", "quick", True, True)
     assert "Ravi Kumar" in "".join(d["text"] for e, d in events if e == "delta")
     first, second = json.loads(net.requests[0].content), json.loads(net.requests[1].content)
-    assert first["tools"][0]["function"]["name"] == "read_portal" and first["tool_choice"] == "auto"
+    assert first["tool_choice"] == "auto"
     assert "HO0034" in first["messages"][-1]["content"]                          # codes are not masked on this route
     assert "Database schema for query_data" in first["messages"][0]["content"]  # exact lookups: the schema is given
-    assert [t["function"]["name"] for t in first["tools"]] == ["read_portal", "propose_action", "query_data"]
+    from ai import tools as fixed_tools
+    assert [t["function"]["name"] for t in first["tools"]] ==         [t["function"]["name"] for t in fixed_tools.TOOL_SPECS] + ["read_portal", "propose_action", "query_data"]
     tool_msg = second["messages"][-1]
     assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "c1" and "Ravi Kumar" in tool_msg["content"]
     assert second["messages"][-2]["tool_calls"][0]["id"] == "c1"                 # the assistant turn is echoed back

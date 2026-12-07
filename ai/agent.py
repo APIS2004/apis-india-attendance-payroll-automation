@@ -33,6 +33,14 @@ MAX_WAIT_S = 25                     # a rate limit asking to wait this long or l
 CONVO_BUDGET = 20_000               # characters; above it older tool results are shortened (Groq "request too large")
 
 
+_FIXED_NAMES = frozenset({"get_headcount", "get_attendance", "get_leave", "get_pay_summary", "get_sync_status",
+                          "get_data_issues", "calculate"})
+_FIXED_LABELS = {"get_headcount": "Count employees", "get_attendance": "Read the day's attendance",
+                 "get_leave": "Count leave and on-duty days", "get_pay_summary": "Read salary totals",
+                 "get_sync_status": "Check data sources", "get_data_issues": "Check data issues",
+                 "calculate": "Calculate"}
+
+
 @dataclass
 class AgentLog:
     reads: list[str] = field(default_factory=list)          # paths read (no query values: they may hold names)
@@ -42,6 +50,8 @@ class AgentLog:
     actions: list[str] = field(default_factory=list)
     usage_in: int = 0
     usage_out: int = 0
+    tools: list[str] = field(default_factory=list)          # fixed tools called (names only)
+    failed_tools: int = 0
 
 
 def _label(path: str) -> str:
@@ -74,6 +84,9 @@ def _size(convo: list[dict]) -> int:
 
 async def _complete(client: httpx.AsyncClient, model: Groq, messages: list[dict], max_tokens: int,
                     allow_tools: bool = True, tools: list | None = None) -> dict:
+    if getattr(model, "name", "groq") == "ollama":      # the local model (Phase 5): its own wire format
+        from ai.providers import ollama
+        return await ollama.complete(client, model, messages, tools or TOOLS, max_tokens, allow_tools)
     body = {"model": model.model, "messages": messages, "tools": tools or TOOLS,
             "tool_choice": "auto" if allow_tools else "none",
             "max_completion_tokens": max_tokens, "temperature": 0.2, "stream": False}
@@ -93,11 +106,15 @@ async def _complete(client: httpx.AsyncClient, model: Groq, messages: list[dict]
 async def run(models: list[Groq], system: str, history: list[Message], reader: PortalReader,
               permissions: frozenset[str], max_tokens: int, log_: AgentLog,
               transport: httpx.AsyncBaseTransport | None = None, timeout: float = 60,
-              query: Callable[[str], str] | None = None) -> AsyncIterator[tuple[str, dict]]:
+              query: Callable[[str], str] | None = None,
+              fixed: Callable[[str, dict], str] | None = None) -> AsyncIterator[tuple[str, dict]]:
     """Yields ("activity", {...}), ("action", {...}), ("meta", {...}), ("delta", {"text"}), ("usage", {...}).
     `query` runs read-only SQL for the user (ai/dataquery.py); without it only read_portal and actions are offered."""
     convo: list[dict] = [{"role": "system", "content": system}] + [{"role": m.role, "content": m.content} for m in history]
     tools = TOOLS + [QUERY_TOOL] if query else TOOLS
+    if fixed is not None:                          # APISIQ fixed tools first: exact figures from tested queries
+        from ai import tools as fixed_tools
+        tools = fixed_tools.TOOL_SPECS + tools
     model_i, step, fallback, waited_step, shrunk_step = 0, 0, None, -1, -1
     async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
         while True:
@@ -135,8 +152,9 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
             if not calls or step >= MAX_STEPS:
                 text = (msg.get("content") or "").strip() or "I could not find an answer in the portal data."
                 m = models[model_i]
-                yield "meta", {"provider": "groq", "label": m.label, "model": m.model, "fallback": fallback,
-                               "data": bool(log_.reads or log_.queries), "reads": len(log_.reads) + log_.queries}
+                yield "meta", {"provider": getattr(m, "name", "groq"), "label": m.label, "model": m.model, "fallback": fallback,
+                               "data": bool(log_.reads or log_.queries or log_.tools),
+                               "reads": len(log_.reads) + log_.queries + len(log_.tools)}
                 for i in range(0, len(text), PIECE):
                     yield "delta", {"text": text[i:i + PIECE]}
                 yield "usage", {"input_tokens": log_.usage_in, "output_tokens": log_.usage_out}
@@ -174,6 +192,17 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                         log_.failed_queries += 1
                         result = f"ERROR: {exc}"
                         yield "activity", {"id": cid, "kind": "query", "label": label, "status": "failed"}
+                elif fixed is not None and name in _FIXED_NAMES:
+                    label = _FIXED_LABELS.get(name, name)
+                    yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "running"}
+                    try:
+                        result = await asyncio.to_thread(fixed, name, args)
+                        log_.tools.append(name)
+                        yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "done"}
+                    except Exception as exc:          # ToolError, or a database error: the model is told, not the user
+                        log_.failed_tools += 1
+                        result = f"ERROR: {exc}"
+                        yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "failed"}
                 elif name == "propose_action":
                     try:
                         card = action_card(str(args.get("action") or ""), args, permissions)

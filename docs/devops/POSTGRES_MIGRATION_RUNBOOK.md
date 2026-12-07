@@ -20,23 +20,39 @@ user's go-ahead. Work outside 09:00 to 11:00 IST.
 | APISIQ read-only data query on PostgreSQL | `ai/dataquery.py` (`run_postgres`) | `test_assistant_query_on_postgresql_...` |
 | The whole test suite on PostgreSQL | CI job `postgres` | every PR |
 
+Phases 2 to 5 (one PR, December 2026) add, on both databases:
+
+| Piece | Where | Tested by |
+|---|---|---|
+| Source registry, distinct-version landing of every sync and upload, batch log, duplicate files | `ingestion/registry.py`, `ingestion/landing.py`, migration `0031` | `tests/integration/test_platform.py` |
+| Data-quality issues with a life cycle (`main.py dq-check`, `/api/v1/data-issues`) | `ingestion/dq.py`, `api/routers/platform.py` | same |
+| Row history with the actor, data versions, versioned cache, outbox | `dataplatform/` | same |
+| Full punch timestamps (night shifts), employee `row_version` | migration `0032`, `core/timeutils.py` | same, `test_timeutils` |
+| PostgreSQL: full-text index on policy passages; `apis_readonly` column grants and row-level security on payroll and access tables | migration `0033`; `ai/dataquery.py` switches to the role | PostgreSQL CI job |
+| `/api/v2` (keyset lists, ETag / If-Match, row history, cached Command Centre), `Server-Timing` and `ops.latency_daily` | `api/routers/v2.py`, `dataplatform/latency.py` | `test_platform.py` |
+| APISIQ: fixed tools, policy search, answer cache, feedback, evaluation, shadow, gate, switch, Ollama provider | `ai/` | `test_platform.py`, `test_ai_*` |
+
 Measured on a snapshot of production (read-only, 2026-12-07): 899,661 rows in 49 tables; profile 0 errors after
 `0030`, 1 warning (107 lower-case codes in `employee_day`, copied as they are); SQLite-to-SQLite copy and verify in
 133 seconds with every table identical.
 
-## 1. Install (needs approval: decision D1)
+## 1. Install (done 2026-12-07, approved by the user)
 
-1. Install PostgreSQL as a Windows service from the official installer; choose the version on the day from the
-   official release page and write it here. Data directory on D:. Listen on `localhost` only; `pg_hba.conf`:
-   `scram-sha-256`, local connections only.
-2. pgvector for that version (pgvector's own Windows instructions). Not needed until Phase 4, but installed with the
-   server so nothing is rebuilt later.
-3. Create the database and a login for the app (Phase 3 splits it into the roles of blueprint 9.1):
-   `CREATE ROLE apis_app LOGIN PASSWORD '<from .env>'; CREATE DATABASE apis OWNER apis_app;`
-4. Add to the server `.env` (never to the repo): `DB_HOST=localhost`, `DB_PORT=5432`, `DB_NAME=apis`, `DB_USER=apis_app`,
-   `DB_PASSWORD=...`, and `PG_BIN_DIR=<PostgreSQL bin folder>` for `pg_dump` / `pg_restore`.
-5. Backups before data: WAL archiving to a separate folder plus the off-site copy (decision D13), nightly base backup;
-   `main.py backup` (pg_dump) keeps working as the logical backup.
+Script: `deploy/scripts/install_postgres.ps1` (run elevated; idempotent; the installers were downloaded to
+`D:\APIS_DB_install`). Log: `D:\APIS_DB_install\install.log`.
+
+| Item | Value |
+|---|---|
+| PostgreSQL | 18.7 (EDB installer `postgresql-18.7-3-windows-x64.exe`, unattended; server and command line tools only) |
+| Service | `postgresql-x64-18`, data `D:\PostgreSQL\18\data`, port 5432, `listen_addresses = 'localhost'`, `scram-sha-256` |
+| WAL archive | `D:\PostgreSQL\18\wal_archive`, `archive_timeout = 300s` (at most 5 minutes of changes outside the archive) |
+| Logging | statements slower than 500 ms, connections, lock waits |
+| Database | `apis`, owner `apis_app` (login); `apis_readonly` (no login) granted to `apis_app` for APISIQ queries |
+| Extensions | `btree_gist` 1.8, `pg_trgm` 1.6 |
+| pgvector | 0.8.7 built with Visual Studio 2022 Build Tools and installed, but **not enabled**: Windows Application Control blocks the locally built `vector.dll`. Search works without it (full text plus cosine in Python, `ai/search.py`). Enabling it needs an Application Control exception or a signed build: an IT security decision, not taken here. |
+| Secrets | `D:\APIS_DB_install\secrets` (access: the installing user, SYSTEM, Administrators): superuser password, `apis_app` password, and `apis_app.env` with the `DB_*` and `PG_BIN_DIR` lines for the server `.env` at cutover |
+
+Still open: the off-site copy of backups and WAL (decision D13).
 
 ## 2. Rehearsal (repeat until clean)
 

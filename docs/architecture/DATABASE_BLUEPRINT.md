@@ -620,6 +620,21 @@ Ingestion, history, APIs, vectors and APISIQ are then built on PostgreSQL.
 | 4. APISIQ foundations | rename to APISIQ, SSE upgrade (12), fixed tools and calculator (10.8), exact / semantic answer cache rules, `ai.*` tables, chunking, embedding worker, hybrid search, regression and held-out sets with the evaluation job | evaluation with a recorded model stub in CI; tool tests; SSE resume and cancel tests; RLS on chunks | an embedding model (D3, D8) |
 | 5. Local model and switch-over | separate project after the hardware: model test (10.3), fine-tuning where needed (10.4), shadow, gate, switch, removal of Groq and Gemini (10.6) | 100% regression set, held-out score, shadow agreement, model speed targets | hardware (D10) |
 
+Status (2026-12-07): Phase 1 merged (PR #74). Phases 2 to 5 are built in one PR, on the user's instruction, with
+these differences from the table above:
+
+- Partitions: not added. Raw records are stored once per distinct version and row history covers master and
+  hand-typed tables only, so the volumes are small; partitioning waits for a measured need.
+- Phase 3: no `LISTEN` / `NOTIFY` and no advisory locks yet (one web process and file locks on one server serve
+  today); no load test against section 13 beyond `Server-Timing` and the daily latency table, which measure it in
+  production.
+- Phase 4: the vector column is a JSON list on every database; with pgvector enabled the search casts it and uses an
+  HNSW index per model. On the server pgvector is built but blocked by Windows Application Control, so search uses
+  PostgreSQL full text plus cosine in Python. SSE: event ids and a heartbeat; resuming an answer after a dropped
+  connection and a server-side stop are not built (closing the stream stops the answer, as before).
+- Phase 5: the Ollama provider, shadow mode, evaluation, gate and switch are built and off by default; Groq and
+  Gemini stay until the gate passes on the upgraded hardware (D10) and an administrator runs `main.py ai-switch`.
+
 The cutover sits between Phase 1 and Phase 2. The long-term domains of section 7 (leave rules, workflow, onboarding, documents, multi-company)
 arrive with each feature after Phase 2.
 

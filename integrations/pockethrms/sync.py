@@ -12,7 +12,8 @@ from typing import Any
 from sqlalchemy import and_, delete, desc, select
 from sqlalchemy.orm import Session
 
-from core.timeutils import now_utc, today_ist
+from core.timeutils import now_utc, punch_timestamps, today_ist
+from ingestion.landing import land_sync
 from database.models.daily import DayUpload, Employee as RoutingEmployee, EmployeeDay
 from database.models.staff import PocketAttendance, PocketChange, PocketEmployee, PocketSyncRun
 from integrations.pockethrms.client import PocketHRMSClient
@@ -164,6 +165,7 @@ def sync_employees(
         run.error_message = str(exc)[:500]
         run.finished_at = now_utc()
         session.flush()
+        land_sync(session, "EMPLOYEES", actor, None, run.id, status="FAILED", detail={"error_kind": exc.kind})
         log.warning("pockethrms employee sync failed", extra={"kind": exc.kind, "actor": actor})
         return SyncOutcome(
             run_id=run.id,
@@ -180,6 +182,7 @@ def sync_employees(
             error_message=run.error_message,
         )
 
+    land_sync(session, "EMPLOYEES", actor, ((r.code, r) for r in batch.records), run.id)
     existing = {e.code: e for e in session.scalars(select(PocketEmployee))}
     ts = now_utc()
     inserted = updated = unchanged = 0
@@ -279,6 +282,7 @@ def _apply_attendance_fields(row: PocketAttendance, rec: AttendanceRecord, match
             row.is_matched = matched
         else:
             setattr(row, field, getattr(rec, field))
+    row.in_at, row.out_at = punch_timestamps(rec.attendance_date, rec.in_time, rec.out_time)
     row.synced_at = ts
 
 
@@ -313,6 +317,7 @@ def sync_attendance(
         run.error_message = str(exc)[:500]
         run.finished_at = now_utc()
         session.flush()
+        land_sync(session, "ATTENDANCE", actor, None, run.id, status="FAILED", detail={"error_kind": run.error_kind})
         log.warning("pockethrms attendance sync failed", extra={"kind": run.error_kind, "actor": actor})
         return SyncOutcome(
             run_id=run.id,
@@ -329,6 +334,8 @@ def sync_attendance(
             error_message=run.error_message,
         )
 
+    land_sync(session, "ATTENDANCE", actor, ((f"{r.employee_code}|{r.attendance_date}", r) for r in batch.records), run.id,
+              detail={"from": from_date, "to": to_date, "filtered": bool(employee_code)})
     known_codes = set(session.scalars(select(PocketEmployee.code)))
     conditions = [
         PocketAttendance.attendance_date >= from_date,

@@ -19,6 +19,7 @@ from database.models.staff import PocketDayStatus, PocketEmployee, PocketHoliday
 from integrations.pockethrms.client import PocketHRMSClient
 from integrations.pockethrms.daystatus import DayStatusRecord
 from integrations.pockethrms.errors import PocketHRMSError
+from ingestion.landing import land_sync
 from integrations.pockethrms.sync import SyncOutcome, _change, _diff
 
 log = logging.getLogger("integrations.pockethrms.daysync")
@@ -44,6 +45,7 @@ def _failed(session: Session, run: PocketSyncRun, exc: Exception) -> SyncOutcome
     run.error_message = str(exc)[:500]
     run.finished_at = now_utc()
     session.flush()
+    land_sync(session, run.sync_type, run.triggered_by, None, run.id, status="FAILED", detail={"error_kind": run.error_kind})
     log.warning("pockethrms %s sync failed", run.sync_type.lower(), extra={"kind": run.error_kind})
     return SyncOutcome(run_id=run.id, sync_type=run.sync_type, status="FAILED", records_fetched=0, records_inserted=0,
                        records_updated=0, records_unchanged=0, duplicates_skipped=0, partial_skipped=0, unmatched_count=0,
@@ -79,6 +81,8 @@ def sync_day_status(session: Session, from_date: date, to_date: date, actor: str
         batch = client.day_status.fetch(from_date, to_date, employee_code=employee_code)
     except (PocketHRMSError, ValueError) as exc:
         return _failed(session, run, exc)
+    land_sync(session, "DAY_STATUS", actor, ((f"{r.employee_code}|{r.attendance_date}", r) for r in batch.records), run.id,
+              detail={"from": from_date, "to": to_date, "filtered": bool(employee_code)})
 
     known = set(session.scalars(select(PocketEmployee.code)))
     cond = [PocketDayStatus.attendance_date >= from_date, PocketDayStatus.attendance_date <= to_date]
@@ -126,6 +130,8 @@ def sync_holidays(session: Session, year: int | None, actor: str, *, client: Poc
     if received and not records:
         return _failed(session, run, PocketHRMSError("Get Holidays API: no row had a holiday date; nothing changed.",
                                                      kind="INVALID_RESPONSE"))
+    land_sync(session, "HOLIDAYS", actor, ((f"{r.location}|{r.holiday_date}", r) for r in records), run.id,
+              detail={"year": year})
     existing = {(h.location, h.holiday_date): h for h in session.scalars(select(PocketHoliday).where(PocketHoliday.year == year))}
     ts, today = now_utc(), today_ist()
     inserted = updated = unchanged = 0

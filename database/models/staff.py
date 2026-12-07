@@ -83,6 +83,10 @@ class PocketAttendance(Base):
     normal_working_hours: Mapped[str | None] = mapped_column(String(16))
     normal_working_hours_woho: Mapped[str | None] = mapped_column(String(16))
     punch_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    # full timestamps (UTC) from attendance_date + the IST clock times; an out time before the in time is the next day
+    # (night shift). in_time / out_time stay as received. Migration 0032.
+    in_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    out_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     is_matched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=now_utc)
 

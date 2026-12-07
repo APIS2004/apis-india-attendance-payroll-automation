@@ -23,7 +23,8 @@ from core.exceptions import DatabaseConfigurationError
 log = logging.getLogger(__name__)
 
 # Domain schemas of the blueprint (section 6). Tables live here on PostgreSQL (migration 0029 moved them).
-DOMAIN_SCHEMAS: tuple[str, ...] = ("ref", "hr", "attendance", "payroll", "sales", "comms", "audit", "security", "ops")
+DOMAIN_SCHEMAS: tuple[str, ...] = ("ref", "hr", "attendance", "payroll", "sales", "comms", "audit", "security", "ops",
+                                   "ingest", "ai")
 # Schemas the first migrations (0001-0028) created tables in; on PostgreSQL 0029 moves the tables out of them.
 LEGACY_SCHEMAS: tuple[str, ...] = ("staging", "reporting", "daily")
 # Every schema name a model or migration may use: all flattened on SQLite; all exist on PostgreSQL.
@@ -85,6 +86,8 @@ def create_db_engine(settings: Settings, env: Mapping[str, str] | None = None) -
             # Sessions run in UTC so naive and aware values mean the same instant as on SQLite (storage is UTC).
             connect_args={"options": "-c timezone=UTC"},
         )
+    from dataplatform.hooks import install as install_write_hooks
+    install_write_hooks()             # row history + data versions for every Session (dataplatform/hooks.py)
     # Never log the URL with credentials.
     log.info("database engine created", extra={"db_profile": profile.name, "backend": profile.backend})
     return engine
