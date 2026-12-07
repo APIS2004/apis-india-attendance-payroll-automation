@@ -54,9 +54,10 @@ jobs:                               # unattended jobs (Windows Task Scheduler) -
   permission_required: false        # 09:30 job: true = do not send until the Permission Report is in the inbox
   lock_stale_minutes: 120           # a job lock older than this is considered abandoned
   backup_keep_days: 30
-  keep_months: 4                    # months of attendance kept: the current month and the 3 before (older: archived, then removed)
+  keep_months: 4                    # Module 1 month-end cleanup guard (main.py cleanup): months that are never cleaned
+  attendance_keep_days: 90          # attendance kept: the last 90 days; every night the day past the window is archived, then removed
   attendance_keep_from: 2026-12-01  # no attendance before this day is kept (Module 1, Pocket HRMS, Field Sales)
-  attendance_retention_auto: false  # true (or env ATTENDANCE_RETENTION_AUTO=true): the 23:30 backup task then archives and removes
+  attendance_retention_auto: true   # the 23:30 backup task runs it after each backup (env ATTENDANCE_RETENTION_AUTO=false stops it)
   alert_emails: []                  # job failure alerts; empty = the HR mailbox (Settings -> Email)
   pocket_sync_minutes: 10           # the web app syncs Pocket HRMS itself every 10 min (0 = off; env POCKET_SYNC_MINUTES)
 

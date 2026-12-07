@@ -924,18 +924,18 @@ def cmd_attendance_retention(args: argparse.Namespace) -> int:
     except jobs.JobLocked as exc:
         print(exc)
         return 4
-    print(f"Attendance kept from {r['keep_from']} ({settings.jobs.keep_months} months)." + (
+    print(f"Attendance kept from {r['keep_from']} (last {settings.jobs.attendance_keep_days} days)." + (
         " Preview only: run again with --confirm to archive / remove." if r["status"] == "PREVIEW" else ""))
-    for m in r["months"]:
+    for m in r["days"]:
         extra = m.get("why") or m.get("archive") or m.get("error") or ""
-        print(f"  {m['month']}: {m['action']} | rows {m.get('rows', 0):,} | {extra}")
-    if not r["months"]:
+        print(f"  {m['day']}: {m['action']} | rows {m.get('rows', 0):,} | {extra}")
+    if not r["days"]:
         print("  nothing older is stored")
     if r["status"] == "PREVIEW":
         print(f"  raw source versions older than that: {r['raw_rows']:,}")
     else:
         print(f"  raw source versions removed: {r['raw_deleted']:,}")
-    return 1 if any(m["action"] == "ARCHIVE_FAILED" for m in r["months"]) else 0
+    return 1 if any(m["action"] == "ARCHIVE_FAILED" for m in r["days"]) else 0
 
 
 def cmd_ingest_prune(_: argparse.Namespace) -> int:
@@ -1075,7 +1075,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check", help="validate configuration, storage and database").set_defaults(func=cmd_check)
     sub.add_parser("init-db", help="apply migrations and sync roles/permissions").set_defaults(func=cmd_init_db)
     sub.add_parser("dq-check", help="data-quality checks: open, touch and auto-close issues").set_defaults(func=cmd_dq_check)
-    ar = sub.add_parser("attendance-retention", help="keep only the attendance window: archive, then remove older months")
+    ar = sub.add_parser("attendance-retention", help="keep only the attendance window (last N days): archive, then remove older days")
     ar.add_argument("--confirm", action="store_true", help="archive / remove (default: preview)")
     ar.add_argument("--auto", action="store_true", help="for the 23:30 task: acts only when attendance_retention_auto is on")
     ar.set_defaults(func=cmd_attendance_retention)
