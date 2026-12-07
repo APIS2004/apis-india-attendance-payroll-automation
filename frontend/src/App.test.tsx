@@ -219,7 +219,9 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
     arrivals: [{ label: "Before 08:00", count: 0, late: false }, { label: "09:00", count: 4, late: false }, { label: "10:30", count: 1, late: false },
                { label: "11:00", count: 1, late: true }, { label: "After 12:00", count: 0, late: true }],
     groups: [{ name: "Rudrapur", expected: 6, arrived: 3, in_office: 3, on_duty: 0, leave: 1, not_in: 2, late: 1, present_pct: 50 },
-             { name: "HO Delhi", expected: 4, arrived: 3, in_office: 2, on_duty: 1, leave: 0, not_in: 0, late: 1, present_pct: 100 }] };
+             { name: "HO Delhi", expected: 4, arrived: 3, in_office: 2, on_duty: 1, leave: 0, not_in: 0, late: 1, present_pct: 100 }],
+    by_category: [{ name: "Head Office", expected: 4, arrived: 3, in_office: 2, on_duty: 1, leave: 0, not_in: 0, late: 1, present_pct: 100 },
+                  { name: "Plant", expected: 6, arrived: 3, in_office: 3, on_duty: 0, leave: 1, not_in: 2, late: 1, present_pct: 50 }] };
   const EVENTS = { source: "Pocket HRMS Employee Master", today: "2026-12-03", window_days: 30, synced: now,
     joiners: [{ code: "E9", name: "Neha Joiner", department: "IT", designation: "Analyst", location: "HO Delhi", category: "Head Office", date: "2026-11-20" }],
     leavers: [], notice: [], anniversaries: [], from: "2026-11-04", categories: ["Head Office", "Plant", "Sales"],
@@ -256,6 +258,16 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
     return json(404, { detail: "nope" });
   }));
   renderApp("/command-centre");
+  // the hero: one column per category, HO and Plant from Pocket HRMS live, Sales from Bizom
+  const hero = await screen.findByRole("region", { name: "Today" });
+  expect(await within(hero).findByRole("button", { name: /^Head Office: 100% attendance, 4 people \(Pocket HRMS, live today\)/ })).toBeInTheDocument();
+  expect(within(hero).getByRole("button", { name: /^Plant: 50% attendance, 6 people/ })).toBeInTheDocument();
+  expect(within(hero).getByRole("button", { name: /^Sales: .*\(Bizom, / })).toBeInTheDocument();
+  expect(within(hero).queryByRole("button", { name: /^Rudrapur/ })).not.toBeInTheDocument();
+  await userEvent.click(within(hero).getByRole("button", { name: /^Plant:/ }));
+  expect(await screen.findByRole("dialog", { name: "Plant (live)" })).toBeInTheDocument();
+  expect(seen.some((u) => u.includes("/v1/command-centre/live/people?group=category&name=Plant"))).toBe(true);
+  await userEvent.keyboard("{Escape}");
   const ho = await screen.findByRole("region", { name: "Head Office and Plant" });     // Live first: today has punches
   expect(await within(ho).findByRole("button", { name: /^Not punched in/ })).toBeInTheDocument();
   expect(within(ho).getByRole("button", { name: "Live" })).toHaveAttribute("aria-pressed", "true");

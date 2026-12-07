@@ -260,3 +260,8 @@
   color: var(--muted); font-size: .7rem; font-weight: 600; }
 .panel-head h2 + .cc-chip { margin-left: .25rem; }
 .panel-head > div > h2 { display: inline; }
+/* hero: labelled category columns in the flat fallback */
+.hive-flat button.has-label { width: 92px; height: 82px; display: grid; place-content: center; gap: 2px; font-weight: 700; }
+.hive-flat-label { font-size: .78rem; font-weight: 600; }
+.hive-flat li:has(.has-label):nth-child(even) { margin-top: 0; }
+.hive-tip span { display: block; }

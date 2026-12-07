@@ -1,11 +1,12 @@
-/** The 3D hive on the Command Centre: one hexagonal cell per group (location, HOD...), its height and colour set by that
- * group's attendance. Three.js lives only in this lazily loaded chunk. Click a cell to open its people. */
+/** The 3D hive on the Command Centre: one hexagonal column per group (the hero: one per employee category, HO / Plant /
+ * Sales), its height and colour set by that group's attendance; a few labelled columns stand on a ring with their name
+ * and percentage above them. Three.js lives only in this lazily loaded chunk. Click a cell to open its people. */
 import { useEffect, useRef, useState } from "react";
 import {
-  AmbientLight, CylinderGeometry, DirectionalLight, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Raycaster, Scene,
-  Vector2, WebGLRenderer, type Material,
+  AmbientLight, CanvasTexture, CylinderGeometry, DirectionalLight, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Raycaster, Scene,
+  Sprite, SpriteMaterial, SRGBColorSpace, Vector2, WebGLRenderer, type Material,
 } from "three";
-import { cellColor, type HiveCell } from "./hive";
+import { cellColor, cellTitle, type HiveCell } from "./hive";
 
 const R = 1;                                   // hexagon radius
 const GAP = 0.12;
@@ -25,6 +26,36 @@ function spiral(n: number): [number, number][] {
     }
   }
   return out.slice(0, n);
+}
+
+/** A few labelled columns (the categories) stand evenly on a ring, so each one passes the front as the hive turns. */
+function ring(n: number): [number, number][] {
+  const rad = n <= 1 ? 0 : R * 2.3;
+  return Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+    return [Math.cos(a) * rad, Math.sin(a) * rad];
+  });
+}
+
+/** Name and percentage drawn on a canvas, shown as a sprite that always faces the camera. */
+function labelSprite(c: HiveCell): Sprite {
+  const cv = document.createElement("canvas");
+  cv.width = 256; cv.height = 128;
+  const g = cv.getContext("2d");
+  if (g) {
+    g.textAlign = "center";
+    g.fillStyle = "#ffffff";
+    g.font = "600 44px system-ui, sans-serif";
+    g.fillText(c.label ?? c.name, 128, 50);
+    g.fillStyle = "#f5c542";
+    g.font = "700 40px system-ui, sans-serif";
+    g.fillText(c.value === null ? "–" : `${Math.round(c.value)}%`, 128, 104);
+  }
+  const tex = new CanvasTexture(cv);
+  tex.colorSpace = SRGBColorSpace;
+  const sp = new Sprite(new SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sp.scale.set(1.7, 0.85, 1);
+  return sp;
 }
 
 export default function HiveScene({ cells, onPick, label }: { cells: HiveCell[]; onPick: (name: string) => void; label: string }) {
@@ -48,21 +79,31 @@ export default function HiveScene({ cells, onPick, label }: { cells: HiveCell[];
 
     const hive = new Group();
     const geo = new CylinderGeometry(R - GAP, R - GAP, 1, 6);
-    const coords = spiral(cells.length);
+    const labelled = cells.length <= 6 && cells.every((c) => c.label);
+    const coords: [number, number][] = labelled ? ring(cells.length)
+      : spiral(cells.length).map(([q, r]) => [R * 1.5 * q, R * Math.sqrt(3) * (r + q / 2)]);
+    const sprites: Sprite[] = [];
     const meshes: Mesh[] = cells.map((c, i) => {
-      const [q, r] = coords[i];
+      const [x, z] = coords[i];
       const h = 0.25 + (MAX_H * Math.max(0, Math.min(100, c.value ?? 0))) / 100;
       const m = new Mesh(geo, new MeshStandardMaterial({ color: cellColor(c.value), roughness: 0.55, metalness: 0.15 }));
-      m.scale.y = h;
-      m.position.set(R * 1.5 * q, h / 2, R * Math.sqrt(3) * (r + q / 2));
+      m.scale.set(labelled ? 0.8 : 1, h, labelled ? 0.8 : 1);
+      m.position.set(x, h / 2, z);
       m.userData = { cell: c, h };
       hive.add(m);
+      if (labelled) {
+        const sp = labelSprite(c);
+        sp.position.set(x, h + 0.65, z);
+        sp.userData = { h };
+        hive.add(sp);
+        sprites.push(sp);
+      }
       return m;
     });
     scene.add(hive);
     // frame the whole hive: its radius on the ground plus the tallest cell, seen from above at an angle
     const reach = Math.max(...meshes.map((m) => Math.hypot(m.position.x, m.position.z)), 0) + R;
-    const dist = Math.max(5.2, (reach + MAX_H) * 1.85);
+    const dist = Math.max(5.2, (reach + MAX_H) * (labelled ? 2.05 : 1.85));
     camera.position.set(0, dist * 0.62, dist * 0.8);
     camera.lookAt(0, MAX_H * 0.3, 0);
 
@@ -113,6 +154,7 @@ export default function HiveScene({ cells, onPick, label }: { cells: HiveCell[];
         m.scale.y = h;
         m.position.y = h / 2;
       }
+      for (const sp of sprites) sp.position.y = (sp.userData.h as number) * ease + 0.65;
       hive.rotation.y = (now - start) / 14000;
       renderer.render(scene, camera);
       frame = requestAnimationFrame(tick);
@@ -127,17 +169,19 @@ export default function HiveScene({ cells, onPick, label }: { cells: HiveCell[];
       renderer.domElement.removeEventListener("click", click);
       geo.dispose();
       for (const m of meshes) (m.material as Material).dispose();
+      for (const sp of sprites) { sp.material.map?.dispose(); sp.material.dispose(); }
       renderer.dispose();
       renderer.domElement.remove();
     };
   }, [cells]);
 
   return (
-    <div className="hive-3d" ref={host} role="img" aria-label={label}>
+    <div className="hive-3d" ref={host} role="img" aria-label={`${label}. ${cells.map(cellTitle).join("; ")}`}>
       {tip && (
         <div className="hive-tip" style={{ left: tip.x, top: tip.y }}>
           <strong>{tip.cell.name}</strong>
           <span>{tip.cell.value === null ? "no attendance counted" : `${tip.cell.value}% attendance`} · {tip.cell.employees} people</span>
+          {tip.cell.note && <span>{tip.cell.note}</span>}
         </div>
       )}
     </div>

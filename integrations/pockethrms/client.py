@@ -99,7 +99,11 @@ class EmployeeMasterAPI:
 
     def fetch_all(self, fields: tuple[str, ...] = DEFAULT_EMPLOYEE_FIELDS, *, modified_since: date | None = None) -> EmployeeBatch:
         """The whole master, or (modified_since) only employees Pocket HRMS says changed on or after that day. The scheduled
-        sync always reads the whole master: it is one call and it is how people no longer returned are noticed."""
+        sync always reads the whole master: it is one call and it is how people no longer returned are noticed.
+
+        Verified 07-Dec-2026: without Take / OffSet this endpoint returns every record in one answer (2,503, all statuses),
+        and the EmpStatus header does not filter it (EmpStatus: Live still returns all eight statuses). Who is currently
+        employed is therefore decided here, from each record's EmpStatus == "Live" (validator), never from the request."""
         headers = {"EmployeeFields": ",".join(fields)}
         if modified_since is not None:
             headers["ModifiedDate"] = modified_since_header(modified_since)
@@ -111,7 +115,11 @@ class EmployeeMasterAPI:
 
     def fetch_fields_sp(self, fields: tuple[str, ...], *, page_size: int = SP_PAGE_SIZE, max_pages: int = 50) -> list[dict]:
         """Get Employee Data (GetEmployeeMasterSP): the named fields for everyone, page by page (Take / OffSet) until a page
-        is shorter than Take. Used for fields the main master call does not carry (e.g. the reporting manager)."""
+        is shorter than Take. Used for fields the main master call does not carry (e.g. the reporting manager).
+
+        OffSet is a 0-based count of rows to skip on this tenant, verified against live responses on 07-Dec-2026 (see
+        docs/audits/POCKET_HRMS_API_DISCOVERY_REPORT.md): OffSet 0 and 1 share 199 of 200 rows, and paging 1, 201, 401 ...
+        as the support note suggests leaves out exactly the first employee. So pages start at 0: 0, 500, 1000 ..."""
         out: list[dict] = []
         for page in range(max_pages):
             headers = {"EmployeeFields": ",".join(fields), "Take": str(page_size), "OffSet": str(page * page_size), "EmpStatus": "ALL"}

@@ -1,7 +1,11 @@
 /** Hive helpers shared by the 3D scene and its flat fallback (reduced motion, no WebGL, tests). */
 import { lazy, Suspense, useMemo, useState } from "react";
 
-export interface HiveCell { name: string; value: number | null; employees: number }
+/** One column of the hero. `label` is the short name drawn on it; `note` says where and when the number comes from. */
+export interface HiveCell { name: string; value: number | null; employees: number; label?: string; note?: string }
+
+export const cellTitle = (c: HiveCell) =>
+  `${c.name}: ${c.value === null ? "not counted" : `${c.value}% attendance`}, ${c.employees} people${c.note ? ` (${c.note})` : ""}`;
 
 /** Status colours of the portal: green from 90%, amber from 75%, red below; grey when nothing was counted. */
 export function cellColor(v: number | null): number {
@@ -32,10 +36,11 @@ export function HiveFlat({ cells, onPick }: { cells: HiveCell[]; onPick: (name: 
     <ul className="hive-flat">
       {cells.map((c) => (
         <li key={c.name}>
-          <button type="button" onClick={() => onPick(c.name)} style={{ background: css(c.value) }}
-            title={`${c.name}: ${c.value === null ? "not counted" : `${c.value}%`}, ${c.employees} people`}>
-            <span className="sr-only">{c.name}: {c.value === null ? "not counted" : `${c.value}% attendance`}, {c.employees} people</span>
-            <span aria-hidden="true">{c.value === null ? "–" : Math.round(c.value)}</span>
+          <button type="button" onClick={() => onPick(c.name)} style={{ background: css(c.value) }} className={c.label ? "has-label" : undefined}
+            title={cellTitle(c)}>
+            <span className="sr-only">{cellTitle(c)}</span>
+            {c.label && <span className="hive-flat-label" aria-hidden="true">{c.label}</span>}
+            <span aria-hidden="true">{c.value === null ? "–" : `${Math.round(c.value)}${c.label ? "%" : ""}`}</span>
           </button>
         </li>
       ))}

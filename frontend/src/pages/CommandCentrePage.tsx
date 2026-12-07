@@ -192,24 +192,27 @@ export function CommandCentrePage() {
 
   const a = data?.attendance ?? null;
   const sl = data?.sales.latest ?? null;
-  // the hive shows live attendance from Pocket HRMS by location when today has data; else the last processed day
-  const liveHive = !!band && band.is_today && band.groups.filter((g) => g.name !== "Not set").length > 1;
-  const cells: HiveCell[] = useMemo(() => {
-    if (liveHive && band) return band.groups.filter((g) => g.name !== "Not set").map((g) => ({ name: g.name, value: g.present_pct, employees: g.expected }));
-    if (!a) return [];
-    const loc = (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS");
-    return loc.length > 1
-      ? loc.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }))
-      : a.by_hod.map((r) => ({ name: r.name, value: r.attendance_pct, employees: r.employees }));
-  }, [a, band, liveHive]);
+  // the hero shows one column per employee category: Head Office and Plant from Pocket HRMS (live today, else its last day;
+  // the Sales people who sit at the Head Office count there), Sales from the last processed Bizom day
   const bandToday = !!band && band.is_today;
+  const cells: HiveCell[] = useMemo(() => {
+    const cat = (n: string) => band?.by_category?.find((g) => g.name === n);
+    const pocketWhen = band?.date ? (bandToday ? "live today" : fmtDate(band.date)) : "";
+    const out: HiveCell[] = [];
+    for (const [name, label] of [["Head Office", "HO"], ["Plant", "Plant"]] as const) {
+      const g = cat(name);
+      if (g) out.push({ name, label, value: g.present_pct, employees: g.expected, note: `Pocket HRMS, ${pocketWhen}` });
+    }
+    out.push(sl ? { name: "Sales", label: "Sales", value: sl.attendance_pct, employees: sl.people, note: `Bizom, ${fmtDate(sl.date)}` }
+      : { name: "Sales", label: "Sales", value: null, employees: data?.sales.sales_workforce_pocket ?? 0, note: "Bizom, no day processed yet" });
+    return out;
+  }, [band, bandToday, sl, data]);
   // Live first when Pocket HRMS has punches for today; otherwise the last processed Module 1 day
   const hoMode: Mode = hoChoice ?? (bandToday ? "live" : "day");
-  const hiveByLocation = liveHive || (!!a && (a.by_location ?? []).filter((r) => r.name !== "Not in Pocket HRMS").length > 1);
-  const pickCell = (n: string) => liveHive
-    ? open(`Location: ${n} (live)`, withQuery("/v1/command-centre/live/people", { group: "location", name: n }))
-    : open(`${hiveByLocation ? "Location" : "HOD"}: ${n}`, withQuery("/v1/command-centre/attendance",
-        { date: a?.date, ...(hiveByLocation ? { location: n } : { hod: n }) }));
+  const pickCell = (n: string) => n === "Sales"
+    ? document.getElementById("fs-h")?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" })
+    : open(`${n} (${bandToday ? "live" : band?.date ? fmtDate(band.date) : ""})`,
+        withQuery("/v1/command-centre/live/people", { group: "category", name: n, ...(bandToday || !band?.date ? {} : { date: band.date }) }));
 
   if (!data) {
     return (
@@ -282,13 +285,13 @@ export function CommandCentrePage() {
           </div>
         </div>
         <div className="cc-hive">
-          <Hive cells={cells} label={`Attendance by ${hiveByLocation ? "location" : "HOD"}, ${liveHive ? "live today" : a ? fmtDate(a.date) : ""}: taller and greener is better`}
+          <Hive cells={cells} label={`Attendance by category: Head Office and Plant from Pocket HRMS${bandToday ? " live today" : ""}, Sales from Bizom; taller and greener is better`}
             onPick={pickCell} />
           <div className="cc-hive-key">
             <ul aria-label="Colour key">
               <li><i className="k-ok" />90% and above</li><li><i className="k-warn" />75 to 90%</li><li><i className="k-fail" />below 75%</li>
             </ul>
-            <p>{hiveByLocation ? "Each cell is a location" : "Each cell is an HOD"}{liveHive ? ", live from Pocket HRMS" : a ? `, ${fmtDate(a.date)}` : ""}; taller is better. Click one to see its people.</p>
+            <p>One column per category: HO and Plant from Pocket HRMS{bandToday ? " (live)" : band?.date ? ` (${fmtDate(band.date)})` : ""}, Sales from Bizom{sl ? ` (${fmtDate(sl.date)})` : ""}. Taller is better. Click one to see its people.</p>
           </div>
         </div>
       </section>

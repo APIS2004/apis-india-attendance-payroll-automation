@@ -86,10 +86,19 @@ def _key(e: PocketEmployee, d: PocketDayStatus | None, group: str) -> str:
     return NOT_SET if v in ("", "0") else v
 
 
+# Location spellings in Pocket HRMS that are verified to be one place but differ by more than case, spaces or punctuation.
+# Keys and values are canon() forms. Only the grouping changes: the stored source value is never rewritten, and the
+# Action inbox keeps listing the variant so HR can correct it in Pocket HRMS. Add a pair only once HR confirms it.
+LOCATION_ALIASES: dict[str, str] = {
+    "SAHAANPUR": "SAHARANPUR",       # Live master, Dec 2026: 4 people as SAHAANPUR, 5 as SAHARANPUR (same plant town)
+}
+
+
 def canon(name: str | None) -> str:
     """Pocket HRMS spells some names more than one way (TAMILNADU / Tamil Nadu, Arun Mishra / ARUN MISHRA): compared
-    without case, spaces or punctuation they are one group."""
-    return re.sub(r"[^A-Z0-9]", "", (name or "").upper())
+    without case, spaces or punctuation they are one group. Known location misspellings map to their correct form."""
+    c = re.sub(r"[^A-Z0-9]", "", (name or "").upper())
+    return LOCATION_ALIASES.get(c, c)
 
 
 def fold_counter(c: Counter) -> Counter:
@@ -215,19 +224,22 @@ def live_today(s: Session, today: date, flexi_until: str, categories: "Scope | t
                             "employees": _last_sync(s, "EMPLOYEES")},
                  "available_categories": sorted({c for (c,) in s.execute(select(PocketEmployee.category).distinct()) if c})}
     if day is None:
-        return {**out, "expected": 0, "counts": {k: 0 for k in STATES}, "late": 0, "arrivals": [], "groups": [], "labels": labels_for(day, today)}
+        return {**out, "expected": 0, "counts": {k: 0 for k in STATES}, "late": 0, "arrivals": [], "groups": [], "by_category": [], "labels": labels_for(day, today)}
     late_limit = _minutes(flexi_until) or 11 * 60
     counts: Counter = Counter()
     arrivals: Counter = Counter()
     late = 0
     first_in: list[int] = []
     groups: dict[str, Counter] = defaultdict(Counter)
+    by_cat: dict[str, Counter] = defaultdict(Counter)
     for e, a, d in _people(s, day, scope):
         st = _state(a, d)
         counts[st] += 1
         g = groups[_key(e, d, group)]
-        g["expected"] += 1
-        g[st] += 1
+        c = by_cat[_key(e, d, "category")]
+        for x in (g, c):
+            x["expected"] += 1
+            x[st] += 1
         m = _minutes(a.in_time) if a is not None else None
         if m is not None:
             first_in.append(m)
@@ -237,16 +249,11 @@ def live_today(s: Session, today: date, flexi_until: str, categories: "Scope | t
             if m > late_limit:
                 late += 1
                 g["late"] += 1
+                c["late"] += 1
     expected = sum(counts.values())
     working = expected - counts["off"]
     arrived = counts["in_office"] + counts["left"]
-    rows = []
-    for name, g in merge_spellings(groups).items():
-        w = g["expected"] - g["off"]
-        present = g["in_office"] + g["left"] + g["on_duty"]
-        rows.append({"name": name, "expected": g["expected"], "arrived": g["in_office"] + g["left"], "in_office": g["in_office"],
-                     "on_duty": g["on_duty"], "leave": g["leave"], "not_in": g["not_in"], "late": g["late"],
-                     "present_pct": round(100 * present / w, 1) if w else None})
+    rows = _group_rows(groups)
     rows.sort(key=lambda r: (r["present_pct"] is None, r["present_pct"] if r["present_pct"] is not None else 0, r["name"]))
     first_in.sort()
     return {**out, "expected": expected, "counts": {k: counts.get(k, 0) for k in STATES}, "labels": labels_for(day, today),
@@ -255,7 +262,20 @@ def live_today(s: Session, today: date, flexi_until: str, categories: "Scope | t
             "median_in": f"{first_in[len(first_in) // 2] // 60:02d}:{first_in[len(first_in) // 2] % 60:02d}" if first_in else None,
             "arrivals": [{"label": label, "from": f"{lo // 60:02d}:{lo % 60:02d}", "count": arrivals.get(label, 0), "late": lo >= late_limit}
                          for label, lo, _ in ARRIVAL_BUCKETS],
-            "groups": rows}
+            "groups": rows,
+            # always by employee category (Head Office, Plant ...), whatever `group` is: the hero shows one column per category
+            "by_category": sorted(_group_rows(by_cat), key=lambda r: r["name"])}
+
+
+def _group_rows(groups: dict[str, Counter]) -> list[dict]:
+    rows = []
+    for name, g in merge_spellings(groups).items():
+        w = g["expected"] - g["off"]
+        present = g["in_office"] + g["left"] + g["on_duty"]
+        rows.append({"name": name, "expected": g["expected"], "arrived": g["in_office"] + g["left"], "in_office": g["in_office"],
+                     "on_duty": g["on_duty"], "leave": g["leave"], "not_in": g["not_in"], "late": g["late"],
+                     "present_pct": round(100 * present / w, 1) if w else None})
+    return rows
 
 
 def live_people(s: Session, today: date, flexi_until: str, state: str = "", categories: "Scope | tuple[str, ...] | None" = DEFAULT_CATEGORIES,
