@@ -54,6 +54,18 @@ function MapTable({ values, map, kinds, application, editable, onChange }: {
   );
 }
 
+interface Refetch { status: "SUCCESS" | "FAILED" | "BUSY" | "NOT_CONFIGURED"; from: string; records?: number; error?: string | null }
+
+export function refetchNote(r: Refetch | null | undefined): string {
+  if (!r) return "";
+  return {
+    SUCCESS: `Re-fetched ${r.from} from Pocket HRMS (${r.records ?? 0} records).`,
+    FAILED: `Re-fetching ${r.from} from Pocket HRMS failed${r.error ? `: ${r.error}` : ""}.`,
+    BUSY: "Another Pocket HRMS sync is running; the day was not re-fetched. Try again in a minute.",
+    NOT_CONFIGURED: "The Pocket HRMS token is not configured; the day was not re-fetched.",
+  }[r.status];
+}
+
 export function ApiModePage() {
   const state = useApi<ApiModeState>("/v1/api-mode");
   const { hasPermission } = useAuth();
@@ -75,8 +87,12 @@ export function ApiModePage() {
     if (ok) state.reload();
   }
   async function build() {
-    await run(() => api.post<{ employees: number; emails: number; note: string | null }>("/v1/api-mode/build", { day }),
-      (r) => `Day built from Pocket HRMS: ${r.employees} employees. ${r.note ?? ""}`);
+    await run(() => api.post<{ employees: number; emails: number; note: string | null; refetch: Refetch | null }>("/v1/api-mode/build", { day }),
+      (r) => `Day built from Pocket HRMS: ${r.employees} employees. ${r.note ?? ""} ${refetchNote(r.refetch)}`.trim());
+  }
+  async function refetchDay() {
+    const ok = await run(() => api.post<Refetch>("/v1/api-mode/refetch", { day }), (r) => refetchNote(r));
+    if (ok) { setCmpDay(day); cmp.reload(); }
   }
   const setMap = (which: "status_map" | "apply_map") => (value: string, t: Target | null) => {
     if (!draft) return;
@@ -133,6 +149,10 @@ export function ApiModePage() {
             <Toolbar>
               <Field label="Day"><input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
               <button type="button" className="btn btn-ghost btn-small" onClick={() => setCmpDay(day)}>Compare</button>
+              {canBuild && (
+                <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => void refetchDay()}
+                  title="The automatic sync only takes yesterday and today; an older day may hold an unfinished copy">Re-fetch this day from Pocket HRMS</button>
+              )}
               {d.mode === "on" && canBuild && (
                 <button type="button" className="btn btn-primary btn-small" disabled={busy} onClick={() => void build()}>Build this day from Pocket HRMS</button>
               )}

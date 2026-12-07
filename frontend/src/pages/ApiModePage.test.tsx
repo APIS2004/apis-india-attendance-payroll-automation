@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, vi } from "vitest";
 import { AuthProvider } from "../auth/AuthContext";
-import { ApiModePage } from "./ApiModePage";
+import { ApiModePage, refetchNote } from "./ApiModePage";
 import { PayrollCheckPage } from "./PocketReportsPages";
 
 const ME = { user_id: 1, username: "admin", display_name: "Admin", roles: ["ADMIN"], departments: [], navigation: [],
@@ -56,4 +56,11 @@ test("payroll check shows what to check and says nothing is calculated", async (
   await waitFor(() => expect(screen.getAllByText(/gross same as the previous salary snapshot/).length).toBeGreaterThan(0));
   expect(screen.getByText(/no pay is calculated/)).toBeInTheDocument();
   expect(screen.getByText(/present 24, absent 2/)).toBeInTheDocument();
+});
+
+test("re-fetch messages say what happened to the day", () => {
+  expect(refetchNote({ status: "SUCCESS", from: "2026-12-05", records: 9 })).toBe("Re-fetched 2026-12-05 from Pocket HRMS (9 records).");
+  expect(refetchNote({ status: "BUSY", from: "2026-12-05" })).toMatch(/another Pocket HRMS sync is running/i);
+  expect(refetchNote({ status: "FAILED", from: "2026-12-05", error: "timeout" })).toBe("Re-fetching 2026-12-05 from Pocket HRMS failed: timeout.");
+  expect(refetchNote(null)).toBe("");
 });

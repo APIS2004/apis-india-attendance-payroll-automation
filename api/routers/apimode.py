@@ -91,14 +91,36 @@ def compare(day: date, _: Principal = Depends(require(Perm.VIEW_INSIGHTS)), sett
 
 class BuildIn(BaseModel):
     day: date
+    refetch: bool = True             # re-fetch the day from Pocket HRMS first, so it is built on its final data
+
+
+class RefetchIn(BaseModel):
+    day: date
+
+
+@router.post("/refetch")
+def refetch(body: RefetchIn, principal: Principal = Depends(require(Perm.UPLOAD_AND_SEND)), settings: Settings = Depends(get_settings),
+            db: Session = Depends(get_db)) -> dict:
+    """Re-fetch one day's punches and day status from Pocket HRMS (the 10-minute sync only takes yesterday and today),
+    for example before comparing an older day. Answer: status SUCCESS | FAILED | BUSY | NOT_CONFIGURED."""
+    from integrations.pockethrms.refetch import refetch as do_refetch
+
+    out = do_refetch(db, settings, body.day, body.day, principal.username)
+    record_activity(db, "POCKET_REFETCH_DAY", out["status"], username=principal.username, detail={"day": body.day.isoformat()})
+    return out
 
 
 @router.post("/build")
 def build(body: BuildIn, principal: Principal = Depends(require(Perm.UPLOAD_AND_SEND)), settings: Settings = Depends(get_settings),
           db: Session = Depends(get_db)) -> dict:
     """Build the day from Pocket HRMS (API mode on). A new version; the earlier one is kept. Emails wait for approval."""
+    fetched = None
+    if body.refetch:
+        from integrations.pockethrms.refetch import refetch as do_refetch
+
+        fetched = do_refetch(db, settings, body.day, body.day, principal.username)
     try:
         up, report = apimode.build_day(db, settings, body.day, principal.username)
     except apimode.NotReady as exc:
         raise _not_ready(exc) from None
-    return {"date": up.report_date.isoformat(), "upload_id": up.upload_id, **report}
+    return {"date": up.report_date.isoformat(), "upload_id": up.upload_id, **report, "refetch": fetched}

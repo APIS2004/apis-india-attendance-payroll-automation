@@ -883,6 +883,8 @@ def cmd_pocket_sync(args: argparse.Namespace) -> int:
     from daily.jobs import JobLocked
     from integrations.pockethrms.autosync import run_scheduled
 
+    if args.date_from or args.date_to:
+        return _pocket_refetch(args)
     try:
         r = run_scheduled(get_settings(), _engine(), force_employees=args.employees, force_attendance=args.attendance,
                           actor=f"cli:{getpass.getuser()}" if (args.employees or args.attendance) else "scheduler")
@@ -893,6 +895,27 @@ def cmd_pocket_sync(args: argparse.Namespace) -> int:
     if "not_configured" in r.values():
         return 2
     return 1 if "FAILED" in (r.get("employees"), r.get("attendance")) else 0   # optional P11/P12 parts only warn
+
+
+def _pocket_refetch(args: argparse.Namespace) -> int:
+    """pocket-sync --from D [--to D]: re-fetch punches and day status for past days (exit codes as for a tick)."""
+    from datetime import date as _date
+
+    from database.connection import session_scope
+    from integrations.pockethrms.refetch import refetch
+
+    try:
+        d_from = _date.fromisoformat(args.date_from or args.date_to)
+        d_to = _date.fromisoformat(args.date_to or args.date_from)
+        with session_scope(_engine()) as s:
+            r = refetch(s, get_settings(), d_from, d_to, f"cli:{getpass.getuser()}")
+    except ValueError as exc:
+        print(exc)
+        return 2
+    print(f"Pocket HRMS re-fetch {r['from']} to {r['to']} | {r['status']}"
+          + (f" | attendance: {r['attendance']} | day status: {r['day_status']} | records: {r['records']}" if "records" in r else "")
+          + (f" | {r['error']}" if r.get("error") else ""))
+    return {"SUCCESS": 0, "FAILED": 1, "NOT_CONFIGURED": 2, "BUSY": 4}[r["status"]]
 
 
 def cmd_dq_check(_: argparse.Namespace) -> int:
@@ -1098,6 +1121,8 @@ def build_parser() -> argparse.ArgumentParser:
     ps = sub.add_parser("pocket-sync", help="Pocket HRMS sync tick (the web app runs it every 10 min): attendance by day, employee master every 30 min")
     ps.add_argument("--employees", action="store_true", help="sync the employee master now, even if synced recently")
     ps.add_argument("--attendance", action="store_true", help="sync attendance now, even outside 07:00-22:00 IST")
+    ps.add_argument("--from", dest="date_from", help="re-fetch punches and day status from this date (YYYY-MM-DD) instead of a tick")
+    ps.add_argument("--to", dest="date_to", help="... up to this date (default: the --from date)")
     ps.set_defaults(func=cmd_pocket_sync)
 
     psal = sub.add_parser("pocket-salary", help="fetch the latest processed salary from Pocket HRMS (monthly; counts only printed)")

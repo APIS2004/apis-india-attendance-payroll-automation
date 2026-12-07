@@ -16,6 +16,14 @@ Phase P11 adds two more to the same job and lock: **day status** (Get Attendance
 07:00–22:00 IST, ≈ 60 calls a day) and the **holiday calendar** of the current year (Get Holidays, once a day). Day-status
 changes are kept in `pocket_change` (entity `DAY_STATUS`); a holiday no longer returned keeps its row with `missing_since`.
 
+**Re-fetching past days.** Yesterday + today only means a day whose last fetch ran before it ended (a weekend, a stopped
+server, a leave approved later) keeps an unfinished copy: missing out-punches, "Absent" for people who came in. So:
+- once a day the job re-fetches the **7 days before yesterday** (punches, then day status; `catch_up` in the job's output);
+- API mode re-fetches a day before it **builds** it, and its page has **Re-fetch this day from Pocket HRMS** for a comparison
+  (`POST /v1/api-mode/refetch`);
+- any range by hand: `main.py pocket-sync --from 2026-12-03 --to 2026-12-05` (at most 93 days; exit 4 while another sync runs).
+All share the `pocket_sync` lock (`integrations/pockethrms/refetch.py`).
+
 Job: `main.py pocket-sync` (`integrations/pockethrms/autosync.py`), registered by `deploy/scripts/register_pocket_sync.ps1`
 (every 15 minutes, least-privilege account). The web application does **not** run a sync thread, so the interactive app is
 never blocked by a sync.
