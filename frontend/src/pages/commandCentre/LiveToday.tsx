@@ -14,6 +14,8 @@ export interface Live {
   synced: { attendance: string | null; day_status: string | null; employees: string | null }; available_categories: string[];
   expected: number; counts: Record<LiveState, number>; labels: Record<LiveState, string>; present_pct?: number | null; late: number;
   late_after?: string; median_in?: string | null; arrivals: { label: string; count: number; late?: boolean }[]; groups: LiveGroup[];
+  /** always by employee category, whatever the grouping: the hero's Head Office and Plant columns */
+  by_category?: LiveGroup[];
 }
 
 const ORDER: LiveState[] = ["in_office", "left", "on_duty", "leave", "off", "not_in"];

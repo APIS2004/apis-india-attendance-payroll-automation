@@ -52,7 +52,10 @@ ENDPOINTS = {"employee": "GetEmployeeMasterfiltered", "attendance": "GetAttendan
              "employee-filtered-v2": "GetEmployeeMasterFiltered", "categories": "GetCategories", "combo-values": "GetComboValues",
              # P12 - used by the application; structure only (amounts are never printed)
              "salary": "GetLastMonthSalary", "timesheets": "GetManagerTimesheetReport", "projects": "GetProjectMasterDetails",
-             "clients": "GetClientDetails", "expenses": "ExpenseHRReports"}
+             "clients": "GetClientDetails", "expenses": "ExpenseHRReports",
+             # Command Centre discovery (Dec 2026): the legacy master and the project lookups
+             "employee-legacy": "GetEmployeeMaster", "project-details": "GetProjectDetails",
+             "subproject-details": "GetSubProjectDetails"}
 # Never called by this tool or the application: they return secrets or bank / salary data, or they write to Pocket HRMS.
 BLOCKED = frozenset({"GetESSPassword", "GetEmployeeLending", "EmployeeCreation",
                      "UpdateMultipleEmployeeFields", "UploadEmployeeDocument", "saveMonthlyInput", "SaveSeparation"})

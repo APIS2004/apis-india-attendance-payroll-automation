@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from core.timeutils import ensure_utc, now_utc
 from database.models.daily import DayUpload, EmployeeDay, JobRun, MailItem
-from database.models.sales import SalesDayUpload, SalesJobRun, SalesMailItem
+from database.models.sales import SalesDayUpload, SalesEmployeeDay, SalesJobRun, SalesMailItem
 from database.models.staff import PocketAttendance, PocketEmployee, PocketSyncRun
 import workforce
 
@@ -155,24 +155,54 @@ def sales_summary(s: Session, day: date | None = None) -> dict:
     out: dict = {"source": SALES_SOURCE, "sales_workforce_pocket": workforce_n, "sales_at_head_office": len(at_ho), "latest": None, "trend": []}
     if up is None:
         return out
+    days = _bizom_days(s, ups, at_ho)
     for d in reversed(ups):
-        t = json.loads(d.summary)
-        tc = t.get("counts", {})
+        t, tc, _ = days[d.upload_id]
         out["trend"].append({"date": d.report_date.isoformat(), "attendance_pct": t.get("attendance_pct"),
                              "present": tc.get("PRESENT", 0) + tc.get("LATE", 0), "absent": tc.get("ABSENT", 0),
                              "needs_checking": t.get("people_flagged", 0)})
-    sm = json.loads(up.summary)
-    c = sm.get("counts", {})
+    sm, c, people = days[up.upload_id]
+    out["head_office_in_bizom"] = sm.get("head_office_in_bizom", 0)
     files = [{"report_id": rid, "name": label, "uploaded": bool(getattr(up, col))} for rid, col, label in BIZOM_REPORTS]
     from sales import pocket_match
     pm = pocket_match.for_upload(s, up.upload_id)                          # live: agrees with the Sync Centre
-    out["latest"] = {"date": up.report_date.isoformat(), "people": up.people, "attendance_pct": sm.get("attendance_pct"),
+    out["latest"] = {"date": up.report_date.isoformat(), "people": people, "attendance_pct": sm.get("attendance_pct"),
                      "pocket_match": {"available": bool(pm.get("available")), "matched": pm.get("matched", 0),
                                       "unmatched": pm.get("unmatched", 0), "counts": pm.get("counts", {})},
                      "present": c.get("PRESENT", 0) + c.get("LATE", 0), "late": c.get("LATE", 0), "half_day": c.get("HALF_DAY", 0),
                      "absent": c.get("ABSENT", 0), "leave": c.get("LEAVE", 0), "week_off": c.get("WEEK_OFF", 0),
                      "needs_checking": sm.get("people_flagged", 0), "files": files, "complete": all(f["uploaded"] for f in files),
                      "missing_reports": [f["report_id"] for f in files if not f["uploaded"]]}
+    return out
+
+
+def _bizom_days(s: Session, ups: list, at_ho: set[str]) -> dict:
+    """upload_id -> (summary, counts, people) of each Bizom day, without the Sales people who sit at the Head Office: they
+    are counted with Head Office from Pocket HRMS, so a row of theirs in a Bizom export must not count in Field Sales too.
+    Days without such a row keep their stored summary unchanged (nothing is written back)."""
+    from sales import analysis, report
+
+    out: dict = {}
+    ids = [u.upload_id for u in ups]
+    hits: dict[int, list] = {}
+    if at_ho and ids:
+        # first only the days that hold one of them (a short query), then those days' rows
+        hit_ids = set(s.scalars(select(SalesEmployeeDay.upload_id).where(
+            SalesEmployeeDay.upload_id.in_(ids), func.upper(func.trim(SalesEmployeeDay.code)).in_(sorted(at_ho)))))
+        if hit_ids:
+            for r in s.scalars(select(SalesEmployeeDay).where(SalesEmployeeDay.upload_id.in_(hit_ids))):
+                hits.setdefault(r.upload_id, []).append(r)
+    for u in ups:
+        sm = json.loads(u.summary)
+        rows = hits.get(u.upload_id, [])
+        if not any(workforce.norm_code(r.code) in at_ho for r in rows):
+            out[u.upload_id] = (sm, sm.get("counts", {}), u.people)
+            continue
+        keep = [r for r in rows if workforce.norm_code(r.code) not in at_ho]
+        c = Counter(r.status for r in keep)
+        sm = {**sm, "counts": {k: c.get(k, 0) for k in analysis.STATUS_LABEL}, "attendance_pct": report.pct_of(keep),
+              "head_office_in_bizom": len(rows) - len(keep)}
+        out[u.upload_id] = (sm, sm["counts"], len(keep))
     return out
 
 
@@ -322,7 +352,7 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
               "SAME_PERSON": "Possible duplicate employees in Pocket HRMS", "PLACEHOLDER": "Test or candidate records counted as staff",
               "SPELLING": "Names spelt more than one way in Pocket HRMS", "LOOK_ALIKE": "Names that may be typos of each other"}
     rules = {"SAME_PERSON": "Two active records with the same name and joining date", "PLACEHOLDER": "Active record named Admin or Test, or a CAND- code",
-             "SPELLING": "Same location, department or HOD apart from case, spaces or punctuation",
+             "SPELLING": "Same location, department or HOD apart from case, spaces, punctuation or a known misspelling",
              "LOOK_ALIKE": "Location, department or HOD names of 8+ letters, one or two letters apart"}
     for kind, n in conflicts.items():
         add(f"conflict_{kind.lower()}", labels.get(kind, kind), n,
@@ -484,7 +514,7 @@ def data_checks(s: Session) -> list[dict]:
     hidden or merged in the data; HR fixes the record in Pocket HRMS.
       SAME_PERSON  two active records with the same name and the same joining date
       PLACEHOLDER  an active record named or coded Admin / Test, or a candidate code (CAND-...), counted as staff
-      SPELLING     one location, department or HOD spelt more than one way (case, spaces or punctuation)
+      SPELLING     one location, department or HOD spelt more than one way (case, spaces, punctuation, known misspellings)
       LOOK_ALIKE   two such names of 8+ letters one or two letters apart (maybe a typo; not merged)"""
     from collections import defaultdict
 
@@ -567,12 +597,16 @@ def _m1_rows(s: Session, start: date, end: date) -> list[dict]:
 
 
 def _sales_rows(s: Session, start: date, end: date) -> list[dict]:
+    from daily.settings_store import get_command_centre_settings
+
+    at_ho = {workforce.norm_code(c) for c in get_command_centre_settings(s)["pocket_sales_codes"]}
+    ups = list(s.scalars(select(SalesDayUpload).where(SalesDayUpload.is_current.is_(True), SalesDayUpload.report_date.between(start, end))
+                         .order_by(SalesDayUpload.report_date)))
+    days = _bizom_days(s, ups, at_ho)
     rows = []
-    for up in s.scalars(select(SalesDayUpload).where(SalesDayUpload.is_current.is_(True), SalesDayUpload.report_date.between(start, end))
-                        .order_by(SalesDayUpload.report_date)):
-        sm = json.loads(up.summary)
-        c = sm.get("counts", {})
-        rows.append({"date": up.report_date.isoformat(), "employees": up.people, "attendance_pct": sm.get("attendance_pct"),
+    for up in ups:
+        sm, c, people = days[up.upload_id]
+        rows.append({"date": up.report_date.isoformat(), "employees": people, "attendance_pct": sm.get("attendance_pct"),
                      "present": c.get("PRESENT", 0) + c.get("LATE", 0), "absent": c.get("ABSENT", 0), "late": c.get("LATE", 0),
                      "half_day_leave": c.get("HALF_DAY", 0) + c.get("LEAVE", 0), "needs_checking": sm.get("people_flagged", 0),
                      "complete": all(bool(getattr(up, col)) for _, col, _ in BIZOM_REPORTS)})

@@ -395,3 +395,57 @@ def test_spelling_variants_fold_together_and_duplicates_are_flagged(settings, en
         assert any("HO Delhi (2)" in r["detail"] and "HO DELHI (1)" in r["detail"] for r in spelling)
         alike = c.get("/api/v1/command-centre/conflicts", params={"kind": "LOOK_ALIKE"}).json()["rows"]
         assert len(alike) == 1 and "Rudrapur (1) and RUDRAPURR (1)" in alike[0]["detail"]
+
+
+def test_sales_at_head_office_never_count_in_field_sales_from_bizom(settings, staffed, monkeypatch):
+    """A Sales person who sits at the Head Office (Pocket HRMS) and still appears in a Bizom export is counted once: with
+    Head Office. Field Sales day figures and history leave their Bizom row out; the stored upload is not changed."""
+    engine = staffed
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    with session_scope(engine) as s:
+        sync_employees(s, "t", client=pocket(EMPLOYEES))
+        m2.process(s, [("att.csv", attendance_csv())], "tester")
+    with app_client(settings, engine) as c:
+        before = c.get("/api/v1/command-centre").json()["sales"]["latest"]
+        c.put("/api/v1/command-centre/settings", json={"pocket_sales_codes": ["SL00001"]}, headers=H)
+        body = c.get("/api/v1/command-centre").json()["sales"]
+        after = body["latest"]
+        assert body["head_office_in_bizom"] == 1
+        assert after["people"] == before["people"] - 1 and after["present"] == before["present"] - 1      # SL00001 was present
+        assert after["attendance_pct"] is not None and after["attendance_pct"] < before["attendance_pct"]
+        day = after["date"]
+        hist = c.get("/api/v1/command-centre/module-history", params={"module": "sales", "from": day, "to": day}).json()
+        assert hist["days"][0]["employees"] == after["people"] and hist["days"][0]["attendance_pct"] == after["attendance_pct"]
+    with session_scope(engine) as s:
+        from database.models.sales import SalesDayUpload
+        from sqlalchemy import select
+        assert s.scalar(select(SalesDayUpload.people)) == before["people"]                                  # nothing rewritten
+
+
+def test_hero_columns_and_location_aliases(settings, engine, monkeypatch):
+    """The hero has one column per category: the live view always carries Head Office and Plant (Sales people at the Head
+    Office counted there) whatever the grouping; a verified misspelt location groups with its correct spelling."""
+    from command_centre import live
+
+    assert live.canon("Sahaanpur") == live.canon("SAHARANPUR") == "SAHARANPUR"
+    assert live.canon("Saharanpur ") == "SAHARANPUR" and live.canon("Rudrapur") == "RUDRAPUR"
+    monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
+    rows = EMPLOYEES + [{"Code": "E7", "FName": "Typo Town", "Department": "Production", "Category": "Plant", "Location": "SAHAANPUR",
+                         "HOD": "Sunil Kumar", "EmpStatus": "Live"},
+                        {"Code": "E8", "FName": "Right Town", "Department": "Production", "Category": "Plant", "Location": "SAHARANPUR",
+                         "HOD": "Sunil Kumar", "EmpStatus": "Live"},
+                        {"Code": "E9", "FName": "Right Again", "Department": "Production", "Category": "Plant", "Location": "SAHARANPUR",
+                         "HOD": "Sunil Kumar", "EmpStatus": "Live"}]
+    day = date(2026, 11, 13)
+    with session_scope(engine) as s:
+        sync_employees(s, "t", client=pocket(rows))
+        sync_attendance(s, day, day, "t", client=pocket(rows, PUNCHES))
+    with app_client(settings, engine) as c:
+        c.put("/api/v1/command-centre/settings", json={"pocket_sales_codes": ["SL00001"]}, headers=H)
+        for group in ("location", "department"):
+            body = c.get("/api/v1/command-centre/live", params={"date": "2026-11-13", "group": group}).json()
+            assert {g["name"]: g["expected"] for g in body["by_category"]} == {"Head Office": 2, "Plant": 4}
+        locs = {g["name"]: g["expected"] for g in c.get("/api/v1/command-centre/live", params={"date": "2026-11-13"}).json()["groups"]}
+        assert locs.get("SAHARANPUR") == 3 and "SAHAANPUR" not in locs
+        kinds = {r["kind"] for r in c.get("/api/v1/command-centre/conflicts", params={"kind": "SPELLING"}).json()["rows"]}
+        assert kinds == {"SPELLING"}
