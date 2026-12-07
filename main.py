@@ -906,6 +906,38 @@ def cmd_dq_check(_: argparse.Namespace) -> int:
     return 1 if out["open"] else 0
 
 
+def cmd_attendance_retention(args: argparse.Namespace) -> int:
+    """Keep only the attendance window (daily/retention.py). Preview unless --confirm; --auto (the 23:30 backup task)
+    acts only when jobs.attendance_retention_auto is on. Exit 0 ok, 1 an archive failed, 4 another cleanup is running."""
+    from daily import jobs, retention
+
+    settings = get_settings()
+    confirm = args.confirm
+    if args.auto:
+        if not settings.jobs.attendance_retention_auto:
+            print("Attendance retention: automatic removal is off (jobs.attendance_retention_auto); nothing done.")
+            return 0
+        confirm = True
+    try:
+        r = retention.run(settings, _engine(), confirm=confirm, trigger="SCHEDULED" if args.auto else "CLI",
+                          actor="scheduler" if args.auto else f"cli:{getpass.getuser()}")
+    except jobs.JobLocked as exc:
+        print(exc)
+        return 4
+    print(f"Attendance kept from {r['keep_from']} ({settings.jobs.keep_months} months)." + (
+        " Preview only: run again with --confirm to archive / remove." if r["status"] == "PREVIEW" else ""))
+    for m in r["months"]:
+        extra = m.get("why") or m.get("archive") or m.get("error") or ""
+        print(f"  {m['month']}: {m['action']} | rows {m.get('rows', 0):,} | {extra}")
+    if not r["months"]:
+        print("  nothing older is stored")
+    if r["status"] == "PREVIEW":
+        print(f"  raw source versions older than that: {r['raw_rows']:,}")
+    else:
+        print(f"  raw source versions removed: {r['raw_deleted']:,}")
+    return 1 if any(m["action"] == "ARCHIVE_FAILED" for m in r["months"]) else 0
+
+
 def cmd_ingest_prune(_: argparse.Namespace) -> int:
     """Delete raw API versions past their source's retention (ingest.ingest_source.retention_days)."""
     from database.connection import session_scope
@@ -1043,6 +1075,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check", help="validate configuration, storage and database").set_defaults(func=cmd_check)
     sub.add_parser("init-db", help="apply migrations and sync roles/permissions").set_defaults(func=cmd_init_db)
     sub.add_parser("dq-check", help="data-quality checks: open, touch and auto-close issues").set_defaults(func=cmd_dq_check)
+    ar = sub.add_parser("attendance-retention", help="keep only the attendance window: archive, then remove older months")
+    ar.add_argument("--confirm", action="store_true", help="archive / remove (default: preview)")
+    ar.add_argument("--auto", action="store_true", help="for the 23:30 task: acts only when attendance_retention_auto is on")
+    ar.set_defaults(func=cmd_attendance_retention)
     sub.add_parser("ingest-prune", help="delete raw API versions past their retention").set_defaults(func=cmd_ingest_prune)
     sub.add_parser("ai-index", help="APISIQ: index the HR policy files for search").set_defaults(func=cmd_ai_index)
     sub.add_parser("ai-embed", help="APISIQ: embed indexed passages with the local model (Ollama)").set_defaults(func=cmd_ai_embed)
