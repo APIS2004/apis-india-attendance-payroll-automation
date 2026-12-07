@@ -206,6 +206,7 @@ def _month_of_uploads(engine, settings, days=3):
 
 
 def test_monthly_report_archive_and_guarded_cleanup(engine, settings, master):
+    settings = settings.model_copy(update={"jobs": settings.jobs.model_copy(update={"keep_months": 2})})  # the guard, not the window
     _month_of_uploads(engine, settings)
     r = monthly.generate(settings, engine, "2026-11", mode="manual")
     assert r["status"] == jobs.SUCCESS and r["days"] == 3 and r["employees"] == 42 and os.path.isfile(r["archive"])

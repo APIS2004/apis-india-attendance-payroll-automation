@@ -27,6 +27,7 @@ H = {CSRF_HEADER: "1"}
 
 # ---------------------------------------------------------------- CQ-03
 def test_cleanup_removes_superseded_rows_all_paths_and_recalculate_says_why(engine, settings, master):  # noqa: F811
+    settings = settings.model_copy(update={"jobs": settings.jobs.model_copy(update={"keep_months": 2})})  # the guard, not the window
     _month_of_uploads(engine, settings, days=1)
     with session_scope(engine) as s:
         service.recalculate(s, settings, DAY, "tester")                     # leaves a superseded upload behind

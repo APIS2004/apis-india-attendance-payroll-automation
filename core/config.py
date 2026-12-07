@@ -9,6 +9,7 @@ environment variables (optionally a local `.env`).
 from __future__ import annotations
 
 import os
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Mapping
@@ -162,7 +163,11 @@ class JobsSection(_Strict):
     permission_required: bool = False           # 09:30 job: wait for the Permission Report (False = go without it)
     lock_stale_minutes: int = Field(default=120, ge=5)
     backup_keep_days: int = Field(default=30, ge=1)
-    keep_months: int = Field(default=2, ge=1)    # months of daily rows kept (current + previous); older ones archived then removed
+    keep_months: int = Field(default=4, ge=1)    # months of attendance kept (current + 3 before); older: archived, then removed
+    # attendance retention (daily/retention.py): Module 1, Pocket HRMS punches / day status and Field Sales day data.
+    # Nothing before this day is kept, whatever keep_months says; the nightly run acts only when auto is switched on.
+    attendance_keep_from: date | None = None
+    attendance_retention_auto: bool = False      # env ATTENDANCE_RETENTION_AUTO
     alert_emails: list[str] = Field(default_factory=list)   # job failures; empty = the HR mailbox in Email settings
     # Pocket HRMS auto-sync run by the web app itself (main.py serve), every N minutes; 0 = off (env POCKET_SYNC_MINUTES)
     pocket_sync_minutes: int = Field(default=0, ge=0, le=1440)
@@ -362,6 +367,8 @@ def load_settings(config_dir: Path | None = None, env: Mapping[str, str] | None 
                                          or str(Path(storage["base_dir"]) / "inbox"))
     if env.get("POCKET_SYNC_MINUTES"):
         jobs_cfg["pocket_sync_minutes"] = int(env["POCKET_SYNC_MINUTES"])
+    if env.get("ATTENDANCE_RETENTION_AUTO"):
+        jobs_cfg["attendance_retention_auto"] = env["ATTENDANCE_RETENTION_AUTO"].strip().lower() in {"1", "yes", "true"}
     logging_cfg["dir"] = resolve_path(env.get("APP_LOG_DIR") or logging_cfg.get("dir", "logs"))
     if env.get("APP_LOG_LEVEL"):
         logging_cfg["level"] = env["APP_LOG_LEVEL"].upper()
