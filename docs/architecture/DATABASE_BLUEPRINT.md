@@ -1,7 +1,9 @@
 # APIS HR Portal: PostgreSQL + pgvector database blueprint
 
-Status: **DRAFT for approval** (2026-12-04, revision 2: adds APISIQ on a local model, Redis, SSE, speed targets,
-hardware and a source registry). Nothing in this document has been built yet. Section 19 lists the decisions
+Status: **DRAFT for approval** (revision 3, 2026-12-07). Revision 2 added APISIQ on a local model, SSE, speed
+targets, hardware and a source registry. Revision 3 applies review suggestions: cut over right after Phase 1, raw rows
+stored only when they change, Redis deferred until measured, fixed tools for key numbers, full timestamps for punches,
+data profiling before the copy, off-site backups with RPO / RTO, a held-out AI test set and speed targets set up front. Nothing in this document has been built yet. Section 19 lists the decisions
 that need a yes before Phase 1 starts. This file holds no secrets, no employee codes and no employee names; figures are
 table-level row counts only.
 
@@ -17,7 +19,8 @@ and locations). That needs a database that:
 - stores AI material (policy text, Q and A memory, notes) as vectors next to the data, under the same access rules;
 - keeps raw source data apart from cleaned data, so any figure can be traced back to the file or API answer it came from;
 - stores everything that comes in, from APIs, uploads, inboxes, screens and future sources, through one registry;
-- answers screens fast (25 ms server-side for reads, with Redis) and runs the assistant, APISIQ, on a local model.
+- answers screens fast (25 ms server-side for reads) and runs the assistant, APISIQ, on a local model once the
+  hardware allows it.
 
 Done means: this blueprint approved; PostgreSQL schema and migrations; ingestion from every source; tests passing; a written
 and rehearsed migration and rollback plan for the server.
@@ -34,7 +37,7 @@ and rehearsed migration and rollback plan for the server.
 | Pocket HRMS tables | `pocket_employee` 2,501, `pocket_attendance` 6.5k, `pocket_day_status` 4.4k, `pocket_change` 4.3k, `pocket_sync_run` 1.4k |
 | Server-side engine code that is SQLite-specific | `database/migrate.py` (PRAGMA handling), `daily/jobs.py` backup (SQLite online backup + `integrity_check`), restore command, `ai/dataquery.py` (SQLite authorizer for the assistant's read-only SQL), `core/config.py` (backend is `sqlite` or `mssql`) |
 | Other target in code | an `mssql` profile exists but was never deployed |
-| PostgreSQL, Redis, Ollama on the server | none installed |
+| PostgreSQL, Ollama on the server | none installed |
 | Server hardware | 7.7 GB RAM, Intel Core 3 100U (6 cores), integrated graphics, no NVIDIA GPU (section 14) |
 | Assistant | Groq + Gemini, streamed to the chat panel over SSE; no vectors; conversations not stored |
 
@@ -54,7 +57,7 @@ correctness, history and access control first, and scale second.
 5. **Every figure has a source.** Curated rows carry the batch and record they came from (lineage).
 6. **Additive, reversible steps.** Each phase is its own PR; SQLite keeps working until cutover; cutover can be undone.
 7. **Secrets only in the server `.env`.** Never in the repo, config files, logs or PRs.
-8. **PostgreSQL is the truth; Redis is speed.** Losing Redis loses nothing.
+8. **PostgreSQL first.** Caches (in-process now, Redis only if measurements need it) are never the source of truth.
 9. **Facts come from data, not from the model.** APISIQ answers numbers only from tool results.
 
 ## 4. Data sources
@@ -101,8 +104,14 @@ polling with content hashes stays the method.
  app screens      ------------------------------------------------------------>  (direct writes, audited)
 ```
 
-- **Landing**: one `ingest.batch` per sync run or upload (source, started, finished, status, counts, file hash). One
-  `ingest.raw_record` per API row or file row: `payload jsonb`, `payload_hash`, `natural_key`. Never updated.
+- **Landing**: one `ingest.batch` per sync run or upload (source, started, finished, status, counts, file hash).
+  `ingest.raw_record` holds one row per **distinct version** of a source row: `source`, `natural_key`, `payload jsonb`,
+  `payload_hash`, `first_batch_id`, `first_seen_at`, `last_seen_at`, `seen_count`, unique on (`source`, `natural_key`,
+  `payload_hash`). A row that comes back unchanged only moves `last_seen_at` and `seen_count`; the payload is never
+  rewritten. Reason: the hourly master sync alone returns about 2,500 rows, 24 times a day, which would be about 22
+  million rows a year if every answer were stored; storing changes only keeps it to thousands. Each batch still records
+  how many rows it saw, how many were new versions and how many were unchanged. Files are different: every uploaded file
+  is kept as a file object with its hash, and its rows are landed per file (a re-upload of the same hash is detected).
 - **Staging**: parsing and validation in Python (the existing parsers and validators are reused), producing typed rows.
   Staging is transient: the result is the curated upsert plus `ingest.dq_issue` rows.
 - **Curated**: the domain tables the app reads. Upserts are idempotent: `INSERT ... ON CONFLICT (natural key) DO UPDATE
@@ -137,7 +146,10 @@ PostgreSQL schemas (the SQLite profile keeps flattening them, so dev and tests k
 - Every business table: `company_id`, `created_at`, `created_by`, `updated_at`, `updated_by`, `row_version` (optimistic
   locking for the API), `deleted_at`, `deleted_by` where rows can be removed.
 - Curated rows from a source also carry `src_batch_id` and `src_record_id` (lineage).
-- Times are `timestamptz` in UTC; business dates are `date` in IST; clock times become `time` (today many are strings).
+- Times are `timestamptz` in UTC; business dates are `date` in IST. **Punches are full timestamps** (`in_at`, `out_at`
+  as `timestamptz`), never a bare `time`, because night shifts cross midnight. `work_date` is assigned by a rule (the
+  shift's start date, or the punch's IST date when no shift is known) and stored with the rule version. Times that are
+  only a time of day by nature (a shift's start and end, a permission window) stay `time`.
 - JSON stored today as `TEXT` becomes `jsonb`. Money is `numeric(14,2)`.
 - Foreign keys everywhere inside the curated layer; none from `audit` and `ingest` to business rows (audit must survive).
 
@@ -221,7 +233,7 @@ transaction per batch (or per chunk for big files), protected by the existing cr
 | Unknown code | punches, Bizom rows, files | code not in the master | `is_matched = false` plus DQ issue (as today) |
 | Partial answer | API syncs | fewer than 50% of known rows | batch PARTIAL; nobody marked missing (as today) |
 | Schema drift | files and API | missing or renamed columns | batch FAILED with the column list; nothing written |
-| Range checks | punches, pay | out time before in time, negative hours, pay outside band | DQ issue |
+| Range checks | punches, pay | out before in (after night-shift handling), negative hours, pay outside band | DQ issue |
 
 The rules in `command_centre/service.py` (`data_checks`) move into `ingest.dq_rule` + Python checks that write
 `ingest.dq_issue` (rule, entity, key, detail, first seen, last seen, resolved by / at), so issues have a life cycle
@@ -295,9 +307,10 @@ local model's name in Ollama (`apisiq`, built from a Modelfile that fixes the sy
 
 ```
  chat panel (SSE) --> /api/v1/ai/chat --> APISIQ orchestrator
-                                          |-- Redis: answer cache, semantic cache, rate limits, stream buffer
+                                          |-- cache: exact answers for data questions, semantic only for policy
                                           |-- router: data question / policy question / drafting
-                                          |-- tools: portal reader, read-only SQL (apis_readonly + RLS), action cards
+                                          |-- tools: fixed data tools first (10.8), calculator, portal reader,
+                                          |          read-only SQL as a fallback (apis_readonly + RLS), action cards
                                           |-- retrieval: pgvector hybrid search (ai.chunk, ai.qa_memory)
                                           '-- model: Ollama on the server (apisiq chat model + embedding model)
                                               [Groq / Gemini only until the switch-over gate in 10.6 is passed]
@@ -312,10 +325,11 @@ is a test, repeated when new models appear:
 
 1. Candidates: open-weight models with tool calling from the Ollama library whose licence allows company use (today's
    lists name families such as Qwen3, Gemma 4, Llama 3.x and gpt-oss; the exact tags and licences are checked on the day).
-2. Each candidate runs the **APISIQ test set** (10.5) on the actual server hardware.
+2. Each candidate runs the **APISIQ test sets** (10.5) on the actual hardware: the regression set and the held-out set.
 3. Score: tool-call correctness, number accuracy, refusal when data is missing, Hindi and English mix, speed (time to
    first word, words per second), memory used.
-4. The winner and its scores are written into `ai.model_eval` and the runbook; the model tag is pinned in settings.
+4. Only candidates that meet the speed targets fixed in section 13 qualify; among them the best held-out score wins.
+   The winner and its scores are written into `ai.model_eval` and the runbook; the model tag is pinned in settings.
 
 Embeddings use a local Ollama embedding model chosen the same way (retrieval hit rate on the test set).
 
@@ -331,7 +345,10 @@ Embeddings use a local Ollama embedding model chosen the same way (retrieval hit
   pairs HR approves. **No real employee data** goes into training data. Training needs an NVIDIA GPU (section 14); the
   adapter is merged into the base model, converted to GGUF and imported with `ollama create` (Ollama's documented import
   path; its direct `ADAPTER` support covers only some model families, so merging first is the safe route).
-- **Order**: first prompt + tools + retrieval on the chosen base model; fine-tune only where the test set shows a gap.
+- **Order**: first fixed tools (10.8) + prompt + retrieval on the chosen base model; these improve accuracy more than
+  fine-tuning does. Fine-tune only where the held-out set shows a gap the tools cannot close.
+- **Held-out set**: a part of the questions is never used for training or prompt tuning, so a fine-tuned model cannot
+  pass by memorising its own test.
 
 ### 10.5 "100% accuracy": how it is defined and enforced
 
@@ -340,8 +357,9 @@ made 100% is this, and it is enforced by tests:
 
 | Guarantee | How |
 |---|---|
-| 100% pass on the APISIQ test set (at least 300 questions: data, policy, drafting, refusals, permission checks) before any release | CI-style evaluation job; a release with one failure is blocked |
-| Every number shown comes from the database | numbers in the answer are checked against the tool results; a number with no source is removed and the answer marked |
+| 100% pass on the **regression set** (at least 300 questions: data, policy, drafting, refusals, permission checks) before any release | evaluation job; a release with one failure is blocked |
+| A **held-out set** (at least 100 questions, written separately by HR, never used for training or prompt tuning) measures real accuracy | reported per release and per model; a drop blocks the release |
+| Every number shown comes from the database | numbers in the answer are checked against the tool results; totals, differences and percentages are computed by SQL or the calculator tool, so they have a source too; a number with no source is removed and the answer marked |
 | No answer outside the user's permissions | tools run as `apis_readonly` with RLS for that user; tested per role |
 | Unsure means "I do not know" | refusal when no tool result or retrieved passage supports the answer |
 | Every answer can be checked | the chat shows the sources (view, query, policy passage) under the answer |
@@ -352,11 +370,12 @@ Storing questions for review is a change to today's rule (conversations are not 
 
 ### 10.6 Removing Groq and Gemini (switch-over gate)
 
+0. **Precondition**: the hardware of section 14 is in place. Until then Groq and Gemini stay as they are.
 1. **Shadow**: for every question, the local model answers too, invisibly; both answers and tool calls are compared
    automatically (same tool calls, same numbers) and logged in `ai.shadow_result` (masked question, no answer text kept
    unless D9 allows).
 2. **Gate**: 100% on the test set, at least 98% agreement on numbers in shadow over 2 weeks with every disagreement
-   reviewed and the local answer judged right or equal, and speed within the targets of section 13.
+   reviewed and the local answer judged right or equal, and the model speed targets fixed in section 13 met.
 3. **Switch**: local model first, outside providers as fallback only, for 2 weeks.
 4. **Remove**: delete the Groq and Gemini provider code, settings and keys from the server `.env`; update
    `docs/modules/HR_ASSISTANT.md`. Rollback before step 4 is a setting; after step 4 it is a code revert.
@@ -381,31 +400,45 @@ Storing questions for review is a change to today's rule (conversations are not 
   re-checks. A new embedding model is a new row, a backfill, then a switch (no downtime).
 - **Never embedded**: bank, PAN, Aadhaar, phone numbers, salary figures, selfie data. `ai/redact.py` keeps masking.
 
-## 11. Redis: cache, queues and live streams
+### 10.8 Fixed tools for key numbers
 
-Redis is a speed layer, **never the source of truth**: if Redis is emptied, everything is rebuilt from PostgreSQL and
-nothing is lost.
+Free SQL written by a model is the most common source of wrong numbers. Key questions therefore go to parameterised
+tools that run tested queries:
 
-| Use | Key pattern | Expiry / invalidation |
+| Tool | Answers |
+|---|---|
+| `get_attendance(employee or group, from, to)` | day statuses, late / early, missing punches, leave, for a person or a team |
+| `get_headcount(date, group by)` | active headcount by Head Office / Plant / Sales, department, location, HOD (Head Office overrides applied) |
+| `get_leave(employee or group, from, to)` | leave taken and applications |
+| `get_pay_summary(month, group)` | payroll totals and checks (only with `VIEW_PAYROLL`) |
+| `get_sales_day(employee or team, date)` | field sales status, warning signs, risk score |
+| `get_sync_status()`, `get_data_issues(kind)` | data freshness and open data-quality issues |
+| `calculate(expression over tool results)` | sums, differences, percentages, averages |
+
+Each tool has its own tests and runs under the user's permissions. The existing `read_portal` and read-only SQL tools
+stay as fallbacks for questions no fixed tool covers; the evaluation reports how often the fallback is used, and
+frequent fallback questions become new fixed tools.
+
+## 11. Caching and live updates: PostgreSQL first, Redis only if measured
+
+For 731 users on one server, PostgreSQL with the right indexes, precomputed summaries and a small in-process cache is
+expected to meet the 25 ms read budget. Redis is therefore **deferred**: it is added only if the latency tests of
+section 13 show a route that cannot meet its budget otherwise. This also avoids running WSL2 (which Redis needs on
+Windows) on a 7.7 GB machine.
+
+| Need | Without Redis (default) | If Redis is added later |
 |---|---|---|
-| API read cache (lists, dashboards, Command Centre) | `cache:{domain}:{version}:{hash of query + user scope}` | each write bumps `ver:{domain}` through the outbox, so stale keys are never read; TTL as a safety net |
-| Precomputed summaries (Command Centre, month views) | `agg:{name}:{day}` | rebuilt by the ingestion job after each batch |
-| APISIQ exact answer cache | `ai:ans:{hash of masked question + data version + user scope}` | invalid when the data version changes |
-| APISIQ semantic cache | Redis keeps recent question embeddings and answer ids; similar question + same data version + same scope gives the stored answer | short TTL; never across users with different scopes |
-| Retrieval cache | `ai:ret:{hash}` | content hash of chunks |
-| Rate limits | `rl:{user}:{route}` | replaces today's in-process limiter (`security/ratelimit.py`), so limits hold across processes |
-| Locks | `lock:{name}` with expiry | replaces file locks for sync jobs; PostgreSQL advisory locks as the fallback |
-| Job queues | Redis streams `q:embed`, `q:mail`, `q:ingest` | consumer groups, acknowledged; the outbox in PostgreSQL stays the durable record |
-| SSE stream buffer and fan-out | `sse:{chat id}` stream | lets a dropped browser connection resume (section 12); expires after the answer |
-| Sessions | not moved | sign-in stays as it is (JWT + `session_version` in PostgreSQL) |
+| Fast reads of lists and dashboards | indexes on every filter, keyset pagination, narrow views, summaries precomputed after each ingestion batch into `ops.agg_cache` (jsonb, ready to send), plus an in-process LRU cache keyed by data version | the same keys in Redis, shared across processes |
+| Cache invalidation | each write bumps a data version per domain (`ops.data_version`) through the outbox; cache keys include the version, so stale entries are never read | same |
+| APISIQ answer cache | **exact match only for data questions**: key = masked question + parameters + data version + user scope. **Semantic match only for policy questions** (embedding similarity in pgvector), because a similar data question may be about another person or date | same rules, stored in Redis |
+| Locks for sync jobs | PostgreSQL advisory locks (replacing file locks) | Redis locks with expiry |
+| Rate limits across processes | a small PostgreSQL table, or the in-process limiter while the web app runs as one process | Redis counters |
+| Job queues (embeddings, mail, ingestion) | `ops.outbox` table with `FOR UPDATE SKIP LOCKED` workers | Redis streams, outbox stays the durable record |
+| Live updates between processes | PostgreSQL `LISTEN` / `NOTIFY` | Redis pub/sub |
 
-Security: Redis listens on localhost only, with a password (`REDIS_PASSWORD` in `.env`) and the ACL for the app user;
-no personal data is cached without the user scope in the key; cached payroll data only for users with `VIEW_PAYROLL`.
-Persistence: off or snapshot only (it is a cache).
-
-Install on Windows (decision D7): Redis's own documentation offers three routes on Windows: WSL2 (official packages
-inside Ubuntu), Docker, or Memurai (a Redis partner product that runs natively; licence to be checked). The recommendation
-is WSL2, which is already present on this machine, started as a service at boot; to be confirmed at install time.
+Decision rule (D7): add Redis only when a route misses its budget in the load test after indexing and precomputing, and
+the profile shows the database round trip is the cause. Then: localhost only, password in `.env`, never the source of
+truth, Windows route chosen at that time (Redis documents WSL2, Docker or Memurai).
 
 ## 12. SSE in the chat panel
 
@@ -414,42 +447,46 @@ SSE already works (10.1). The upgrade makes it robust and fast:
 - **Immediate acknowledgement**: the server sends `meta` (and a `status` event "thinking / reading data") at once, before
   the model starts, so the panel reacts within the latency target even when the model is slow.
 - **Event ids and resume**: every event has an `id`; a dropped connection reconnects with `Last-Event-ID` and continues
-  from the Redis stream buffer instead of losing the answer.
+  from a short buffer of the answer's events (in memory while the web app is one process, otherwise a PostgreSQL table
+  with a few minutes' expiry).
 - **Heartbeat**: a comment line every 15 seconds so proxies do not close an idle stream; response buffering switched off
   in the IIS / reverse-proxy config (`deploy/iis`).
 - **Events**: `meta`, `status`, `activity` (tool calls), `sources`, `delta`, `card` (proposed actions), `metrics` (time to
   first word, total time, cache hit), `done`, `error`.
 - **Stop**: the stop button cancels the model call on the server, not only in the browser.
 - **Other live screens**: the same SSE channel can push sync progress, upload progress and Command Centre updates
-  (fed by Redis pub/sub), replacing polling.
+  (fed by PostgreSQL `LISTEN` / `NOTIFY`), replacing polling.
 
 ## 13. Speed targets (the 25 ms budget)
 
-A 25 ms target is realistic for data reads and for the first event of a chat answer. It is **not** physically possible for
-a language model to finish an answer in 25 ms on any hardware this server could have; the blueprint therefore splits the
-targets so each one can be measured and met.
+A 25 ms target is realistic for data reads and for the first event of a chat answer. It is not physically possible for
+a language model to finish an answer in 25 ms on any hardware this server could have, so model targets are separate.
+**All targets are fixed here, before any model is tested**, so the model test (10.3) and the switch-over gate (10.6)
+check against them instead of the other way round.
 
 | Path | Target (server-side, p95) | How |
 |---|---|---|
-| API read, cache hit | 25 ms or less | Redis; JSON serialised once and stored ready to send |
-| API read, cache miss, simple (one employee, one day, lists by index) | 25 ms or less | indexes on every filter, keyset pagination, narrow serving views, connection pool warm |
-| Dashboards and reports | 25 ms or less from cache | precomputed after each ingestion batch (`agg:*`), never computed on page open |
-| Writes (save a record) | 50 ms or less | single transaction; heavy follow-up work goes to the queue |
+| API read, cached or precomputed | 25 ms or less | `ops.agg_cache` / in-process cache, JSON ready to send |
+| API read, simple (one employee, one day, indexed lists) | 25 ms or less | indexes on every filter, keyset pagination, narrow serving views, warm connection pool |
+| Dashboards and reports | 25 ms or less | precomputed after each ingestion batch, never computed on page open |
+| Writes (save a record) | 50 ms or less | single transaction; heavy follow-up work goes to the outbox queue |
 | Chat: first SSE event (`meta` / `status`) | 25 ms or less | sent before any model or tool work |
-| Chat: exact or semantic cache hit, full answer | 25 ms or less | Redis answer cache |
-| Chat: first word from the model | measured per model on the real hardware; target set after the model test (10.3) | GPU (section 14), small fast model for routing, warm model kept loaded in Ollama |
+| Chat: exact cache hit, full answer | 25 ms or less | answer cache (11) |
+| Chat: first word from the model | 2 seconds or less | GPU (section 14), model kept loaded, short prompts, fixed tools |
+| Chat: complete data answer with tools | 8 seconds or less | fixed tools (10.8), at most 3 tool steps for common questions |
+| Chat: local model compared with today | no slower than the Groq times measured over the same 2-week shadow period | `metrics` events logged for both |
 | Large exports and month-end jobs | not in the budget | background jobs with progress over SSE |
 
-Measured, not assumed: every response carries `Server-Timing`; p50 / p95 / p99 per route go to `ops.latency_daily`; the
-monitor alerts when a route breaks its budget for a day; a load test (731 users' worth of typical traffic) runs before
-each release that touches the data layer.
+The model numbers (2 s and 8 s) are proposals for decision D12. Measured, not assumed: every response carries
+`Server-Timing`; p50 / p95 / p99 per route go to `ops.latency_daily`; the monitor alerts when a route breaks its budget
+for a day; a load test with typical traffic runs before each release that touches the data layer.
 
 ## 14. Hardware: the server must be upgraded first
 
 Measured on this server (2026-12-04): **7.7 GB RAM**, Intel Core 3 100U (6 cores, 8 threads, a laptop-class CPU),
 integrated Intel graphics, **no NVIDIA GPU**, 165 GB free on C: and 122 GB on D:.
 
-That is enough for PostgreSQL and Redis with the app, but **not** for running a useful local language model at the same
+That is enough for PostgreSQL with the app, but **not** for running a useful local language model at the same
 time, and fine-tuning on it is not possible. Running a model in the remaining memory would push the database into swap
 and break the speed targets for everyone.
 
@@ -457,8 +494,9 @@ and break the speed targets for everyone.
 |---|---|---|
 | A (recommended) | Upgrade this server: RAM to at least 32 GB, plus one NVIDIA GPU with at least 16 GB of video memory if the chassis allows | everything on one machine; local model fast enough for chat |
 | B | A second machine on the company network for Ollama (GPU, 32 GB+ RAM), reachable only from this server | database server stays light; AI scales on its own |
-| C | No new hardware | PostgreSQL, Redis and pgvector go ahead; Groq / Gemini stay; local model and fine-tuning wait |
+| C | No new hardware | PostgreSQL and pgvector go ahead; Groq / Gemini stay; local model and fine-tuning wait |
 
+**No local-model work starts before the hardware is approved and installed**; Phase 5 is a separate project.
 Fine-tuning runs on the GPU machine (A or B). Renting a cloud GPU is possible only with synthetic, non-personal training
 data, and needs your approval (decision D10).
 
@@ -471,7 +509,7 @@ data, and needs your approval (decision D10).
 | Reads of sensitive data (payroll, documents, notes) | `audit.sensitive_read` | kept |
 | Page-use counts (no user) | `audit.page_view_daily` | kept |
 | Sync and job runs | `ops.sync_run`, `ops.job_run` | 30 days for sync runs (as today), job runs kept |
-| Source batches and raw rows | `ingest.batch`, `ingest.raw_record` | raw API rows 13 months, file rows with the file's retention; batches kept |
+| Source batches and raw rows | `ingest.batch`, `ingest.raw_record` (distinct versions only) | raw API versions 13 months after `last_seen_at`, file rows with the file's retention; batches kept |
 | DQ issues | `ingest.dq_issue` | kept |
 | Lineage | `src_batch_id`, `src_record_id` on curated rows; `ingest.lineage` for derived tables (day result from which files and rule version) | with the rows |
 | Database server log | PostgreSQL log: connections, errors, statements slower than a threshold, DDL | 30 days |
@@ -480,20 +518,27 @@ Bank, PAN, IFSC and UAN values are masked in `audit.row_change` (as `payroll_emp
 
 ## 16. Operations
 
-- **Backups**: nightly physical base backup (`pg_basebackup`) plus continuous WAL archiving to a separate folder (and the
-  company file backup), which gives point-in-time restore to any minute in the last 30 days; a nightly logical dump
-  (`pg_dump`, custom format) for portability; one before every deployment, as today.
+- **Recovery targets** (decision D13): RPO (most data that may be lost) **5 minutes**; RTO (longest time to be working
+  again) **2 hours** for a database fault, **1 working day** if the whole server is lost. These drive the setup below.
+- **Backups**: nightly physical base backup (`pg_basebackup`) plus continuous WAL archiving (`archive_timeout` of
+  5 minutes, to meet the RPO), which gives point-in-time restore to any minute in the last 30 days; a nightly logical
+  dump (`pg_dump`, custom format) for portability; one before every deployment, as today.
+- **Off-site copy**: WAL archives and base backups on the same disk do not survive a disk or server failure. Both are
+  copied to a second machine or company network storage (to be named by APIS) within the RPO, along with the uploaded
+  files store (`data/files`), the month-end archives and the outbox. Today's docs already note that a file-level backup
+  of the server is not verified; this closes that gap. The copy is checked by the monthly restore test, which restores
+  **from the off-site copy**, not from the local one.
 - **Restore test**: a monthly job restores the latest backup into a scratch database and compares row counts; result in
   `ops.job_run`, alert on failure. The runbook covers full restore and point-in-time restore.
 - **Monitoring** (`main.py monitor`, extended): connection, last base backup age, WAL archive failures, disk free,
   database size, long-running transactions, dead tuples, failed logins, partition creation done, stale syncs (as today).
 - **Retention**: `docs/DATA_RETENTION.md` stays the single matrix; retention jobs implement it per table or partition.
   Backups keep purged data up to the backup period (as today, noted there).
-- **Secrets**: `.env` on the server only (`DB_HOST`, `DB_NAME`, one user and password per role, `REDIS_PASSWORD`). `config/database.yaml`
+- **Secrets**: `.env` on the server only (`DB_HOST`, `DB_NAME`, one user and password per role). `config/database.yaml`
   keeps only non-secret settings. Logs never print connection strings (as today).
-- **Redis and Ollama**: run as services started at boot, bound to localhost (or, for Ollama on a second machine,
-  reachable only from this server through the firewall); monitored for up / memory / queue length; Ollama's model
-  tags pinned in settings so an update never changes the model silently. Model files live on D:.
+- **Ollama** (Phase 5, and Redis if ever added): services started at boot, bound to localhost (or, for Ollama on a
+  second machine, reachable only from this server through the firewall); monitored for up / memory / queue length;
+  model tags pinned in settings so an update never changes the model silently. Model files live on D:.
 - **Install** (needs approval, decision D1): PostgreSQL as a Windows service on this server, pgvector built for that
   PostgreSQL version following pgvector's own Windows instructions, `btree_gist` and `pg_trgm` (contrib, ship with
   PostgreSQL). Versions are chosen and written into the runbook at install time from the official release pages, not
@@ -512,62 +557,80 @@ Bank, PAN, IFSC and UAN values are masked in `audit.row_change` (as `payroll_emp
 5. Engine-specific code: backup / restore commands, `ai/dataquery.py`, any case-sensitive `LIKE` (PostgreSQL `LIKE` is
    case-sensitive; SQLite's is not for ASCII), JSON-in-text columns, string times.
 
-### 17.2 The copy tool
+### 17.2 Profile and clean the SQLite data first
+
+SQLite accepts values PostgreSQL rejects (text in a date or number column, over-long strings, invalid JSON, broken
+foreign keys, codes that differ only by case or spaces). Before the first rehearsal, `main.py db-profile` reads a backup
+copy and reports per table and column: type violations, lengths over the PostgreSQL limit, invalid JSON, orphan
+references, duplicate keys after trimming and upper-casing codes, and unparseable times. Each finding is fixed at the
+source (a code fix or an HR correction) or, if it cannot be fixed, the row is copied into `ingest.quarantine` with the
+reason, so nothing is silently dropped. The rehearsal starts only when the profile is clean or every finding is
+quarantined and listed.
+
+Employee codes: one rule, enforced in the database: a `CHECK (code = upper(btrim(code)))` on every code column, and the
+copy normalises codes before loading; lookups therefore never depend on case. (`citext` was considered; the check keeps
+plain `varchar` and its indexes simple.)
+
+### 17.3 The copy tool
 
 `main.py db-copy --source sqlite --target postgresql` copies every table in foreign-key order in batches, keeps primary
-keys, resets identity sequences, converts types (text JSON to `jsonb`, text times to `time`), and then **verifies**: row
+keys (with `OVERRIDING SYSTEM VALUE` for identity columns), then sets every identity / sequence to the maximum key, converts types (text JSON to `jsonb`, text times to `time`), and then **verifies**: row
 count per table and a checksum per table over a canonical form of each row. Any mismatch fails the run. It can run any
 number of times (it truncates its own target first) until cutover. The reverse direction (`--source postgresql --target
 sqlite`) exists for rollback and is tested the same way.
 
-### 17.3 Steps
+### 17.4 Steps: cut over right after Phase 1
+
+The cutover happens **as soon as the tables are lifted and verified**, before any new tables or features are built. This
+keeps the rollback simple: at cutover the PostgreSQL schema is the same shape as SQLite, so the reverse copy always works.
+Ingestion, history, APIs, vectors and APISIQ are then built on PostgreSQL.
 
 | Step | What | Where |
 |---|---|---|
-| M1 | Phases 1 to 3 merged; CI runs the test suite on SQLite and on PostgreSQL | repo |
-| M2 | Install PostgreSQL + pgvector (approved), create roles and an empty database; `init-db` to head | server |
-| M3 | Rehearsal: copy the latest **backup file** (never the live file) into PostgreSQL; verify; run the app against it on a staging port; compare Command Centre, M1 day, M2 day and payroll check outputs with SQLite | server, staging |
-| M4 | Shadow run, at least one week: nightly re-copy from the nightly backup and the same comparisons, results logged | server |
-| M5 | Cutover, outside 09:00 to 11:00 IST: stop web and scheduled tasks, SQLite backup, final copy, verify, set `DB_PROFILE` to PostgreSQL in `.env`, start, smoke tests, re-enable tasks (with your go-ahead) | server |
-| M6 | Keep the SQLite file read-only for 90 days | server |
+| M1 | Phase 1 merged: PostgreSQL backend, lifted schema, `db-profile`, `db-copy` with verify and reverse copy; CI runs the suite on SQLite and on PostgreSQL | repo |
+| M2 | Install PostgreSQL + pgvector (approved), create roles and an empty database; `init-db` to head; backups with WAL archiving and the off-site copy working before any data arrives | server |
+| M3 | Profile a backup copy; fix or quarantine findings | server (read-only on the backup) |
+| M4 | Rehearsal: copy the latest **backup file** (never the live file); verify; run the app against it on a staging port; compare Command Centre, M1 day, M2 day and payroll check outputs with SQLite; rehearse the reverse copy too | server, staging |
+| M5 | Shadow week: nightly re-copy from the nightly backup and the same comparisons, results logged | server |
+| M6 | Cutover, outside 09:00 to 11:00 IST: stop web and scheduled tasks, SQLite backup, final copy, verify, set `DB_PROFILE` to PostgreSQL in `.env`, start, smoke tests, re-enable tasks (with your go-ahead) | server |
+| M7 | Keep the SQLite file read-only for 90 days | server |
 
-### 17.4 Rollback
+### 17.5 Rollback
 
 - **Before any write on PostgreSQL**: set `DB_PROFILE` back to `sqlite_prod`; SQLite was not changed.
-- **After writes on PostgreSQL**: stop tasks, run the reverse copy into a new SQLite file, verify, switch the profile.
-  This works while the PostgreSQL schema is still the lifted one (Phase 1 shape); it is rehearsed in M3.
-- **After new-only tables exist** (Phase 2 onwards): those tables have no SQLite home; rollback restores the PostgreSQL
-  point-in-time backup instead of going back to SQLite.
+- **After writes on PostgreSQL, until Phase 2 merges**: stop tasks, run the reverse copy into a new SQLite file, verify,
+  switch the profile. The schema is still the lifted shape, and this path is rehearsed in M4.
+- **From Phase 2 onwards**: PostgreSQL is the only database; rollback of a release is an Alembic downgrade or a
+  point-in-time restore (from the off-site copy if needed). The SQLite route is closed on purpose once the 90 days pass.
 
 ## 18. Build phases (each its own PR to `develop`, with tests)
 
 | Phase | Contents | Tests | Needs on the server |
 |---|---|---|---|
-| 1. Schema and migrations | PostgreSQL backend, domain schemas, foundation tables (`ref.company`, `ingest.*`, `audit.row_change`, `ops.outbox`), partitions, RLS scaffolding, copy tool with verify and reverse copy | full suite on SQLite; schema, copy and verify tests on PostgreSQL in CI (a Linux job with a PostgreSQL + pgvector service container, because the Windows runner cannot run service containers) | nothing |
-| 2. Ingestion | source registry, landing / staging / curated for every source in section 4, DQ rules and issues, aliases, lineage | each source replayed twice gives the same result (idempotent); DQ cases; lineage | nothing |
-| 3. API and speed | roles, RLS policies, session variables, `/api/v2` services, optimistic locking, history endpoints, Redis cache with version invalidation, precomputed summaries, `Server-Timing` and latency log | RLS tests per role; API tests; latency tests against the budget of section 13; cache correctness (no stale or cross-scope reads) | Redis (D7) for the speed part |
-| 4. APISIQ foundations | rename to APISIQ, SSE upgrade (section 12), `ai.*` tables, chunking, embedding worker, hybrid search as a `ContextSource`, test set and evaluation job, Ollama provider next to Groq / Gemini | test-set run in CI with a recorded model stub; SSE resume and cancel tests; RLS on chunks; freshness after edits | Ollama + embedding model (D3, D8) |
-| 5. Cutover | runbook, backups with WAL archiving, monitoring, rehearsal M3, shadow M4, cutover M5 | rehearsal report, restore test | PostgreSQL install (D1) |
-| 6. Local model and switch-over | model selection test (10.3), fine-tuning where needed (10.4), shadow (10.6), gate, switch, then removal of Groq and Gemini | 100% test set, shadow agreement, speed targets | hardware (D10) |
+| 1. Lift and migrate | PostgreSQL backend, the 49 tables lifted into domain schemas (same names and shapes), `db-profile`, `db-copy` with verify and reverse copy, backup / restore commands for PostgreSQL, `ai/dataquery.py` on PostgreSQL | full suite on SQLite and on PostgreSQL in CI (a Linux job with a PostgreSQL + pgvector service container, because the Windows runner cannot run service containers); copy round trip SQLite to PostgreSQL to SQLite is identical | nothing to merge |
+| Cutover | steps M2 to M7 of 17.4, with backups, off-site copy and monitoring live first | rehearsal report, restore test from the off-site copy | PostgreSQL install (D1), off-site location (D13) |
+| 2. Foundations and ingestion | `ref.company`, `ingest.*` (registry, distinct-version landing, quarantine, DQ, lineage), `audit.row_change`, `ops.outbox`, partitions, full punch timestamps, then every source of section 4 | each source replayed twice gives the same result; unchanged rows add no raw versions; DQ cases; night-shift punches | nothing |
+| 3. API and speed | roles, RLS, session variables, `/api/v2` services, optimistic locking, history endpoints, precomputed summaries, cache with data versions, `Server-Timing` and latency log, advisory locks, `LISTEN` / `NOTIFY` | RLS tests per role; API tests; load test against section 13; cache correctness (no stale or cross-scope reads) | Redis only if D7's rule triggers |
+| 4. APISIQ foundations | rename to APISIQ, SSE upgrade (12), fixed tools and calculator (10.8), exact / semantic answer cache rules, `ai.*` tables, chunking, embedding worker, hybrid search, regression and held-out sets with the evaluation job | evaluation with a recorded model stub in CI; tool tests; SSE resume and cancel tests; RLS on chunks | an embedding model (D3, D8) |
+| 5. Local model and switch-over | separate project after the hardware: model test (10.3), fine-tuning where needed (10.4), shadow, gate, switch, removal of Groq and Gemini (10.6) | 100% regression set, held-out score, shadow agreement, model speed targets | hardware (D10) |
 
-Phases 1 to 4 merge and run on SQLite in production without changing behaviour; PostgreSQL is used only after Phase 5.
-Phase 6 starts only on hardware that can run the model (section 14). The long-term domains of section 7 (leave rules,
-workflow, onboarding, documents, multi-company) get their tables in Phase 1 only where foundations need them
-(`company_id`, outbox, workflow core); the rest arrives with each feature.
+The cutover sits between Phase 1 and Phase 2. The long-term domains of section 7 (leave rules, workflow, onboarding, documents, multi-company)
+arrive with each feature after Phase 2.
 
 ## 19. Decisions needed
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Install PostgreSQL and pgvector on this server (Windows service, local connections only) | Yes, at Phase 5, after the rehearsal plan is ready. Until then nothing is installed |
+| D1 | Install PostgreSQL and pgvector on this server (Windows service, local connections only) | Yes, right after Phase 1 merges, for the cutover. Until then nothing is installed |
 | D2 | Tests against PostgreSQL | In GitHub CI (Linux service container). Locally optional: Docker Desktop is present on this machine but not running; it would be used only if you agree |
 | D3 | Who makes embeddings | A local Ollama embedding model (no text leaves the server); the download needs your approval at Phase 4 |
 | D4 | Remove the never-used `mssql` profile | Yes, replaced by `postgresql` |
 | D5 | Retention of raw API rows | 13 months (covers a full year of comparison); HR / legal approval still open for the existing matrix |
-| D6 | Scope of Phase 1 restructuring | Lift the 49 tables into domain schemas with the same names first (safe copy and rollback), then reshape table by table in later phases |
-| D7 | Redis on Windows | Redis in WSL2 (official packages, the route Redis documents for Windows), localhost only, started at boot. Alternatives: Docker, or Memurai (native, licence to check) |
-| D8 | Install Ollama | Yes, at Phase 4, as a Windows service bound to localhost (or on the AI machine of option B); models chosen by the test in 10.3 |
+| D6 | Scope of Phase 1 | Lift the 49 tables into domain schemas with the same names and shapes, cut over, then reshape on PostgreSQL |
+| D7 | Redis | Deferred. Added only if the load test shows a route that misses its budget after indexing and precomputing (section 11) |
+| D8 | Install Ollama | Embedding model at Phase 4 if it fits in memory next to PostgreSQL (measured first); the chat model only in Phase 5, as a Windows service bound to localhost (or on the AI machine of option B); models chosen by the test in 10.3 |
 | D9 | Store masked questions that users mark as wrong, for HR review and the test set | Yes, masked, HR-only, kept 12 months; this changes today's "conversations are not stored" rule and the retention matrix |
-| D10 | Hardware for the local model and fine-tuning | Option A of section 14 (32 GB RAM + NVIDIA GPU with 16 GB+); without it, Phase 6 waits and Groq / Gemini stay |
-| D11 | What "100% accuracy" means | 100% on the APISIQ test set and numbers only from the database (section 10.5), as a release gate |
-| D12 | Speed target | 25 ms p95 server-side for reads, cache hits and the first chat event; model answer time targets set after the model test (section 13) |
+| D10 | Hardware for the local model and fine-tuning | Option A of section 14 (32 GB RAM + NVIDIA GPU with 16 GB+); without it, Phase 5 waits and Groq / Gemini stay |
+| D11 | What "100% accuracy" means | 100% on the regression set, a held-out set that reports real accuracy, and numbers only from database tools (section 10.5) |
+| D12 | Speed targets | 25 ms p95 server-side for reads, cache hits and the first chat event; model: first word 2 s, data answer 8 s, and no slower than Groq today (section 13), fixed before the model test |
+| D13 | Backup recovery targets and off-site location | RPO 5 minutes, RTO 2 hours (1 working day if the server is lost); APIS names the second machine or network storage for the off-site copy |
