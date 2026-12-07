@@ -223,6 +223,7 @@ def test_assistant_query_on_postgresql_is_read_only_and_follows_permissions(sett
                                      FROM employee_day e JOIN day_upload d ON d.upload_id = e.upload_id
                                      WHERE d.is_current GROUP BY d.report_date ORDER BY d.report_date""", hr)
     assert out.splitlines() == ["2 row(s)", "report_date\tabsent", "2026-11-25\t1", "2026-11-27\t1"]
+    wrong: list[str] = []
     for sql, why in [("SELECT net_pay FROM pocket_salary", "Not allowed"),
                      ("SELECT password_hash FROM app_user", "Not allowed"),
                      ("SELECT username FROM app_user", "Not allowed"),
@@ -233,8 +234,14 @@ def test_assistant_query_on_postgresql_is_read_only_and_follows_permissions(sett
                      ("DELETE FROM employee_day", "Only one SELECT"),
                      ("SELECT 1; DROP TABLE employee", "Only one statement"),
                      ("SELECT * FROM nope", "SQL error")]:
-        with pytest.raises(dq.QueryError, match=why):
-            dq.run_postgres(engine, sql, hr)
+        try:
+            got = dq.run_postgres(engine, sql, hr)
+        except dq.QueryError as exc:
+            if why not in str(exc):
+                wrong.append(f"{sql!r}: refused with {exc}")
+        else:
+            wrong.append(f"{sql!r}: ran and returned {got[:200]!r}")
+    assert not wrong, "\n".join(wrong)
     admin = frozenset({"VIEW_INSIGHTS", "ADMIN_USERS", "VIEW_PAYROLL"})
     assert dq.run_postgres(engine, "SELECT COUNT(*) AS n FROM pocket_salary", admin).splitlines()[-1] == "1"
     with pytest.raises(dq.QueryError):

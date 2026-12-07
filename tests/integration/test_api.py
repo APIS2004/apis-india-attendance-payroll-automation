@@ -143,6 +143,7 @@ def test_spa_served_with_fallback_and_no_traversal(settings, engine, tmp_path):
 
 
 # ---------------------------------------------------------------- deployment health + Host check (DevOps phase B)
+@pytest.mark.sqlite_only
 def test_health_is_503_when_the_database_is_not_migrated(settings, tmp_path):
     from database.connection import create_db_engine
 
