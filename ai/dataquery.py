@@ -164,7 +164,10 @@ _BLOCKED = re.compile(r"(?i)\b(pg_\w+|lo_\w+|dblink\w*|current_setting|set_confi
 
 
 def schema_text(backend: str) -> str:
-    return SCHEMA if backend == "sqlite" else SCHEMA.replace(SQLITE_HEADER, POSTGRES_HEADER, 1)
+    if backend == "sqlite":
+        return SCHEMA
+    body = SCHEMA[len(SQLITE_HEADER):].replace("is_current = 1", "is_current")   # booleans are true / false there
+    return POSTGRES_HEADER + body
 
 
 def _plan_relations(node: dict, out: set[tuple[str, str]]) -> None:

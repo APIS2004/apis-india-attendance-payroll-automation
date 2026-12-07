@@ -249,7 +249,15 @@ def test_assistant_query_on_postgresql_is_read_only_and_follows_permissions(sett
     # a write hidden in a CTE is refused by the read-only transaction
     with pytest.raises(dq.QueryError):
         dq.run_postgres(engine, "WITH x AS (DELETE FROM employee_day RETURNING 1) SELECT * FROM x", admin)
-    assert "PostgreSQL" in dq.schema_text("postgresql") and "is_current = 1" not in dq.POSTGRES_HEADER
+
+
+def test_schema_text_speaks_each_database():
+    from ai import dataquery as dq
+
+    pg = dq.schema_text("postgresql")
+    assert pg.startswith(dq.POSTGRES_HEADER) and dq.SQLITE_HEADER not in pg
+    assert "is_current = 1" not in pg[len(dq.POSTGRES_HEADER):]          # booleans are true / false on PostgreSQL
+    assert dq.schema_text("sqlite") == dq.SCHEMA and "use is_current = 1" in dq.SCHEMA
 
 
 def test_denied_columns_are_found_in_a_postgresql_plan():
