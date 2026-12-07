@@ -94,6 +94,31 @@ correctness, history and access control first, and scale second.
 Pocket HRMS has no change feed or "modified since" filter (`docs/pocket-hrms-integration/CDC_INVESTIGATION.md`), so
 polling with content hashes stays the method.
 
+### 4.1 Both modules, end to end
+
+Everything in this blueprint applies to **both modules equally**: Module 1 (Head Office attendance, Pocket HRMS files
+and API) and Module 2 (Field Sales attendance, Bizom reports). Neither module is left on SQLite, on the old paths or
+outside APISIQ. Module 3 (Pocket HRMS data centre) and Module 4 (payroll) follow the same rules.
+
+| Part of the blueprint | Module 1: Head Office | Module 2: Field Sales |
+|---|---|---|
+| Sources (4) | Attendance Summary, Permission and On Duty files; HR typed permissions; routing master; Pocket HRMS punches, day status, holidays (API mode) | Bizom 20447, 4218, 6472 (upload and inbox); multi-day history report; Bizom staff list; holiday states |
+| Landing (5, 8) | each file kept with its hash; rows landed per file; API rows as distinct versions | each Bizom file kept with its hash; rows landed per file |
+| Curated tables (6) | `attendance.day_result`, `attendance.permission`, `attendance.on_duty`, `hr.routing_overlay`, monthly summaries | `sales.employee_day`, `sales.call`, `sales.location`, `sales.outlet`, `sales.photo`, `sales.day_score`, `sales.case`, `sales.history_day` |
+| History (6.2) | re-uploads kept (`is_current`), routing changes dated, every row change in `audit.row_change` | re-uploads kept, staff-list changes dated, review cases and every row change in `audit.row_change` |
+| Partitioning (6.4) | `attendance.punch_day` | `sales.call`, `sales.location` |
+| Data quality (8) | unknown codes, file versus API mismatches (`daily/reconcile.py`), routing conflicts, night-shift punches | people not in the master (`sales/pocket_match.py`), missing reports for a day, duplicate selfies and devices, location checks |
+| Retention (15, `DATA_RETENTION.md`) | daily rows and files per `jobs.keep_months`, month-end archive kept | locations, calls, device codes and selfie links per Sales `keep_months`, partitions dropped by month |
+| Access and RLS (9) | HR all; HODs their departments | HR all; managers, ASMs, zonal heads and HODs their teams |
+| APISIQ fixed tools (10.8) | `get_attendance`, `get_headcount` (Head Office, Plant, with the Sales-at-Head-Office override), `get_leave` | `get_sales_day`, team summaries, warning signs and risk scores |
+| Speed (13) | day and month views precomputed after each upload or sync | day, team and map views precomputed after each Bizom upload |
+| Live updates over SSE (12) | upload progress, sync progress, mail preparation | upload progress, scoring and photo-check progress, mail preparation |
+| Mail (`comms`) | `mail_item`, `email_log`, recipients | `sales_mail_item` |
+| Migration checks (17.4) | M1 day output, insights and mail list compared between SQLite and PostgreSQL | M2 day output, scores, cases and mail list compared between SQLite and PostgreSQL |
+| Tests per phase (18) | each phase runs M1's existing tests plus the new ones | each phase runs M2's existing tests plus the new ones |
+
+A phase is not done until it works for both modules.
+
 ## 5. Layers
 
 ```
@@ -603,7 +628,7 @@ Ingestion, history, APIs, vectors and APISIQ are then built on PostgreSQL.
 - **From Phase 2 onwards**: PostgreSQL is the only database; rollback of a release is an Alembic downgrade or a
   point-in-time restore (from the off-site copy if needed). The SQLite route is closed on purpose once the 90 days pass.
 
-## 18. Build phases (each its own PR to `develop`, with tests)
+## 18. Build phases (each its own PR to `develop`, with tests, covering Module 1 and Module 2)
 
 | Phase | Contents | Tests | Needs on the server |
 |---|---|---|---|
