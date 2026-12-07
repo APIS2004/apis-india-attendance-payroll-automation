@@ -209,6 +209,27 @@ export function SalesMailPage() {
 // ---------------------------------------------------------------- Settings
 const LIST = (v: string) => v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 
+export function parseCcLines(text: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(":");
+    if (at < 0) continue;
+    const key = line.slice(0, at).trim().toLowerCase();
+    const cc = LIST(line.slice(at + 1));
+    if (key && cc.length) out[key] = cc;
+  }
+  return out;
+}
+
+// Edited as free text and parsed on blur, so a half-typed line is not thrown away while typing.
+function CcLines({ value, onChange }: { value: Record<string, string[]>; onChange: (v: Record<string, string[]>) => void }) {
+  const shown = Object.entries(value).map(([k, v]) => `${k}: ${v.join(", ")}`).join("\n");
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  return <textarea rows={3} value={text} placeholder="team.head@example.com: cc.one@example.com, cc.two@example.com"
+    onChange={(e) => setText(e.target.value)} onBlur={() => onChange(parseCcLines(text))} />;
+}
+
 export function SalesSettingsPage() {
   const data = useApi<{ rules: SalesRules; email: SalesEmailSettings }>("/v1/sales/settings");
   const [rules, setRules] = useState<SalesRules | null>(null);
@@ -246,7 +267,15 @@ export function SalesSettingsPage() {
           <Field label="Director email(s)" hint="Comma separated. Empty = the Director's email is held.">
             <input value={email.director_emails.join(", ")} onChange={(e) => setEmail({ ...email, director_emails: LIST(e.target.value) })} /></Field>
           <Field label="HR email(s)"><input value={email.hr_emails.join(", ")} onChange={(e) => setEmail({ ...email, hr_emails: LIST(e.target.value) })} /></Field>
+          <Field label="Always CC" hint="Comma separated. Copied on every Field Sales email, daily and month-end.">
+            <input value={(email.always_cc ?? []).join(", ")} onChange={(e) => setEmail({ ...email, always_cc: LIST(e.target.value) })} /></Field>
+          <Field label="CC for one recipient" hint="One line per recipient: their email, a colon, then the CC addresses. Used instead of Always CC for that recipient.">
+            <CcLines value={email.recipient_cc ?? {}} onChange={(v) => setEmail({ ...email, recipient_cc: v })} /></Field>
           <Field label="Always BCC"><input value={email.always_bcc.join(", ")} onChange={(e) => setEmail({ ...email, always_bcc: LIST(e.target.value) })} /></Field>
+          <Field label="Never email" hint="Comma separated. These addresses never get a Field Sales email; their people go to the next level that gets an email.">
+            <input value={(email.never_recipients ?? []).join(", ")} onChange={(e) => setEmail({ ...email, never_recipients: LIST(e.target.value) })} /></Field>
+          <Field label="Query contact" hint={'Shown at the end of every email as "For any query, please contact ...". Empty = no line.'}>
+            <input type="email" value={email.query_contact ?? ""} onChange={(e) => setEmail({ ...email, query_contact: e.target.value || null })} /></Field>
           <Field label="Pilot: really send to" hint="Comma separated. While the mode is Test, emails to these addresses only are really sent (still after approval); everyone else stays in the outbox.">
             <input value={(email.pilot_live ?? []).join(", ")} onChange={(e) => setEmail({ ...email, pilot_live: LIST(e.target.value) })} /></Field>
           <Field label="Team emails go to">

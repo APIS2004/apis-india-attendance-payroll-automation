@@ -65,7 +65,7 @@ def plan(session: Session, up: SalesDayUpload) -> list[SalesMailItem]:
         flagged = sum(1 for r in scope if r.flags)
         subject = f"Daily Attendance | {up.report_date:%d-%b-%Y} | {rec.name}"          # build brief: one plain subject line
         item = SalesMailItem(upload_id=up.upload_id, report_date=up.report_date, recipient_key=rec.key[:200], recipient_name=rec.name[:200],
-                             role=rec.role, to_addrs=", ".join(rec.to) or None, subject=subject[:300],
+                             role=rec.role, to_addrs=", ".join(rec.to) or None, cc_addrs=", ".join(rec.cc) or None, subject=subject[:300],
                              content=json.dumps({"codes": sorted(rec.codes), "view": rec.view, "detail": sorted(rec.detail or rec.codes)}),
                              counts=json.dumps({"people": len(scope), "absent": cnt["ABSENT"], "late": cnt["LATE"], "flagged": flagged,
                                                 "attendance_pct": report.pct_of(scope)}),
@@ -97,6 +97,7 @@ def render(session: Session, item: SalesMailItem) -> tuple[str, str, list[Attach
         from sales import staffcheck
         ctx["staff_issues"] = staffcheck.issues(session, up.report_date)
     view = report.build_view(rows, json.loads(up.summary), c["view"], item.recipient_name, up.report_date, found, proof, ctx)
+    view["query_contact"] = cfg.query_contact
     staff_all = {e.code: e for e in session.scalars(select(SalesEmployee))} if c["view"] == "hr" else {}
     report.routing_sections(view, set(c["detail"]) if c.get("detail") and c["view"] == "team" else None,
                             routing.exceptions({r.code for r in rows}, staff_all) if c["view"] == "hr" else None)
@@ -147,7 +148,9 @@ def send_items(session: Session, items: list[SalesMailItem], actor: str, outbox,
             text = f"*** TEST EMAIL - in live use this goes to {would} ***\n\n" + text
             subject, to = f"[TEST] {subject}", [testing]
             cc = [a for a in cfg.test_cc if a.lower() != testing.lower()]
-        bcc = [] if testing else [a for a in cfg.always_bcc if a not in to]
+        if not testing:
+            cc = [a.strip() for a in (item.cc_addrs or "").split(",") if a.strip()]
+        bcc = [] if testing else [a for a in cfg.always_bcc if a not in to and a not in cc]
         msg = build_message(sender, to, subject, html, text, attachments, cc=cc, bcc=bcc)
         item.attempts += 1
         try:
@@ -169,6 +172,6 @@ def send_items(session: Session, items: list[SalesMailItem], actor: str, outbox,
 
 def item_dict(i: SalesMailItem) -> dict:
     return {"id": i.id, "report_date": i.report_date.isoformat(), "key": i.recipient_key, "name": i.recipient_name, "role": i.role,
-            "to": i.to_addrs or "", "subject": i.subject, "status": i.status, "note": i.note, "attempts": i.attempts,
+            "to": i.to_addrs or "", "cc": i.cc_addrs or "", "subject": i.subject, "status": i.status, "note": i.note, "attempts": i.attempts,
             "counts": json.loads(i.counts or "{}"), "sendable": i.status in (PENDING, FAILED),
             "sent_at": utc_iso(i.sent_at), "approved_by": i.approved_by}

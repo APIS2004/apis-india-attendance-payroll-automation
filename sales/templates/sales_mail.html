@@ -158,6 +158,7 @@
 
   <tr><td style="padding:8px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
   <tr><td style="padding:10px 24px;border-top:1px solid #e6e8ef;font-size:11px;color:#94a3b8;">
+    {% if v.query_contact %}<span style="font-size:13px;color:#1e2433;">For any query, please contact <a href="mailto:{{ v.query_contact }}" style="color:#1e5aa8;">{{ v.query_contact }}</a>.</span><br>{% endif %}
     Automated email from the APIS HR Portal. Please do not forward or reply.
   </td></tr>
 </table>
