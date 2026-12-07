@@ -73,6 +73,12 @@ python main.py db-copy --sqlite <newest nightly backup .db> --yes
   the Database page. Record the result here.
 - Rehearse the way back: `python main.py db-copy-back --to D:\APIS_rollback\attendance_rehearsal.db --yes`.
 
+### Rehearsal record
+
+| Date | Source | Result |
+|---|---|---|
+| 2026-12-07 | newest backup `attendance_20261207_132751.db` (241 MB), code of PR #75 (revision 0033) | profile: 899,705 rows in 70 tables, 0 errors, 1 warning (the 107 lower-case codes in `employee_day`); copy into `apis` and verify: every table identical, 0 set aside, 4 minutes; copy back to a new SQLite file and verify: identical, 53 seconds. Work files in `D:\APIS_rehearsal` (personal data: stays on the server). Staging-port comparison of the screens: not yet done. |
+
 ## 3. Shadow week
 
 Every night after the 23:30 backup: `db-copy --yes` from that backup and the same comparisons. A week without a
