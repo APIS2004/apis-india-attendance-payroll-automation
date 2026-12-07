@@ -79,6 +79,12 @@ python main.py db-copy --sqlite <newest nightly backup .db> --yes
 |---|---|---|
 | 2026-12-07 | newest backup `attendance_20261207_132751.db` (241 MB), code of PR #75 (revision 0033) | profile: 899,705 rows in 70 tables, 0 errors, 1 warning (the 107 lower-case codes in `employee_day`); copy into `apis` and verify: every table identical, 0 set aside, 4 minutes; copy back to a new SQLite file and verify: identical, 53 seconds. Work files in `D:\APIS_rehearsal` (personal data: stays on the server). Staging-port comparison of the screens: not yet done. |
 
+### Cutover record
+
+| Date | What |
+|---|---|
+| 2026-12-07, 17:38 to 17:52 IST | Production deploy of `main` (8129b18) first, then: auto-deploy and web tasks paused, final SQLite backup `attendance_20261207_173921.db`, `db-copy` of the stopped production file (1,036,096 rows in 70 tables, every table identical, 0 set aside). On the user's instruction PostgreSQL keeps only data dated 01-Dec-2026 or later: 785,877 older rows (attendance, uploads, mails, Pocket HRMS punches and day status, salary of November, Bizom data, job runs, activity and change logs) were removed from PostgreSQL in one transaction; masters, users, roles, permissions and settings were kept in full. The production SQLite file was not changed and is the full history. `.env` switched to `DB_PROFILE=postgresql` (previous `.env` kept outside the app folder); `main.py check` OK; web restarted, `/api/health` ok; first PostgreSQL backup (`pg_dump`, 7.5 MB, integrity ok); tasks re-enabled as they were. The shadow week was skipped by the user's decision. |
+
 ## 3. Shadow week
 
 Every night after the 23:30 backup: `db-copy --yes` from that backup and the same comparisons. A week without a
@@ -97,6 +103,6 @@ difference is the condition for the cutover.
 
 | When | How |
 |---|---|
-| Before anything was written to PostgreSQL | set `DB_PROFILE=sqlite_prod` in `.env`, restart. SQLite was not changed. |
-| After writes, before Phase 2 merges | stop tasks; `python main.py db-copy-back --to <new file> --yes`; point `DB_SQLITE_PATH` at it (or put it in place of the old file, keeping the old one); `DB_PROFILE=sqlite_prod`; restart. |
+| Before anything was written to PostgreSQL | set `DB_PROFILE=dev_sqlite` and `DB_SQLITE_PATH` to the kept file in `.env`, restart (the server runs `APP_ENV=testing`, where SQLite is still accepted). SQLite was not changed. |
+| After writes, before Phase 2 merges | stop tasks; `python main.py db-copy-back --to <new file> --yes`; point `DB_SQLITE_PATH` at it (or put it in place of the old file, keeping the old one); `DB_PROFILE=dev_sqlite`; restart. |
 | From Phase 2 on | PostgreSQL is the only database: Alembic downgrade of the release, or point-in-time restore from the WAL archive / off-site copy. |

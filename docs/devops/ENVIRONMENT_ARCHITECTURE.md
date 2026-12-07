@@ -18,7 +18,7 @@ Discovery was read-only. Nothing on GitHub, the server or the network was change
 | 10 | GitHub plan (Free/Pro) | **NOT VERIFIED** | matters: branch protection, environment reviewers, secret scanning and CodeQL on **private** repos depend on the plan |
 | 11 | Company internal server | **NOT ACCESSIBLE** | no computer attached to this session (`list_computer_folders`: none), and the cloud environment's network is `limited` with no allowed hosts. Everything about it below comes from scripts in the repo |
 | 12 | Server ↔ GitHub link | **CONNECTED BUT NOT VERIFIED** | `deploy/scripts/sync_from_github.ps1` pulls `origin/main` every 5 min. How the server authenticates to this private repo (PAT, `gh auth`, credential manager, deploy key) is **unknown — ACCESS REQUIRED** |
-| 13 | Production database | **NOT ACCESSIBLE** | SQLite file on the server (`sqlite_prod`, per `.env` template) |
+| 13 | Production database | **NOT ACCESSIBLE** | PostgreSQL 18 on the server, local connections only (`DB_PROFILE=postgresql`, per `.env` template) |
 | 14 | Gmail API | **NOT ACCESSIBLE** (secrets only on the server) | |
 | 15 | Claude Code cloud environment | **VERIFIED** | "Default" environment, limited network (package registries allowed), no secrets, no setup script |
 

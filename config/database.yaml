@@ -3,22 +3,16 @@
 #
 # Select the active profile with DB_PROFILE (default below).
 
-default_profile: dev_sqlite             # production: DB_PROFILE=sqlite_prod
+default_profile: dev_sqlite             # production: DB_PROFILE=postgresql (the only production database)
 
 profiles:
-  # Temporary development database. NOT a production substitute (PRD 10.1).
-  # Rejected automatically when APP_ENV=production.
+  # Developer machines and the fast test suite only. Production refuses SQLite (APP_ENV=production).
+  # The SQLite file of before the cutover is read by `db-copy` / `db-copy-back` only.
   dev_sqlite:
     backend: sqlite
     path: storage/dev/apis_mis_dev.db     # override: DB_SQLITE_PATH
 
-  # Production on a single Windows Server (WAL mode, busy timeout, daily backups - see docs/DEPLOYMENT.md).
-  sqlite_prod:
-    backend: sqlite
-    production: true
-    path: data/database/attendance.db     # override: DB_SQLITE_PATH (e.g. D:\APIS_Attendance_Automation\data\database\attendance.db)
-
-  # Target: PostgreSQL (docs/architecture/DATABASE_BLUEPRINT.md). Server-side, local connections only.
+  # Production: PostgreSQL (docs/architecture/DATABASE_BLUEPRINT.md). Server-side, local connections only.
   # Required env vars (server .env only): DB_HOST, DB_NAME, DB_USER, DB_PASSWORD. Optional: DB_PORT, DB_SSLMODE.
   postgresql:
     backend: postgresql

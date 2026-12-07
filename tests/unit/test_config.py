@@ -89,19 +89,22 @@ def test_missing_config_file_reported(config_copy):
 
 
 
-def test_production_profile_on_sqlite(isolated_env, monkeypatch, tmp_path):
-    """The Windows Server setup: production on the sqlite_prod profile, sign-in, HTTPS cookie, data outside the code."""
+def test_production_runs_on_postgresql_only(isolated_env, monkeypatch, tmp_path):
+    """The Windows Server setup: production on PostgreSQL, sign-in, HTTPS cookie, data outside the code; SQLite refused."""
     from core.config import load_settings
 
-    for k, v in {"APP_ENV": "production", "DB_PROFILE": "sqlite_prod", "DB_SQLITE_PATH": str(tmp_path / "attendance.db"),
+    for k, v in {"APP_ENV": "production", "DB_PROFILE": "postgresql",
                  "AUTH_MODE": "local", "APP_SECRET_KEY": "x" * 48, "API_COOKIE_SECURE": "true",
                  "APP_INBOX_DIR": str(tmp_path / "inbox")}.items():
         monkeypatch.setenv(k, v)
     s = load_settings()
-    assert s.environment == "production" and s.database.production and s.api.cookie_secure
+    assert s.environment == "production" and s.database.backend == "postgresql" and s.api.cookie_secure
     assert s.jobs.inbox_dir == tmp_path / "inbox"
     monkeypatch.setenv("DB_PROFILE", "dev_sqlite")
-    with pytest.raises(Exception, match="development SQLite profile"):
+    with pytest.raises(Exception, match="PostgreSQL only"):
+        load_settings()
+    monkeypatch.setenv("DB_PROFILE", "sqlite_prod")                    # the old production profile is gone
+    with pytest.raises(Exception, match="sqlite_prod"):
         load_settings()
 
 
@@ -124,7 +127,7 @@ def test_production_env_template_loads(isolated_env, monkeypatch, tmp_path):
         load_settings()
     monkeypatch.setenv("APP_SECRET_KEY", "k" * 48)
     s = load_settings()
-    assert s.environment == "production" and s.database.production and s.api.cookie_secure and s.auth.mode == "local"
+    assert s.environment == "production" and s.database.backend == "postgresql" and s.api.cookie_secure and s.auth.mode == "local"
 
 
 def test_allowed_hosts_from_env_and_validation(isolated_env):
