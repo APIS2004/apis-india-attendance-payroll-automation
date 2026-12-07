@@ -5,7 +5,7 @@ import { useApi } from "../api/useApi";
 import type { UploadOptions, UploadResult } from "../api/types";
 import { Card, KpiCard, Notice, PageHeader } from "../components/ui";
 import { Icon } from "../components/icons";
-import { HighlightList } from "./InsightsPage";
+import { HighlightList } from "../components/HighlightList";
 import { formatDate } from "../format";
 import { PermissionEntryCard } from "./PermissionEntryCard";
 
@@ -201,7 +201,7 @@ export function UploadPage() {
               : result.send_note ?? ""}{" "}
             {waiting > 0 && <><Link to={`/mail?date=${result.report_date}`}><strong>Review and approve {waiting} email(s) →</strong></Link>{" "}</>}
             {result.auto_sent && <><Link to={`/mail?date=${result.report_date}`}>See the emails →</Link>{" "}</>}
-            <Link to={`/insights?date=${result.report_date}`}>Open insights →</Link>
+            <Link to={`/reports?from=${result.report_date}&to=${result.report_date}`}>Open the day in the attendance report →</Link>
           </Notice>
           <div className="kpi-grid">
             <KpiCard label="Attendance" value={s.attendance_pct === null ? "—" : `${s.attendance_pct}%`} />
@@ -220,7 +220,7 @@ export function UploadPage() {
             <div className="next-steps">
               {waiting > 0 && <Link className="btn btn-primary btn-inline" to={`/mail?date=${result.report_date}`}><Icon name="mail" className="btn-icon" /> Review and approve {waiting} email(s)</Link>}
               {result.auto_sent && <Link className="btn btn-primary btn-inline" to={`/mail?date=${result.report_date}`}><Icon name="mail" className="btn-icon" /> See the emails</Link>}
-              <Link className="btn btn-ghost btn-inline" to={`/insights?date=${result.report_date}`}><Icon name="insights" className="btn-icon" /> Open insights</Link>
+              <Link className="btn btn-ghost btn-inline" to={`/reports?from=${result.report_date}&to=${result.report_date}`}><Icon name="reports" className="btn-icon" /> Open attendance report</Link>
               {(!result.permission_file || !result.onduty_file) && <span className="muted small" style={{ alignSelf: "center" }}>
                 The {[!result.permission_file && "Permission Report", !result.onduty_file && "On Duty Report"].filter(Boolean).join(" and ")} of this day can still be uploaded here.</span>}
             </div>

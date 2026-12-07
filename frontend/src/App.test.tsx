@@ -17,9 +17,7 @@ const MAIL_ITEM = (key: string, name: string, status: MailItem["status"], extra:
 
 const NAV = [
   { section: "Daily attendance", title: "Upload", slug: "upload", implemented: true, phase: null },
-  { section: "Daily attendance", title: "Insights", slug: "insights", implemented: true, phase: null },
   { section: "Daily attendance", title: "Approve emails", slug: "mail", implemented: true, phase: null },
-  { section: "Daily attendance", title: "Email log", slug: "emails", implemented: true, phase: null },
   { section: "Reports", title: "Attendance report", slug: "reports", implemented: true, phase: null },
   { section: "Reports", title: "Employee report", slug: "employee-report", implemented: true, phase: null },
   { section: "Setup", title: "Employees", slug: "employees", implemented: true, phase: null },
@@ -89,14 +87,13 @@ const api = (me: Me, extra: Handler = () => json(404, { detail: "nope" })): Hand
 
 const CC_NAV = [
   { section: "Overview", title: "Command Centre", slug: "command-centre", implemented: true, phase: null },
-  { section: "Attendance Automation", title: "Insights", slug: "insights", implemented: true, phase: null },
-  { section: "Attendance Automation", title: "Overview", slug: "sales", implemented: true, phase: null, path: "/sales" },
+  { section: "Attendance Automation", title: "Upload", slug: "upload", implemented: true, phase: null },
   { section: "Attendance Automation", title: "Upload centre", slug: "sales-upload", implemented: true, phase: null, path: "/sales/upload" },
+  { section: "Attendance Automation", title: "API mode (Pocket HRMS)", slug: "api-mode", implemented: true, phase: null },
   { section: "Attendance Automation", title: "Day map", slug: "sales-map", implemented: true, phase: null, path: "/sales/map", hidden: true },
-  { section: "Staff & Attendance", title: "Staff directory", slug: "staff-management", implemented: true, phase: null },
   { section: "Payroll Management", title: "Payroll", slug: "payroll", implemented: false, phase: null },
-  { section: "Data Synchronization", title: "Sync centre", slug: "sync-centre", implemented: true, phase: null },
-  { section: "Settings", title: "Users", slug: "users", implemented: true, phase: null },
+  { section: "Payroll Management", title: "Payroll run", slug: "payroll-run", implemented: true, phase: null, path: "/payroll/run" },
+  { section: "Settings", title: "Head Office settings", slug: "settings", implemented: true, phase: null },
 ];
 const CC_ME: Me = { ...OPERATOR, navigation: CC_NAV };
 
@@ -148,15 +145,46 @@ test("one Command Centre shell: opens on the Command Centre, all modules in one 
   renderApp();
   expect(await screen.findByRole("heading", { level: 1, name: "Command Centre" })).toBeInTheDocument();
   const nav = screen.getByRole("complementary", { name: "Main navigation" });
-  for (const [name, href] of [["Command Centre", "/command-centre"], ["Insights", "/insights"], ["Overview", "/sales"],
-    ["Upload centre", "/sales/upload"], ["Staff directory", "/staff-management"], ["Sync centre", "/sync-centre"], ["Users", "/users"]]) {
+  for (const [name, href] of [["Command Centre", "/command-centre"], ["Upload", "/upload"], ["Upload centre", "/sales/upload"],
+    ["API mode (Pocket HRMS)", "/api-mode"], ["Payroll run", "/payroll/run"]]) {
     expect(within(nav).getByRole("link", { name })).toHaveAttribute("href", href);
   }
-  expect(within(nav).getByRole("link", { name: /Payroll/ })).toHaveTextContent("Soon");
+  expect(within(nav).getByRole("link", { name: "Command Centre" })).toHaveAttribute("aria-current", "page");
+  expect(within(nav).getByRole("link", { name: /^Payrolls*Soon/ })).toHaveTextContent("Soon");
   expect(within(nav).queryByRole("link", { name: "Day map" })).not.toBeInTheDocument();          // hidden detail page
-  expect(within(nav).getByText("M1·M2")).toBeInTheDocument();
-  expect(within(nav).getByText("M4")).toBeInTheDocument();
+  expect(within(nav).queryByRole("button", { name: "Overview" })).not.toBeInTheDocument();       // a one-entry section has no header
   expect(screen.queryByRole("link", { name: /Switch module/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#main-content");
+});
+
+test("sidebar: sections fold, arrow keys move through items, Ctrl+B narrows the menu to icons", async () => {
+  localStorage.clear();
+  mockFetch(api(CC_ME, (url) => (url.endsWith("/v1/command-centre") ? json(200, CC) : json(404, { detail: "nope" }))));
+  renderApp();
+  await screen.findByRole("heading", { level: 1, name: "Command Centre" });
+  const nav = screen.getByRole("complementary", { name: "Main navigation" });
+  const payroll = within(nav).getByRole("button", { name: "Payroll Management" });
+  expect(payroll).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(payroll);
+  expect(payroll).toHaveAttribute("aria-expanded", "false");
+  expect(within(nav).queryByRole("link", { name: "Payroll run" })).not.toBeInTheDocument();
+  expect(JSON.parse(localStorage.getItem("apis.nav.folded") ?? "[]")).toEqual(["Payroll Management"]);
+  payroll.focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(payroll).toHaveAttribute("aria-expanded", "true");
+  within(nav).getByRole("link", { name: "Command Centre" }).focus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(within(nav).getByRole("button", { name: "Attendance Automation" })).toHaveFocus();
+  await userEvent.keyboard("{End}");
+  expect(within(nav).getByRole("link", { name: "Head Office settings" })).toHaveFocus();
+
+  await userEvent.keyboard("{Control>}b{/Control}");
+  expect(nav).toHaveClass("rail");
+  expect(within(nav).getByRole("button", { name: "Expand menu (Ctrl+B)" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(nav).getByRole("link", { name: "Upload centre" })).toHaveAttribute("title", "Upload centre");
+  await userEvent.click(within(nav).getByRole("button", { name: "Expand menu (Ctrl+B)" }));
+  expect(nav).not.toHaveClass("rail");
+  localStorage.clear();
 });
 
 test("Command Centre: module health, sourced attention items and drill-down to the people behind a number", async () => {
@@ -316,15 +344,6 @@ test("Command Centre: live today from Pocket HRMS opens its people, history, Poc
   await waitFor(() => expect(seen.some((u) => u.includes("/v1/command-centre/people-events?days=365"))).toBe(true));
 });
 
-test("Head Office insights keep their KPIs, highlights and downloads inside the shell", async () => {
-  mockFetch(api(OPERATOR));
-  renderApp("/insights");
-  expect(await screen.findByText("Attendance 68.8% of 8 tracked employees.")).toBeInTheDocument();
-  expect(screen.getAllByText("68.8%").length).toBeGreaterThan(0);
-  expect(screen.getByRole("link", { name: "Excel" })).toHaveAttribute("href", "/api/v1/days/2026-11-13/excel?scope=ALL");
-  expect(screen.getByRole("link", { name: "HTML dashboard" })).toHaveAttribute("href", "/api/v1/days/2026-11-13/dashboard?scope=ALL");
-  expect(screen.queryByRole("button", { name: /Sign (in|out)/ })).not.toBeInTheDocument();
-});
 
 test("first sign-in with the bootstrap account shows only the change-password screen", async () => {
   const forced: Me = { ...CC_ME, username: "root", navigation: [], auth_mode: "local", must_change_password: true };
@@ -370,62 +389,14 @@ test("payroll dashboard: draft policy keeps payslips back, readiness and runs by
   expect(screen.getAllByText("₹1,94,450").length).toBeGreaterThan(0);
 });
 
-test("sync centre shows each API, the last error and runs a manual sync", async () => {
-  const posted: string[] = [];
-  const centre = { token_configured: true, schedule: "every 10 min (automatic, in the web app)", apis: {
-    employees: { label: "Employee Master API", status: "SUCCESS", next_due: "2026-11-14T04:00:00Z", last_run: null,
-      last_success: { id: 1, status: "SUCCESS", started_at: "2026-11-14T03:00:00Z", finished_at: "2026-11-14T03:00:05Z", seconds: 5, fetched: 2469,
-        inserted: 0, updated: 3, unchanged: 2465, rejected: 1, unmatched: 0, error_kind: null, error: null, triggered_by: "scheduler",
-        target_from: null, target_to: null, details: { duplicate_codes: ["SL00157"] } } },
-    attendance: { label: "Attendance API", status: "FAILED", next_due: null, last_success: null,
-      last_run: { id: 2, status: "FAILED", started_at: "2026-11-14T03:15:00Z", finished_at: "2026-11-14T03:15:02Z", seconds: 2, fetched: 0, inserted: 0,
-        updated: 0, unchanged: 0, rejected: 0, unmatched: 0, error_kind: "TIMEOUT", error: "Pocket HRMS did not answer", triggered_by: "scheduler",
-        target_from: "2026-11-13", target_to: "2026-11-14", details: null } } },
-    history: [] };
-  mockFetch(api(CC_ME, (url, init) => {
-    if (url.endsWith("/v1/sync-centre")) return json(200, centre);
-    if (url.endsWith("/v1/staff/sync") && init?.method === "POST") { posted.push(url); return json(200, { status: "SUCCESS" }); }
-    return json(404, { detail: "nope" });
-  }));
-  renderApp("/sync-centre");
-  expect(await screen.findByText("TIMEOUT: Pocket HRMS did not answer")).toBeInTheDocument();
-  expect(screen.getByText(/Duplicate codes kept as one record/)).toHaveTextContent("SL00157");
-  expect(screen.getByText("2469")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
-  await waitFor(() => expect(posted).toHaveLength(1));
-});
 
-test("employee table filters by status chip and search", async () => {
-  mockFetch(api(OPERATOR));
-  renderApp("/insights");
-  expect(await screen.findByText("Asha Synth")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Late" }));
-  expect(screen.queryByText("Asha Synth")).not.toBeInTheDocument();
-  expect(screen.getByText("Charu Synth")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "All" }));
-  await userEvent.type(screen.getByLabelText("Search employees"), "bimal");
-  expect(screen.getByText("Bimal Synth")).toBeInTheDocument();
-  expect(screen.queryByText("Charu Synth")).not.toBeInTheDocument();
-});
 
-test("report selector switches to a category or an HOD's own people", async () => {
-  mockFetch(api(OPERATOR));
-  renderApp("/insights");
-  await screen.findByText("Attendance 68.8% of 8 tracked employees.");
-  await userEvent.selectOptions(screen.getByLabelText("Report for"), "Plant");
-  expect(screen.getByText("Plant highlight.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Excel" })).toHaveAttribute("href", "/api/v1/days/2026-11-13/excel?scope=Plant");
-  await userEvent.selectOptions(screen.getByLabelText("Report for"), "HOD:Ravi Kumar");
-  expect(screen.getByText("Ravi highlight.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Excel" })).toHaveAttribute("href", "/api/v1/days/2026-11-13/excel?scope=HOD%3ARavi%20Kumar");
-  expect(screen.getByText("Asha Synth")).toBeInTheDocument();
-  expect(screen.queryByText("Charu Synth")).not.toBeInTheDocument();
-});
 
 test("viewers do not see upload, settings or the send button", async () => {
   mockFetch(api(VIEWER));
-  renderApp("/insights");
-  await screen.findByText("Attendance 68.8% of 8 tracked employees.");
+  renderApp("/mail");
+  await screen.findByRole("complementary", { name: "Main navigation" });
+  expect(screen.queryByRole("link", { name: "Upload" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Send emails" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
 });
@@ -556,7 +527,7 @@ test("employees: HOD card filters, team panel, add employee and mark Left", asyn
     if (url.endsWith("/v1/employees/SL1/left")) return json(200, EMP("SL1", "Asha Synth", "Production", "Ravi Kumar", "lead.one", "LEFT"));
     return json(404, {});
   }));
-  renderApp("/employees");
+  renderApp("/employees?view=employees");
   await screen.findByText("Charu Synth");
   expect(screen.queryByText("Dev Gone")).not.toBeInTheDocument();            // Left hidden by default
   await userEvent.click(screen.getByRole("button", { name: /Ravi Kumar/ }));
@@ -588,7 +559,7 @@ test("employees: HOD card filters, team panel, add employee and mark Left", asyn
 test("viewers see employees read-only", async () => {
   mockFetch(api({ ...VIEWER, navigation: NAV.filter((p) => p.slug === "employees") }, (url) =>
     (url.endsWith("/v1/employees") ? json(200, EMPLOYEES) : json(200, []))));
-  renderApp("/employees");
+  renderApp("/employees?view=employees");
   await screen.findByText("Charu Synth");
   expect(screen.queryByRole("button", { name: "Add employee" })).not.toBeInTheDocument();
   expect(screen.queryByText("Import Excel")).not.toBeInTheDocument();

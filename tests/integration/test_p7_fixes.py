@@ -89,7 +89,7 @@ def test_bootstrap_leftover_in_monitor_and_command_centre(engine, monkeypatch):
     assert ops.check_bootstrap(engine).status is ops.Status.WARN
     with session_scope(engine) as s:
         item = {i["key"]: i for i in cc.summary(s, token_configured=False)["attention"]}["security_bootstrap"]
-    assert item["count"] == 2 and item["link"] == "/users" and "root" not in item["title"]
+    assert item["count"] == 2 and item["link"] is None and "root" not in item["title"]
     monkeypatch.delenv(bootstrap.PASSWORD_ENV)
     with session_scope(engine) as s:
         s.scalar(select(AppUser)).must_change_password = False

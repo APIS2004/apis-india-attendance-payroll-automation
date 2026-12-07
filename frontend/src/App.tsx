@@ -6,52 +6,36 @@ import { Loading, Notice, PageHeader } from "./components/ui";
 import { AccountPage, ChangePasswordScreen } from "./pages/AccountPage";
 import { AutomationPage } from "./pages/AutomationPage";
 import { CommandCentrePage } from "./pages/CommandCentrePage";
-import { DatabasePage } from "./pages/DatabasePage";
-import { EmailsPage } from "./pages/EmailsPage";
 import { MailPage } from "./pages/MailPage";
-import { EmployeesPage } from "./pages/EmployeesPage";
+import { FsRoutingMasterPage, HoRoutingMasterPage } from "./pages/RoutingMasterPage";
 import { EmployeeReportPage, ReportsPage } from "./pages/ReportsPage";
-import { HomePage } from "./pages/HomePage";
-import { InsightsPage } from "./pages/InsightsPage";
 import { LoginPage, UnavailablePage } from "./pages/LoginPage";
 import { PayrollDashboardPage } from "./pages/payroll/PayrollDashboardPage";
 import { PayrollPolicyPage } from "./pages/payroll/PayrollPolicyPage";
 import { PayrollRunPage } from "./pages/payroll/PayrollRunPage";
 import { PayslipsPage } from "./pages/payroll/PayslipsPage";
 import { SalaryMasterPage } from "./pages/payroll/SalaryMasterPage";
-import { ExpensesPage, PayrollCheckPage, PayrollSalaryPage, TimesheetsPage } from "./pages/PocketReportsPages";
+import { PayrollCheckPage, PayrollSalaryPage, TimesheetsPage } from "./pages/PocketReportsPages";
 import { ApiModePage } from "./pages/ApiModePage";
 import { ApiCoveragePage } from "./pages/ApiCoveragePage";
-import { SalesAutomationPage, SalesEmailLogPage, SalesEmployeePage, SalesReportPage } from "./sales/more";
+import { SalesAutomationPage, SalesEmployeePage, SalesReportPage } from "./sales/more";
 import { SalesCalibrationPage, SalesCasesPage, SalesMapPage } from "./sales/geo";
 import { SalesPhotosPage } from "./sales/photos";
-import { SalesDayPage, SalesMailPage, SalesOverview, SalesSettingsPage, SalesStaffPage, SalesUpload } from "./sales/pages";
-import { SalesRoutingPage } from "./sales/routing";
+import { SalesMailPage, SalesSettingsPage, SalesUpload } from "./sales/pages";
 import { SettingsPage } from "./pages/SettingsPage";
-import { StaffManagementPage } from "./pages/StaffManagementPage";
-import { SyncCentrePage } from "./pages/SyncCentrePage";
 import { UploadPage } from "./pages/UploadPage";
-import { UsersPage } from "./pages/UsersPage";
-import { AuditLogPage } from "./pages/AuditLogPage";
-import { PageUsePage } from "./pages/PageUsePage";
-import { DataReportsPage } from "./pages/DataReportsPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 
 // Routes exist only for screens the API lists for this user; the API checks permissions on every call.
 const SCREENS: Record<string, ComponentType> = {
   "command-centre": CommandCentrePage,
-  home: HomePage,
   upload: UploadPage,
-  insights: InsightsPage,
   mail: MailPage,
-  emails: EmailsPage,
-  employees: EmployeesPage,
+  employees: HoRoutingMasterPage,
   automation: AutomationPage,
   reports: ReportsPage,
   "employee-report": EmployeeReportPage,
   settings: SettingsPage,
-  database: DatabasePage,
-  "staff-management": StaffManagementPage,
   payroll: PayrollDashboardPage,
   "payroll-run": PayrollRunPage,
   "payroll-master": SalaryMasterPage,
@@ -62,16 +46,8 @@ const SCREENS: Record<string, ComponentType> = {
   "api-mode": ApiCoveragePage,
   "api-mode-settings": ApiModePage,
   timesheets: TimesheetsPage,
-  expenses: ExpensesPage,
-  "sync-centre": SyncCentrePage,
-  users: UsersPage,
-  "audit-log": AuditLogPage,
-  "page-use": PageUsePage,
-  "data-reports": DataReportsPage,
   analytics: AnalyticsPage,
-  sales: SalesOverview,
   "sales-upload": SalesUpload,
-  "sales-day": SalesDayPage,
   "sales-mail": SalesMailPage,
   "sales-cases": SalesCasesPage,
   "sales-calibration": SalesCalibrationPage,
@@ -79,10 +55,8 @@ const SCREENS: Record<string, ComponentType> = {
   "sales-map": SalesMapPage,
   "sales-report": SalesReportPage,
   "sales-employee": SalesEmployeePage,
-  "sales-emails": SalesEmailLogPage,
   "sales-automation": SalesAutomationPage,
-  "sales-staff": SalesStaffPage,
-  "sales-routing": SalesRoutingPage,
+  "sales-routing": FsRoutingMasterPage,
   "sales-settings": SalesSettingsPage,
 };
 

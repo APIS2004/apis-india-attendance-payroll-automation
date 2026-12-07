@@ -1,43 +1,86 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, vi } from "vitest";
-import { ApiCoveragePage } from "./ApiCoveragePage";
+import { FeedbackProvider } from "../components/feedback";
+import { ApiCoveragePage, ago } from "./ApiCoveragePage";
 
-const sync = (status = "SUCCESS", stale = false) => ({ type: "DAY_STATUS", status, at: "2026-11-30T05:40:00Z", stale, error: null });
+let perms = ["VIEW_INSIGHTS", "MANAGE_EMPLOYEES"];
+vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: (p: string) => perms.includes(p) }) }));
+
+const NOW = Date.parse("2026-11-30T06:00:00Z");
+const run = (over: object) => ({ id: 1, status: "SUCCESS", started_at: "2026-11-30T05:50:00Z", finished_at: "2026-11-30T05:50:04Z", seconds: 4,
+  fetched: 2469, inserted: 2, updated: 5, unchanged: 2462, rejected: 0, error_kind: null, error: null, triggered_by: "scheduler",
+  sync_type: "EMPLOYEES", target_from: null, target_to: null, ...over });
+const SYNC = {
+  token_configured: true, schedule: "every 10 min",
+  apis: {
+    employees: { label: "Employee master", status: "SUCCESS", next_due: "2026-11-30T06:10:00Z", last_run: null, last_success: run({}) },
+    attendance: { label: "Attendance", status: "FAILED", next_due: null, last_success: null,
+      last_run: run({ id: 2, status: "FAILED", fetched: 0, error_kind: "TIMEOUT", error: "Pocket HRMS did not answer", sync_type: "ATTENDANCE" }) },
+  },
+  history: [run({ id: 2, status: "FAILED", fetched: 0, sync_type: "ATTENDANCE" }), run({})],
+};
 const COV = {
-  generated_at: "2026-11-30T06:00:00Z",
-  summary: { API: 1, PARTIAL: 1, MANUAL: 1, MISSING: 0 },
+  generated_at: "2026-11-30T06:00:00Z", summary: { API: 1, PARTIAL: 0, MANUAL: 1, MISSING: 0 },
   rows: [
-    { key: "ho_day_status", area: "HO/Plant attendance", need: "Day status, planned shift and punches per person", replaces: "Attendance Summary upload",
-      source: "Pocket HRMS · Get Attendance", status: "API", have: 690, of: 698, pct: 98.9, last_sync: sync(), note: "Last day synced: 29-Nov-2026" },
-    { key: "ho_permissions", area: "HO/Plant attendance", need: "Permissions", replaces: "Permission Report upload",
-      source: "None - not in any Pocket HRMS API", status: "MANUAL", have: null, of: null, pct: null, last_sync: null, note: "Entered manually." },
-    { key: "reporting_manager", area: "Routing", need: "Reporting manager of each person", replaces: "Reporting manager column (manual)",
-      source: "Pocket HRMS · Employee master", status: "PARTIAL", have: 300, of: 698, pct: 43, last_sync: sync("FAILED"), note: "" },
+    { key: "ho_day_status", need: "Day status per person", source: "Get Attendance", status: "API", have: 690, of: 698, pct: 98.9 },
+    { key: "ho_permissions", need: "Permissions", source: "Manual entry", status: "MANUAL", have: null, of: null, pct: null },
   ],
-  readiness: { mode: "parallel", ready: false, blockers: ["3 Pocket HRMS value(s) are not mapped (API mode settings)."],
-    still_manual: ["Permissions (no Pocket HRMS API)", "Bizom reports (no Bizom API connected)"] },
+  readiness: { mode: "parallel", ready: false, blockers: ["3 Pocket HRMS values are not mapped"], still_manual: [] },
 };
 
-afterEach(() => vi.restoreAllMocks());
+function mock() {
+  const posted: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = url.includes("/v1/staff/sync") && init?.method === "POST" ? (posted.push(url), { status: "SUCCESS" })
+      : url.includes("/v1/sync-centre") ? SYNC : url.includes("/v1/api-mode/coverage") ? COV : null;
+    return Promise.resolve(new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404, headers: { "Content-Type": "application/json" } }));
+  }) as typeof fetch);
+  return posted;
+}
 
-test("API mode shows, per input, what the API delivers, what is manual and what still blocks API-first", async () => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(COV), { status: 200, headers: { "Content-Type": "application/json" } }));
-  render(<MemoryRouter><ApiCoveragePage /></MemoryRouter>);
-  expect(await screen.findByRole("heading", { name: "API mode (Pocket HRMS)" })).toBeInTheDocument();
-  expect(screen.getByText("Parallel run (compare only)")).toBeInTheDocument();
-  expect(screen.getByText(/3 Pocket HRMS value\(s\) are not mapped/)).toBeInTheDocument();
-  expect(screen.getByText(/Still manual whatever the mode: Permissions/)).toBeInTheDocument();
+afterEach(() => { vi.restoreAllMocks(); perms = ["VIEW_INSIGHTS", "MANAGE_EMPLOYEES"]; });
 
-  const ho = screen.getByRole("heading", { name: "HO/Plant attendance" }).closest(".card") as HTMLElement;
-  const rows = within(ho).getAllByRole("row");
-  expect(rows[1]).toHaveTextContent("Replaces: Attendance Summary upload");
-  expect(within(rows[1]!).getByText("From API")).toBeInTheDocument();
-  expect(rows[1]).toHaveTextContent("690 of 698 (98.9%)");
-  expect(within(rows[2]!).getByText("Manual")).toBeInTheDocument();
+test("relative times read naturally", () => {
+  expect(ago(null, NOW)).toBe("never");
+  expect(ago("2026-11-30T05:59:40Z", NOW)).toBe("just now");
+  expect(ago("2026-11-30T05:50:00Z", NOW)).toBe("10 min ago");
+  expect(ago("2026-11-30T03:00:00Z", NOW)).toBe("3 h ago");
+  expect(ago("2026-11-30T06:10:00Z", NOW)).toBe("in 10 min");
+});
 
-  const routing = screen.getByRole("heading", { name: "Routing" }).closest(".card") as HTMLElement;
-  expect(within(routing).getByText("API, incomplete")).toBeInTheDocument();
-  expect(within(routing).getByText(/failed/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "API mode settings" })).toHaveAttribute("href", "/api-mode/settings");
+test("API mode shows live feeds, the failure, inputs and runs, and syncs on demand", async () => {
+  const posted = mock();
+  render(<FeedbackProvider><MemoryRouter><ApiCoveragePage /></MemoryRouter></FeedbackProvider>);
+  expect(await screen.findByRole("heading", { level: 1, name: "API mode (Pocket HRMS)" })).toBeInTheDocument();
+  const glance = await screen.findByRole("list", { name: "Pocket HRMS at a glance" });
+  expect(within(glance).getByText("1 of 2")).toBeInTheDocument();
+  expect(within(glance).getByText("2,469")).toBeInTheDocument();
+  expect(await within(glance).findByText("Parallel run")).toBeInTheDocument();
+  expect(screen.getByText("Attendance: TIMEOUT - Pocket HRMS did not answer")).toBeInTheDocument();
+
+  const feeds = screen.getByRole("heading", { name: "Feeds" }).closest("section") as HTMLElement;
+  const employees = within(feeds).getByRole("row", { name: /Employee master/ });
+  expect(employees).toHaveTextContent("OK");
+  expect(employees).toHaveTextContent("2 / 5");
+  expect(within(feeds).getByRole("row", { name: /Attendance/ })).toHaveTextContent("Failed");
+
+  expect(screen.getByText(/3 Pocket HRMS values are not mapped/)).toBeInTheDocument();
+  expect(screen.getByText("Day status per person")).toBeInTheDocument();
+  expect(screen.getByText("690 / 698")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/api-mode/settings");
+
+  await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(await screen.findByText("Sync finished.")).toBeInTheDocument();
+});
+
+test("without MANAGE_EMPLOYEES there is no Sync now button", async () => {
+  perms = ["VIEW_INSIGHTS"];
+  mock();
+  render(<FeedbackProvider><MemoryRouter><ApiCoveragePage /></MemoryRouter></FeedbackProvider>);
+  await screen.findByRole("heading", { name: "Feeds" });
+  expect(screen.queryByRole("button", { name: "Sync now" })).not.toBeInTheDocument();
 });

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, vi } from "vitest";
-import { ExpensesPage, PayrollSalaryPage, TimesheetsPage } from "./PocketReportsPages";
+import { PayrollSalaryPage, TimesheetsPage } from "./PocketReportsPages";
 
 const respond = (body: unknown) => vi.spyOn(globalThis, "fetch").mockResolvedValue(
   new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -32,10 +32,3 @@ test("timesheets show Pocket HRMS's own columns and hours by project", async () 
   expect(screen.getByRole("columnheader", { name: /hoursTime/ })).toBeInTheDocument();
 });
 
-test("expense claims render whatever columns the report has", async () => {
-  respond({ columns: ["Employee Code", "Amount", "Status"], rows: [{ "Employee Code": "HO0001", Amount: 450, Status: "Pending" }],
-    total: 1, truncated: false, from: "2026-10-29", to: "2026-11-28" });
-  render(<MemoryRouter><ExpensesPage /></MemoryRouter>);
-  expect(await screen.findByText("450")).toBeInTheDocument();
-  expect(screen.getByText("Pending", { selector: "td" })).toBeInTheDocument();
-});

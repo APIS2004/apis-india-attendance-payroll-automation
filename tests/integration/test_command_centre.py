@@ -87,7 +87,7 @@ def test_numbers_and_drilldowns_come_from_the_real_pipelines(settings, staffed, 
         keys = {i["key"]: i for i in body["attention"]}
         assert keys["bizom_incomplete"]["count"] == 2 and keys["bizom_incomplete"]["severity"] == "fail"
         assert keys["pocket_unmatched"]["count"] == 1
-        assert keys["m1_absent"]["link"].startswith("/insights?date=2026-11-13")
+        assert keys["m1_absent"]["link"].startswith("/reports?from=2026-11-13&to=2026-11-13")
         for item in body["attention"]:                                 # every insight is explained and traceable
             assert item["source"] and item["rule"] and item["link"]
         assert {m["module"]: m["status"] for m in body["modules"]}["M2"] == "warn"

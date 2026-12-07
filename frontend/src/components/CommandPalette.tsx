@@ -29,7 +29,7 @@ export function CommandPalette({ pages, canSearchStaff, open, onClose }: {
       api.get<{ employees: { code: string; name: string; department: string | null; designation: string | null }[] }>(
         `/v1/staff/dashboard?q=${encodeURIComponent(term)}&page_size=6&status=ALL`)
         .then((r) => setPeople(r.employees.map((e) => ({ key: `e:${e.code}`, label: `${e.name} (${e.code})`,
-          hint: [e.department, e.designation].filter(Boolean).join(" · ") || "Employee", to: `/staff-management?q=${encodeURIComponent(e.code)}&status=ALL`, icon: "employees" }))))
+          hint: [e.department, e.designation].filter(Boolean).join(" · ") || "Employee", to: `/employee-report?code=${encodeURIComponent(e.code)}`, icon: "employee-report" }))))
         .catch(() => setPeople([]));
     }, 180);
     return () => clearTimeout(t);

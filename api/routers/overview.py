@@ -55,7 +55,7 @@ def overview(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Sett
                                       "link": "/employees"})
             if missing:
                 out["issues"].append({"kind": "info", "text": f"{missing} active employee(s) missing from the attendance file",
-                                      "link": f"/insights?date={latest.report_date.isoformat()}"})
+                                      "link": f"/reports?from={latest.report_date.isoformat()}&to={latest.report_date.isoformat()}"})
         if not latest.permission_path:
             out["issues"].append({"kind": "warn", "text": "The Permission Report of this day is not uploaded", "link": "/upload"})
         items = mail.items_for(db, latest.report_date)

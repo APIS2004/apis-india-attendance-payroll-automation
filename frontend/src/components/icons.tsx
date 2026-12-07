@@ -35,14 +35,24 @@ const PATHS: Record<string, string> = {
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 100-7 3.5 3.5 0 000 7z",
   check: "M4 12l5 5L20 6",
   alert: "M12 3l10 18H2zM12 10v5M12 18h.01",
+  route: "M6 19a2 2 0 100-4 2 2 0 000 4zM18 9a2 2 0 100-4 2 2 0 000 4zM6 15V9a4 4 0 014-4h6M18 9v2a4 4 0 01-4 4H8",
+  "api-mode": "M9 7V3m6 4V3M7 7h10v4a5 5 0 01-10 0zM12 16v5",
+  timesheets: "M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18zM3 3l3 3M21 3l-3 3",
+  "payroll-run": "M5 4h14v16H5zM10 9l5 3-5 3z",
+  "payroll-master": "M4 5h16v14H4zM8 9h8M8 13h8M8 17h5",
+  "payroll-payslips": "M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7",
+  "payroll-policy": "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6zM9 12l2 2 4-4",
+  "payroll-salary": "M7 5h10M7 9h10M7 5c4 0 6 1.5 6 4s-2 4-6 4l7 6",
+  "payroll-check": "M9 11l3 3 8-8M20 12v7a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1h11",
+  chevron: "M9 6l6 6-6 6",
+  "panel-left": "M4 4h16v16H4zM9 4v16",
 };
 
 /** Menu icon of a page: Field Sales pages reuse the matching Module 1 icon. */
 export const PAGE_ICON: Record<string, string> = {
-  sales: "field", "sales-upload": "upload", "sales-day": "insights", "sales-mail": "mail", "sales-cases": "flag",
-  "sales-calibration": "check", "sales-photos": "camera", "sales-map": "map", "sales-staff": "employees", "sales-routing": "mail",
-  "sales-automation": "automation", "sales-report": "reports", "sales-employee": "employee-report", "sales-emails": "emails",
-  "sales-settings": "settings",
+  employees: "route", "sales-routing": "route", "sales-upload": "upload", "sales-mail": "mail", "sales-cases": "flag",
+  "sales-calibration": "check", "sales-photos": "camera", "sales-map": "map", "sales-automation": "automation",
+  "sales-report": "reports", "sales-employee": "employee-report", "sales-settings": "settings",
 };
 
 export function Icon({ name, className }: { name: string; className?: string }) {

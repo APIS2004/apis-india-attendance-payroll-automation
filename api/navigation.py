@@ -25,23 +25,19 @@ SYNC = "Data Synchronization"
 REPORTS = "Reports"
 SETTINGS = "Settings"
 ADMIN = "Administration"
-SECTIONS = (OVERVIEW, ATTENDANCE, M4, SYNC, REPORTS, ADMIN, SETTINGS)
+SECTIONS = (OVERVIEW, ATTENDANCE, M4, REPORTS, SETTINGS)
 
 HO, FS = "HO", "FS"
 
 # Menu entries shared by several pages: key -> the title shown in the menu.
 ENTRIES = {
-    "att-overview": "Daily overview",
     "att-upload": "Data upload",
-    "att-insights": "Insights",
     "att-mail": "Approve emails",
     "att-automation": "Automation",
     "att-routing": "Routing master",
     "att-review": "Review",
-    "att-staff": "Staff & routing",
     "rep-attendance": "Attendance report",
     "rep-employee": "Employee report",
-    "rep-emails": "Email log",
     "settings": "Settings",
 }
 
@@ -82,13 +78,9 @@ class PageSpec:
 PAGES: tuple[PageSpec, ...] = (
     PageSpec(OVERVIEW, "Command Centre", "command-centre", Perm.VIEW_INSIGHTS),
     # Attendance Automation: Head Office / Plant (Pocket HRMS) and Field Sales (Bizom 20447 / 4218 / 6472) in one menu
-    PageSpec(ATTENDANCE, "Daily overview", "home", Perm.VIEW_INSIGHTS, entry="att-overview", side=HO),
-    PageSpec(ATTENDANCE, "Field Sales overview", "sales", Perm.VIEW_INSIGHTS, path="/sales", entry="att-overview", side=FS),
     PageSpec(ATTENDANCE, "Upload", "upload", Perm.UPLOAD_AND_SEND, entry="att-upload", side=HO),
     PageSpec(ATTENDANCE, "Upload centre", "sales-upload", Perm.UPLOAD_AND_SEND, path="/sales/upload", entry="att-upload",
              side=FS),
-    PageSpec(ATTENDANCE, "Insights", "insights", Perm.VIEW_INSIGHTS, entry="att-insights", side=HO),
-    PageSpec(ATTENDANCE, "Day insights", "sales-day", Perm.VIEW_INSIGHTS, path="/sales/day", entry="att-insights", side=FS),
     PageSpec(ATTENDANCE, "Approve emails", "mail", Perm.VIEW_INSIGHTS, entry="att-mail", side=HO),
     PageSpec(ATTENDANCE, "Approve emails (Field Sales)", "sales-mail", Perm.VIEW_INSIGHTS, path="/sales/mail",
              entry="att-mail", side=FS),
@@ -107,9 +99,6 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(ATTENDANCE, "Selfie checks", "sales-photos", Perm.VIEW_INSIGHTS, path="/sales/photos", entry="att-review",
              side=FS, tab="Selfie checks"),
     PageSpec(ATTENDANCE, "Day map", "sales-map", Perm.VIEW_INSIGHTS, path="/sales/map", hidden=True, side=FS),
-    PageSpec(ATTENDANCE, "Staff directory", "staff-management", Perm.VIEW_INSIGHTS, entry="att-staff", side=HO),
-    PageSpec(ATTENDANCE, "Sales staff & routing", "sales-staff", Perm.VIEW_INSIGHTS, path="/sales/staff",
-             entry="att-staff", side=FS),
     # Module 4 - payroll (salary figures: VIEW_PAYROLL only). Payslips go to employees only under an APIS-approved policy.
     PageSpec(M4, "Payroll dashboard", "payroll", Perm.VIEW_PAYROLL),
     PageSpec(M4, "Payroll run", "payroll-run", Perm.VIEW_PAYROLL, path="/payroll/run"),
@@ -118,7 +107,6 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(M4, "Payroll policy", "payroll-policy", Perm.VIEW_PAYROLL, path="/payroll/policy"),
     PageSpec(M4, "Latest salary (Pocket HRMS)", "payroll-salary", Perm.VIEW_PAYROLL, path="/payroll/salary"),
     PageSpec(M4, "Payroll check", "payroll-check", Perm.VIEW_PAYROLL, path="/payroll/check"),
-    PageSpec(SYNC, "Sync centre", "sync-centre", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Analytics & forecast", "analytics", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Attendance report", "reports", Perm.VIEW_INSIGHTS, entry="rep-attendance", side=HO),
     PageSpec(REPORTS, "Sales attendance report", "sales-report", Perm.VIEW_INSIGHTS, path="/sales/report",
@@ -126,19 +114,10 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(REPORTS, "Employee report", "employee-report", Perm.VIEW_INSIGHTS, entry="rep-employee", side=HO),
     PageSpec(REPORTS, "Sales employee report", "sales-employee", Perm.VIEW_INSIGHTS, path="/sales/employee",
              entry="rep-employee", side=FS),
-    PageSpec(REPORTS, "Email log", "emails", Perm.VIEW_INSIGHTS, entry="rep-emails", side=HO),
-    PageSpec(REPORTS, "Sales email log", "sales-emails", Perm.VIEW_INSIGHTS, path="/sales/emails", entry="rep-emails",
-             side=FS),
-    PageSpec(REPORTS, "Data sync & quality", "data-reports", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Timesheets & projects", "timesheets", Perm.VIEW_INSIGHTS),
-    PageSpec(REPORTS, "Expense claims", "expenses", Perm.VIEW_PAYROLL),
     PageSpec(SETTINGS, "Head Office settings", "settings", Perm.MANAGE_SETTINGS, entry="settings", side=HO),
     PageSpec(SETTINGS, "Sales settings", "sales-settings", Perm.MANAGE_SETTINGS, path="/sales/settings", entry="settings",
              side=FS),
-    PageSpec(ADMIN, "Users", "users", Perm.ADMIN_USERS),
-    PageSpec(ADMIN, "Audit log", "audit-log", Perm.ADMIN_USERS),
-    PageSpec(ADMIN, "Page use", "page-use", Perm.ADMIN_USERS),
-    PageSpec(ADMIN, "Database", "database", Perm.MANAGE_SETTINGS),
 )
 
 
