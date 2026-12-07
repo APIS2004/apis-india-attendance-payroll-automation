@@ -59,6 +59,10 @@ correctness, history and access control first, and scale second.
 7. **Secrets only in the server `.env`.** Never in the repo, config files, logs or PRs.
 8. **PostgreSQL first.** Caches (in-process now, Redis only if measurements need it) are never the source of truth.
 9. **Facts come from data, not from the model.** APISIQ answers numbers only from tool results.
+10. **Every module, no exceptions.** This design applies to all modules and screens of the portal, today's and future
+    ones: Command Centre, Module 1 (Head Office), Module 2 (Field Sales), Module 3 (Pocket HRMS data, staff), Module 4
+    (payroll), Sync, Reports and Analytics, Settings, Administration and APISIQ. Section 20 shows how each one maps.
+    A new module is accepted only if it uses the same schemas, landing, audit, access rules, speed targets and tests.
 
 ## 4. Data sources
 
@@ -93,31 +97,6 @@ correctness, history and access control first, and scale second.
 
 Pocket HRMS has no change feed or "modified since" filter (`docs/pocket-hrms-integration/CDC_INVESTIGATION.md`), so
 polling with content hashes stays the method.
-
-### 4.1 Both modules, end to end
-
-Everything in this blueprint applies to **both modules equally**: Module 1 (Head Office attendance, Pocket HRMS files
-and API) and Module 2 (Field Sales attendance, Bizom reports). Neither module is left on SQLite, on the old paths or
-outside APISIQ. Module 3 (Pocket HRMS data centre) and Module 4 (payroll) follow the same rules.
-
-| Part of the blueprint | Module 1: Head Office | Module 2: Field Sales |
-|---|---|---|
-| Sources (4) | Attendance Summary, Permission and On Duty files; HR typed permissions; routing master; Pocket HRMS punches, day status, holidays (API mode) | Bizom 20447, 4218, 6472 (upload and inbox); multi-day history report; Bizom staff list; holiday states |
-| Landing (5, 8) | each file kept with its hash; rows landed per file; API rows as distinct versions | each Bizom file kept with its hash; rows landed per file |
-| Curated tables (6) | `attendance.day_result`, `attendance.permission`, `attendance.on_duty`, `hr.routing_overlay`, monthly summaries | `sales.employee_day`, `sales.call`, `sales.location`, `sales.outlet`, `sales.photo`, `sales.day_score`, `sales.case`, `sales.history_day` |
-| History (6.2) | re-uploads kept (`is_current`), routing changes dated, every row change in `audit.row_change` | re-uploads kept, staff-list changes dated, review cases and every row change in `audit.row_change` |
-| Partitioning (6.4) | `attendance.punch_day` | `sales.call`, `sales.location` |
-| Data quality (8) | unknown codes, file versus API mismatches (`daily/reconcile.py`), routing conflicts, night-shift punches | people not in the master (`sales/pocket_match.py`), missing reports for a day, duplicate selfies and devices, location checks |
-| Retention (15, `DATA_RETENTION.md`) | daily rows and files per `jobs.keep_months`, month-end archive kept | locations, calls, device codes and selfie links per Sales `keep_months`, partitions dropped by month |
-| Access and RLS (9) | HR all; HODs their departments | HR all; managers, ASMs, zonal heads and HODs their teams |
-| APISIQ fixed tools (10.8) | `get_attendance`, `get_headcount` (Head Office, Plant, with the Sales-at-Head-Office override), `get_leave` | `get_sales_day`, team summaries, warning signs and risk scores |
-| Speed (13) | day and month views precomputed after each upload or sync | day, team and map views precomputed after each Bizom upload |
-| Live updates over SSE (12) | upload progress, sync progress, mail preparation | upload progress, scoring and photo-check progress, mail preparation |
-| Mail (`comms`) | `mail_item`, `email_log`, recipients | `sales_mail_item` |
-| Migration checks (17.4) | M1 day output, insights and mail list compared between SQLite and PostgreSQL | M2 day output, scores, cases and mail list compared between SQLite and PostgreSQL |
-| Tests per phase (18) | each phase runs M1's existing tests plus the new ones | each phase runs M2's existing tests plus the new ones |
-
-A phase is not done until it works for both modules.
 
 ## 5. Layers
 
@@ -628,7 +607,7 @@ Ingestion, history, APIs, vectors and APISIQ are then built on PostgreSQL.
 - **From Phase 2 onwards**: PostgreSQL is the only database; rollback of a release is an Alembic downgrade or a
   point-in-time restore (from the off-site copy if needed). The SQLite route is closed on purpose once the 90 days pass.
 
-## 18. Build phases (each its own PR to `develop`, with tests, covering Module 1 and Module 2)
+## 18. Build phases (each its own PR to `develop`, with tests)
 
 | Phase | Contents | Tests | Needs on the server |
 |---|---|---|---|
@@ -659,3 +638,35 @@ arrive with each feature after Phase 2.
 | D11 | What "100% accuracy" means | 100% on the regression set, a held-out set that reports real accuracy, and numbers only from database tools (section 10.5) |
 | D12 | Speed targets | 25 ms p95 server-side for reads, cache hits and the first chat event; model: first word 2 s, data answer 8 s, and no slower than Groq today (section 13), fixed before the model test |
 | D13 | Backup recovery targets and off-site location | RPO 5 minutes, RTO 2 hours (1 working day if the server is lost); APIS names the second machine or network storage for the off-site copy |
+
+## 20. Every module on this design
+
+All modules move together at the cutover (they share one database), and each later phase is done for **every** module,
+not only for the one that prompted it. Pages are as listed in `api/navigation.py` on `develop`.
+
+| Module and pages | Data it owns (target schema) | Sources it lands (section 4) | Reads from | APISIQ fixed tools (10.8) | Speed and live updates |
+|---|---|---|---|---|---|
+| **Command Centre** | none of its own; `ops.agg_cache` summaries | none | every domain, through serving views | `get_headcount`, `get_attendance`, `get_sync_status`, `get_data_issues` | fully precomputed after each batch; live via SSE |
+| **Module 1, Head Office attendance**: daily overview, upload, insights, approve emails, automation, routing master, API mode, staff directory | `attendance.day_result`, permissions, on duty, monthly summaries; `hr.routing_overlay`; `comms.mail_item` | Attendance Summary, Permission and On Duty files; typed permissions; routing Excel; Pocket HRMS punches and day status (API mode) | `hr`, `ref.holiday`, `attendance` | `get_attendance`, `get_leave` | day and month views precomputed; upload progress over SSE |
+| **Module 2, Field Sales**: overview, upload centre, day insights, approve emails, automation, routing check, needs checking, calibration, selfie checks, day map, sales staff and routing | `sales.*`, `comms.mail_item` | Bizom 20447, 4218, 6472, multi-day report, inbox | `hr` (identity, Head Office overrides from `ref.setting`), `ref.holiday` | `get_sales_day`, `get_attendance` | day views precomputed; locations and calls in monthly partitions with retention |
+| **Module 3, Pocket HRMS data and staff**: staff directory data, API mode, holidays, lookups, reporting lines | `hr.*`, `ref.lookup`, `ref.holiday`, `attendance.punch_day`, `attendance.day_status` | all Pocket HRMS APIs | landing only | `get_headcount`, `get_data_issues` | sync progress over SSE; DQ issues with a life cycle (8.2) |
+| **Module 4, Payroll**: dashboard, run, salary master, payslip sharing, policy, latest salary, payroll check, expense claims | `payroll.*` (salary master with history, runs, lines, events, dispatch, statutory settings, external salary snapshots) | Pocket HRMS salary; salary sheets; HR inputs | `attendance`, `leave`, `hr` | `get_pay_summary` (only with `VIEW_PAYROLL`) | run calculation as a background job; masked bank / PAN columns; sensitive reads audited |
+| **Sync centre** | `ops.sync_run`, `ingest.batch` | none (shows all) | `ingest`, `ops` | `get_sync_status` | live over SSE |
+| **Reports and Analytics**: analytics and forecast, attendance, employee, email logs, data sync and quality, timesheets and projects | none (serving views) | timesheets, projects, expenses stay live from Pocket HRMS | every domain | all read tools | heavy reports as background exports |
+| **Settings** (Head Office, Sales) | `ref.setting` with history | typed by HR (`MANUAL_ENTRY` source) | none | none | data version bump invalidates caches |
+| **Administration**: users, audit log, page use, database page | `security.*`, `audit.*` | none | `security`, `audit`, catalogue views | none (admin only) | database page (`api/routers/database.py`) already lists tables per schema on non-SQLite engines; its schema list (`LOGICAL_SCHEMAS`) gains the new schemas |
+| **APISIQ** (chat panel on every page) | `ai.*` | policies, documents, approved Q and A | serving views under the user's RLS | all of the above | first SSE event 25 ms; targets in section 13 |
+| **Future modules** (leave, onboarding and exit, documents, workflow, multi-company; section 7) | their own schema from section 6 | registered in `ingest.source` | through serving views | a fixed tool per key number | same targets |
+
+Per phase, for every module:
+
+| Phase | What every module gets |
+|---|---|
+| 1 and cutover | its tables lifted and verified; its screens tested against PostgreSQL in the rehearsal and shadow week |
+| 2 | its sources landed through the registry, history in `audit.row_change`, DQ rules, lineage |
+| 3 | RLS policies and tests for its tables, `/api/v2` services, precomputed summaries, latency budget checked per page |
+| 4 | its fixed APISIQ tools, its documents and policies in the vector store where relevant |
+| 5 | covered by the local model's regression and held-out sets (questions per module) |
+
+Done for the whole project means every row of the first table is ticked in every phase, checked by a per-module test
+list in CI.
