@@ -205,8 +205,14 @@ def test_postgresql_schema_matches_the_models(engine):
         ctx = MigrationContext.configure(conn, opts={
             "include_schemas": True, "compare_type": True,
             "include_name": lambda name, type_, parent: type_ != "schema" or name in DOMAIN_SCHEMAS})
+        def pg_extra(d) -> bool:       # migration 0033: full-text column and its index are PostgreSQL-only, unmapped
+            if isinstance(d, tuple) and d[0] == "remove_index":
+                return d[1].name == "ix_ai_chunk_tsv" or d[1].name.startswith("ix_ai_chunk_hnsw_")
+            return isinstance(d, tuple) and d[0] == "remove_column" and d[2] == "ai_chunk" and d[3].name == "tsv"
+
         diff = [d for d in compare_metadata(ctx, Base.metadata)
-                if not (isinstance(d, tuple) and d[0] == "remove_table" and d[1].name == "alembic_version")]
+                if not (isinstance(d, tuple) and d[0] == "remove_table" and d[1].name == "alembic_version")
+                and not pg_extra(d)]
         assert diff == []
         legacy = conn.execute(text("SELECT count(*) FROM information_schema.tables WHERE table_schema IN "
                                    "('daily', 'staging', 'reporting')")).scalar()

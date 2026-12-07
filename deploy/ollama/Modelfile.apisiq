@@ -1,0 +1,13 @@
+# APISIQ on Ollama (blueprint 10.3 and 10.6). Build on the server, after the hardware upgrade (decision D10):
+#     ollama create apisiq -f deploy/ollama/Modelfile.apisiq
+# BASE below must be replaced by the exact, pinned model tag chosen by the model test (blueprint 10.3); it is left
+# open on purpose: the choice is measured with `main.py ai-eval`, not assumed.
+FROM BASE
+
+# Data answers must repeat tool figures exactly: low temperature.
+PARAMETER temperature 0.1
+# Enough context for the instruction, the schema and a few tool results.
+PARAMETER num_ctx 16384
+
+# The application sends its full instruction (ai/prompts.py) with every request; this is only the fallback.
+SYSTEM """You are APISIQ, the APIS India Limited HR Virtual Assistant. Use the tools for every figure and never guess."""

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { api } from "../../api/client";
 import { Icon } from "../../components/icons";
 import { Markdown } from "./Markdown";
 import { useAssistant, type ActionCard, type ChatTurn, type Mode } from "./useAssistant";
@@ -125,11 +126,23 @@ function ActionCardView({ card, onConfirm, onDismiss }: { card: ActionCard; onCo
   );
 }
 
-function Answer({ turn, last, busy, onRegenerate, onConfirm, onDismiss }: {
-  turn: ChatTurn; last: boolean; busy: boolean; onRegenerate: () => void;
+function Answer({ turn, question, last, busy, onRegenerate, onConfirm, onDismiss }: {
+  turn: ChatTurn; question: string; last: boolean; busy: boolean; onRegenerate: () => void;
   onConfirm: (c: ActionCard) => void; onDismiss: (c: ActionCard) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [reported, setReported] = useState<"no" | "sending" | "sent" | "failed">("no");
+  /** "Wrong answer": the question (masked on the server) goes to HR for review; the answer text is not sent. */
+  const report = async () => {
+    setReported("sending");
+    try {
+      await api.post("/v1/ai/feedback", { question, route: turn.meta?.route ?? null,
+        provider: turn.meta?.provider ?? null, model: turn.meta?.model ?? null });
+      setReported("sent");
+    } catch {
+      setReported("failed");
+    }
+  };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(turn.content);
@@ -164,6 +177,11 @@ function Answer({ turn, last, busy, onRegenerate, onConfirm, onDismiss }: {
                 <button type="button" className="ai-icon-btn" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
               )}
               {last && !busy && <button type="button" className="ai-icon-btn" onClick={onRegenerate}>Regenerate</button>}
+              {turn.content && question && (reported === "sent"
+                ? <span className="ai-note" role="status">Sent to HR for review</span>
+                : <button type="button" className="ai-icon-btn" disabled={reported === "sending"} onClick={() => void report()}
+                    title="Tell HR this answer is wrong (your question is sent with personal details masked)">
+                    {reported === "failed" ? "Could not send - retry" : "Wrong answer"}</button>)}
             </span>
           </div>
         )}
@@ -229,7 +247,7 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
         <header className="ai-head">
           <span className="ai-head-mark" aria-hidden="true"><HiveMark /></span>
           <div className="ai-head-text">
-            <h2 id="ai-title">HR Assistant</h2>
+            <h2 id="ai-title">APISIQ</h2>
             <span className="ai-head-sub">
               <span className={`ai-dot${dataOn ? " on" : ""}`} aria-hidden="true" />
               {dataOn ? "Connected to portal data · read-only, as you" : "General HR help · no portal data"}
@@ -237,10 +255,10 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
           </div>
           {turns.length > 0 && <button type="button" className="ai-icon-btn" onClick={clear}>New chat</button>}
           <button type="button" className="ai-close" onClick={() => setWide((w) => !w)} aria-pressed={wide}
-            aria-label={wide ? "Narrow the HR Assistant" : "Widen the HR Assistant"}>
+            aria-label={wide ? "Narrow APISIQ" : "Widen APISIQ"}>
             <Icon name={wide ? "arrow" : "switch"} />
           </button>
-          <button type="button" className="ai-close" onClick={onClose} aria-label="Close HR Assistant"><Icon name="close" /></button>
+          <button type="button" className="ai-close" onClick={onClose} aria-label="Close APISIQ"><Icon name="close" /></button>
         </header>
 
         <div className="ai-modebar">
@@ -270,9 +288,10 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
             </div>
           ) : (
             <div className="ai-log" aria-live="polite" aria-busy={busy}>
-              {turns.map((t) => (t.role === "user"
+              {turns.map((t, i) => (t.role === "user"
                 ? <div key={t.id} className="ai-row ai-row-user"><div className="ai-msg ai-msg-user">{t.content}</div></div>
                 : <Answer key={t.id} turn={t} last={t === lastAnswer} busy={busy}
+                    question={turns.slice(0, i).reverse().find((u) => u.role === "user")?.content ?? ""}
                     onRegenerate={() => void regenerate(mode, page)}
                     onConfirm={(c) => void runAction(t.id, c)} onDismiss={(c) => dismissAction(t.id, c.id)} />))}
               <div ref={end} />

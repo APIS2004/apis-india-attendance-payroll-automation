@@ -58,6 +58,8 @@ def cmd_init_db(_: argparse.Namespace) -> int:
     upgrade_to_head(engine)
     with session_scope(engine) as session:
         counts = SecurityRepository(session).sync_roles_and_permissions(settings.security)
+        from ingestion import registry
+        counts["sources"] = registry.sync(session)
     with session_scope(engine) as session:
         from security.bootstrap import ensure_bootstrap_admin
         created = ensure_bootstrap_admin(session)
@@ -893,12 +895,170 @@ def cmd_pocket_sync(args: argparse.Namespace) -> int:
     return 1 if "FAILED" in (r.get("employees"), r.get("attendance")) else 0   # optional P11/P12 parts only warn
 
 
+def cmd_dq_check(_: argparse.Namespace) -> int:
+    """Data-quality checks (ingestion/dq.py): opens, touches and auto-closes issues. Exit 1 when any is open."""
+    from database.connection import session_scope
+    from ingestion import dq
+
+    with session_scope(_engine()) as s:
+        out = dq.run_checks(s)
+    print(f"Data issues | open: {out['open']} | new: {out['opened']} | closed by themselves: {out['resolved']}")
+    return 1 if out["open"] else 0
+
+
+def cmd_ingest_prune(_: argparse.Namespace) -> int:
+    """Delete raw API versions past their source's retention (ingest.ingest_source.retention_days)."""
+    from database.connection import session_scope
+    from ingestion import landing
+
+    with session_scope(_engine()) as s:
+        out = landing.prune(s)
+    print("Raw versions deleted | " + (" | ".join(f"{k}: {v}" for k, v in out.items()) or "none"))
+    return 0
+
+
+def cmd_ai_index(_: argparse.Namespace) -> int:
+    """APISIQ: split the policy files into passages and index them (unchanged files are skipped)."""
+    from ai import search
+    from database.connection import session_scope
+
+    settings = get_settings()
+    with session_scope(_engine()) as s:
+        out = search.index_policies(s, settings.ai.policy_dir)
+    print("Policy index | " + " | ".join(f"{k}: {v}" for k, v in out.items()))
+    return 0
+
+
+def cmd_ai_embed(_: argparse.Namespace) -> int:
+    """APISIQ: embed passages without a vector (Ollama /api/embed); clears the outbox jobs. Exit 2 when not configured."""
+    from ai import search
+    from ai.providers.ollama import Embedder
+    from database.connection import session_scope
+    from dataplatform import outbox
+
+    ai = get_settings().ai
+    if not (ai.ollama_url and ai.ollama_embed_model):
+        print("Embeddings are not configured (OLLAMA_URL and AI_OLLAMA_EMBED_MODEL); keyword search is used.")
+        return 2
+    embedder = Embedder(ai.ollama_embed_model, ai.ollama_url)
+    try:
+        with session_scope(_engine()) as s:
+            jobs = outbox.claim(s, search.EMBED_TOPIC)
+            try:
+                out = search.embed_pending(s, embedder)
+            except Exception as exc:              # noqa: BLE001 - the jobs are retried later
+                for j in jobs:
+                    outbox.failed(j, str(exc))
+                print(f"Embedding failed: {exc}")
+                return 1
+            for j in jobs:
+                outbox.done(j)
+    finally:
+        embedder.close()
+    print(f"Embedded {out['embedded']} passage(s) with {out['model']}")
+    return 0
+
+
+def _apisiq_models(provider: str, model: str | None):
+    from ai import gateway
+    from ai.providers.ollama import Ollama
+
+    ai = get_settings().ai
+    if provider == "ollama":
+        if not ai.ollama_url:
+            raise SystemExit("OLLAMA_URL is not set.")
+        return [Ollama(model or ai.ollama_model, ai.ollama_url)], model or ai.ollama_model
+    models = [p for p in gateway.chain(ai, "quick") if p.name == "groq"]
+    if not models:
+        raise SystemExit("No Groq key is configured.")
+    return models, models[0].model
+
+
+def cmd_ai_eval(args: argparse.Namespace) -> int:
+    """APISIQ: ask every active case of a split and score the answers (ai/apisiq.py). Exit 1 below 100% regression."""
+    from ai import apisiq, dataquery, prompts
+    from ai import tools as fixed_tools
+    from core.timeutils import today_ist
+    from database.connection import session_scope
+
+    settings = get_settings()
+    engine = _engine()
+    models, model_name = _apisiq_models(args.provider, args.model)
+    system = prompts.system_instruction("quick", "", today_ist(), None, data_access=True, catalog="",
+                                        schema=dataquery.schema_text(settings.database.backend))
+
+    def ask(question: str, perms: frozenset[str]):
+        return apisiq.ask_agent(models, system, question, perms, fixed=fixed_tools.runner(engine, perms),
+                                query=dataquery.runner(settings, engine, perms),
+                                max_tokens=settings.ai.quick_max_output_tokens)
+
+    def truth(name: str, a: dict, perms: frozenset[str]) -> str:
+        return fixed_tools.runner(engine, perms)(name, a)
+
+    with session_scope(engine) as s:
+        apisiq.seed_cases(s)
+    with session_scope(engine) as s:
+        run = apisiq.run_eval(s, ask, args.provider, model_name, args.split, truth)
+        print(f"Eval {run.split} | {args.provider} {model_name} | {run.passed}/{run.cases} passed "
+              f"({run.score:.0%}) | p95 first {run.p95_first_ms} ms, total {run.p95_total_ms} ms")
+        failed = 1 if run.split == "REGRESSION" and run.passed < run.cases else 0
+    return failed
+
+
+def cmd_ai_gate(args: argparse.Namespace) -> int:
+    """APISIQ: may the local model take over? Records the decision. Exit 0 passed, 1 not passed."""
+    from ai import apisiq
+    from database.connection import session_scope
+
+    with session_scope(_engine()) as s:
+        gate = apisiq.check_gate(s, args.model, f"cli:{getpass.getuser()}", days=args.days)
+        print(f"Gate for {args.model}: {'PASSED' if gate.passed else 'NOT PASSED'}")
+        for name, c in gate.detail.items():
+            print(f"  {name}: {'ok' if c['ok'] else 'NO'}  " + ", ".join(f"{k}={v}" for k, v in c.items() if k != "ok"))
+        return 0 if gate.passed else 1
+
+
+def cmd_ai_switch(args: argparse.Namespace) -> int:
+    """APISIQ: which model answers data questions. --to ollama only after the gate passed; --to groq any time."""
+    from ai import apisiq
+    from database.connection import session_scope
+    from security.audit import record_activity
+
+    actor = f"cli:{getpass.getuser()}"
+    try:
+        with session_scope(_engine()) as s:
+            value = apisiq.switch(s, args.to, args.model, actor)
+            record_activity(s, "AI_SWITCH", "SUCCESS", username=actor, detail=value)
+    except apisiq.SwitchRefused as exc:
+        print(f"Refused: {exc}")
+        return 1
+    print(f"APISIQ now answers with {value['provider']}" + (f" ({value['model']})" if value.get("model") else ""))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="APIS HR Portal administration")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("check", help="validate configuration, storage and database").set_defaults(func=cmd_check)
     sub.add_parser("init-db", help="apply migrations and sync roles/permissions").set_defaults(func=cmd_init_db)
+    sub.add_parser("dq-check", help="data-quality checks: open, touch and auto-close issues").set_defaults(func=cmd_dq_check)
+    sub.add_parser("ingest-prune", help="delete raw API versions past their retention").set_defaults(func=cmd_ingest_prune)
+    sub.add_parser("ai-index", help="APISIQ: index the HR policy files for search").set_defaults(func=cmd_ai_index)
+    sub.add_parser("ai-embed", help="APISIQ: embed indexed passages with the local model (Ollama)").set_defaults(func=cmd_ai_embed)
+    ev = sub.add_parser("ai-eval", help="APISIQ: run the evaluation set against Groq or the local model")
+    ev.add_argument("--provider", choices=["groq", "ollama"], default="groq")
+    ev.add_argument("--model", default=None)
+    ev.add_argument("--split", choices=["REGRESSION", "HELD_OUT"], default="REGRESSION")
+    ev.set_defaults(func=cmd_ai_eval)
+    gt = sub.add_parser("ai-gate", help="APISIQ: check whether the local model may take over (records the decision)")
+    gt.add_argument("--model", required=True)
+    gt.add_argument("--days", type=int, default=14, help="shadow window in days")
+    gt.set_defaults(func=cmd_ai_gate)
+    sw = sub.add_parser("ai-switch", help="APISIQ: choose the live model (ollama only after ai-gate passed)")
+    sw.add_argument("--to", choices=["groq", "ollama"], required=True)
+    sw.add_argument("--model", default=None)
+    sw.set_defaults(func=cmd_ai_switch)
     ps = sub.add_parser("pocket-sync", help="Pocket HRMS sync tick (the web app runs it every 10 min): attendance by day, employee master every 30 min")
     ps.add_argument("--employees", action="store_true", help="sync the employee master now, even if synced recently")
     ps.add_argument("--attendance", action="store_true", help="sync attendance now, even outside 07:00-22:00 IST")

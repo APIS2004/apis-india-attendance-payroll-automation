@@ -288,6 +288,9 @@ def process_files(session: Session, settings: Settings, files: list[tuple[str, b
     session.add(upload)
     session.flush()
     _store_rows(session, upload.upload_id, results)
+    from ingestion.landing import land_files
+    land_files(session, "M1_FILES", actor, [(k, i.filename, i.data) for k, i in sorted(by_kind.items())],
+               ((f"{report_date}|{r.code}", r) for r in results), target_ref=f"day_upload:{upload.upload_id}")
     record_activity(session, "DAY_UPLOAD", "SUCCESS", username=actor,
                     detail={"date": report_date.isoformat(), "employees": len(results), "files": kinds,
                             "replaced": existing.upload_id if existing else None})

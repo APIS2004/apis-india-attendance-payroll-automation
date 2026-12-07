@@ -115,7 +115,7 @@ def test_quick_assist_streams_from_groq_with_masking_and_the_hr_system_prompt(se
     sent = net.body(0)
     assert net.requests[0].headers["Authorization"] == f"Bearer {GROQ_KEY}" and sent["stream"] is True
     assert sent["model"] == "openai/gpt-oss-120b" and sent["messages"][0]["role"] == "system"
-    assert "APIS India Limited HR Virtual Assistant" in sent["messages"][0]["content"]
+    assert "You are APISIQ, the APIS India Limited HR Virtual Assistant" in sent["messages"][0]["content"]
     question = sent["messages"][-1]["content"]
     assert "SL00157" not in question and "ABCDE1234F" not in question and "[PAN]" in question
     assert GROQ_KEY not in r.text and GEMINI_KEY not in r.text

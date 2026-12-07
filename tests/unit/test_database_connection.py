@@ -53,5 +53,10 @@ def test_migration_0029_moves_every_table_to_its_model_schema():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     moved = {t: new for t, (_old, new) in mod.MOVES.items()}
-    models = {t.name: t.schema for t in Base.metadata.tables.values() if t.schema not in ("security", "audit")}
+    import re
+    later = PROJECT_ROOT / "database" / "migrations" / "versions" / "0031_data_platform.py"
+    created_later = set(re.findall(r'op\.create_table\(\s*"(\w+)"', later.read_text(encoding="utf-8")))
+    assert {"raw_record", "row_change", "ai_chunk"} <= created_later
+    models = {t.name: t.schema for t in Base.metadata.tables.values()
+              if t.schema not in ("security", "audit") and t.name not in created_later}
     assert moved == models

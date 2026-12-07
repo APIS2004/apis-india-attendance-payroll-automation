@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -29,6 +30,7 @@ from core.config import LOOPBACK_HOSTS, Settings, get_settings
 from core.logging_setup import configure_logging
 from core.paths import PROJECT_ROOT
 from database.connection import check_database, create_db_engine
+from dataplatform import latency
 
 log = logging.getLogger("api")
 
@@ -133,7 +135,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
             return errors.envelope(request, status.HTTP_400_BAD_REQUEST, "Invalid host")
         if path.startswith("/api/") and request.method in _UNSAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
             return errors.envelope(request, status.HTTP_403_FORBIDDEN, "Missing request header")
+        started = time.perf_counter()
         response = await call_next(request)
+        if path.startswith("/api/"):
+            ms = (time.perf_counter() - started) * 1000
+            template = getattr(request.scope.get("route"), "path", None) or "(unmatched)"
+            if template.startswith("/") and not template.startswith("/api/"):   # included routers: add the prefix
+                template = "/".join(path.split("/")[:3]) + template              # "/api/v1" or "/api/v2"
+            latency.record(f"{request.method} {template}", ms)
+            response.headers["Server-Timing"] = f"app;dur={ms:.1f}"
+            latency.maybe_flush(engine)
         if request.method in _UNSAFE_METHODS and path.startswith(_AUDITED_PREFIXES):
             # own thread: the request's DB session commits only after the response is sent, so the entry waits for
             # SQLite's write lock (busy timeout) instead of blocking - or deadlocking - the request
@@ -180,6 +191,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, f
     app.include_router(usage_router.router, prefix=API_PREFIX)
     from api.routers import ai as ai_router                     # HR Assistant (Groq + Gemini), USE_AI
     app.include_router(ai_router.router, prefix=API_PREFIX)
+    from api.routers import platform as platform_router         # data issues, ingest batches, timings (data platform)
+    app.include_router(platform_router.router, prefix=API_PREFIX)
+    from api.routers import v2 as v2_router                     # /api/v2: keyset lists, ETag / If-Match, row history
+    app.include_router(v2_router.router, prefix="/api/v2")
     from api.routers import feedback as feedback_router          # signed 'Was this right?' links from the emails (outside /api)
     app.include_router(feedback_router.router)
 

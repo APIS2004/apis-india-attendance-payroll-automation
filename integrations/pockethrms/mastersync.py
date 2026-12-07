@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from core.timeutils import now_utc, today_ist
 from database.models.staff import PocketEmployee, PocketLookup, PocketReportingLine, PocketSalary
 from integrations.pockethrms.client import PocketHRMSClient
+from ingestion.landing import land_sync
 from integrations.pockethrms.daysync import _failed, _finish, _start
 from integrations.pockethrms.errors import PocketHRMSError, PocketHRMSInvalidResponseError
 from integrations.pockethrms.sync import SyncOutcome
@@ -52,6 +53,7 @@ def sync_reporting_lines(session: Session, actor: str, *, client: PocketHRMSClie
         rows = client.employees.fetch_fields_sp(("CODE", field))
     except (PocketHRMSError, ValueError) as exc:
         return _failed(session, run, exc)
+    land_sync(session, "REPORTING_LINES", actor, (((_value(r, "CODE") or "").upper(), r) for r in rows), run.id)
     names = {c: n for c, n in session.execute(select(PocketEmployee.code, PocketEmployee.name))}
     existing = {r.employee_code: r for r in session.scalars(select(PocketReportingLine))}
     ts = now_utc()
@@ -92,6 +94,7 @@ def sync_lookups(session: Session, actor: str, *, client: PocketHRMSClient | Non
         return _failed(session, run, exc)
     if not items:
         return _failed(session, run, PocketHRMSInvalidResponseError("Lookup APIs returned no values; nothing changed."))
+    land_sync(session, "LOOKUPS", actor, ((f"{f}|{n}", {"field": f, "item_id": i, "name": n}) for f, i, n in items), run.id)
     existing = {(r.field, r.name.casefold()): r for r in session.scalars(select(PocketLookup))}
     ts, today = now_utc(), today_ist()
     inserted = updated = unchanged = 0
@@ -139,6 +142,7 @@ def refresh_salaries(session: Session, actor: str, codes: list[str] | None = Non
     existing = {r.employee_code: r for r in session.scalars(select(PocketSalary).where(PocketSalary.fetch_month == month,
                                                                                         PocketSalary.employee_code.in_(codes)))}
     inserted = updated = failed = none = 0
+    landed: list[tuple[str, dict]] = []
     first_error: PocketHRMSError | None = None
     for i, code in enumerate(codes):
         try:
@@ -151,6 +155,7 @@ def refresh_salaries(session: Session, actor: str, codes: list[str] | None = Non
             continue
         none += fig is None
         vals = fig or {"net_pay": None, "gross": None, "total_deductions": None}
+        landed.append((f"{code}|{month}", {"code": code, "month": month, **vals}))
         cur = existing.get(code)
         if cur is None:
             session.add(PocketSalary(employee_code=code, fetch_month=month, has_payroll=fig is not None, fetched_by=actor, **vals))
@@ -163,6 +168,7 @@ def refresh_salaries(session: Session, actor: str, codes: list[str] | None = Non
             time.sleep(pause)
     if failed and not (inserted or updated) and first_error is not None:
         return _failed(session, run, first_error)
+    land_sync(session, "SALARY", actor, landed, run.id, detail={"month": month, "failed": failed, "filtered": True})
     log.info("pockethrms salary refresh", extra={"employees": len(codes), "failed": failed})
     return _finish(session, run, fetched=len(codes), inserted=inserted, updated=updated, unchanged=0, partial=failed,
                    details={"month": month, "no_processed_payroll": none, "failed": failed})

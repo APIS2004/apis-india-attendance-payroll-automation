@@ -1,15 +1,15 @@
 import "./launcher.css";
 
 /**
- * The HR Assistant's button: a 3D-looking beehive on a branch with two bees flying round it, fixed in the bottom-right
+ * APISIQ's button: a 3D-looking beehive on a branch with two bees flying round it, fixed in the bottom-right
  * corner. Clicking it opens the chat. Pure SVG + CSS (no images, nothing downloaded); the motion stops for people who
  * ask their system for reduced motion.
  */
 export function AssistantLauncher({ onOpen, hidden }: { onOpen: () => void; hidden?: boolean }) {
   if (hidden) return null;
   return (
-    <button type="button" className="hive-launcher" onClick={onOpen} aria-haspopup="dialog" aria-label="Open HR Assistant">
-      <span className="hive-tip" aria-hidden="true">Ask HR Assistant</span>
+    <button type="button" className="hive-launcher" onClick={onOpen} aria-haspopup="dialog" aria-label="Open APISIQ">
+      <span className="hive-tip" aria-hidden="true">Ask APISIQ</span>
       <svg className="hive-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient id="hive-body" x1="0" y1="0" x2="1" y2="0">

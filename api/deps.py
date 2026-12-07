@@ -55,7 +55,9 @@ def current_principal(
     db: Session = Depends(get_db),
 ) -> Principal:
     if settings.auth.mode == "none":
-        return default_principal(settings, db)
+        principal = default_principal(settings, db)
+        db.info["actor"] = principal.username         # row history names who changed what (dataplatform/hooks.py)
+        return principal
 
     token = request.cookies.get(settings.api.cookie_name)
     secret: str = request.app.state.session_secret
@@ -67,6 +69,7 @@ def current_principal(
     principal = repo.load_principal(user.user_id)
     if principal is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    db.info["actor"] = principal.username             # row history names who changed what (dataplatform/hooks.py)
     # Sliding idle timeout.
     set_session_cookie(response, settings, issue_token(principal.user_id, secret, settings.session.idle_timeout_minutes,
                                                        user.session_version))

@@ -245,6 +245,8 @@ def _canonical(value) -> object:
         return value.isoformat()
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).hex()
+    if isinstance(value, (dict, list)):          # JSON columns: PostgreSQL jsonb reorders keys
+        return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
     return str(value)
 
 

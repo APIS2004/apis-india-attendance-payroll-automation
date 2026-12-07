@@ -120,6 +120,9 @@ def process(session: Session, files: list[tuple[str, bytes]], actor: str, replac
             order_value=round(c.order_value, 2) if c else None, flags=",".join(p.flags) or None, photo_url=p.photo_url,
             present_type=p.present_type))
     session.flush()
+    from ingestion.landing import land_files
+    land_files(session, "BIZOM_FILES", actor, [(k, v[0], v[1]) for k, v in sorted(found.items())],
+               ((f"{day}|{p.code}", p) for p in result.people), target_ref=f"sales_day_upload:{up.upload_id}")
     geo.store_day(session, up, result.people, found.get(bizom.CALLS, (None, None, None))[2])
     # self-check: Bizom's attendance file read again by a separate reader and compared person by person
     from sales import verify
@@ -161,7 +164,10 @@ def import_history(session: Session, name: str, data: bytes) -> dict:
         hist = bizom.parse(rows)
     except bizom.BizomError as exc:
         raise UploadError(f"{name}: {exc}") from exc
-    return geo.import_history(session, hist)
+    out = geo.import_history(session, hist)
+    from ingestion.landing import land_files
+    land_files(session, "BIZOM_HISTORY", None, [(bizom.HISTORY, name, data)], None, target_ref="sales_history")
+    return out
 
 
 def rows_for(session: Session, upload_id: int) -> list[SalesEmployeeDay]:
