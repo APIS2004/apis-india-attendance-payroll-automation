@@ -1,10 +1,12 @@
 # APIS HR Portal: PostgreSQL + pgvector database blueprint
 
-Status: **DRAFT for approval** (revision 3, 2026-12-07). Revision 2 added APISIQ on a local model, SSE, speed
-targets, hardware and a source registry. Revision 3 applies review suggestions: cut over right after Phase 1, raw rows
-stored only when they change, Redis deferred until measured, fixed tools for key numbers, full timestamps for punches,
-data profiling before the copy, off-site backups with RPO / RTO, a held-out AI test set and speed targets set up front. Nothing in this document has been built yet. Section 19 lists the decisions
-that need a yes before Phase 1 starts. This file holds no secrets, no employee codes and no employee names; figures are
+Status: **APPROVED** by the user on 2026-12-07 (revision 3), with every recommendation in section 19 accepted.
+Revision 2 added APISIQ on a local model, SSE, speed targets, hardware and a source registry. Revision 3 applied review
+suggestions: cut over right after Phase 1, raw rows stored only when they change, Redis deferred until measured, fixed
+tools for key numbers, full timestamps for punches, data profiling before the copy, off-site backups with RPO / RTO, a
+held-out AI test set and speed targets set up front; section 20 maps every module. Nothing in this document has been
+built yet. Approval of the plan is not approval to install: each install (PostgreSQL, Ollama, any model download,
+Redis if ever needed) and each merge to `main` still needs its own go-ahead. This file holds no secrets, no employee codes and no employee names; figures are
 table-level row counts only.
 
 ## 1. Why, and what "done" looks like
@@ -621,9 +623,11 @@ Ingestion, history, APIs, vectors and APISIQ are then built on PostgreSQL.
 The cutover sits between Phase 1 and Phase 2. The long-term domains of section 7 (leave rules, workflow, onboarding, documents, multi-company)
 arrive with each feature after Phase 2.
 
-## 19. Decisions needed
+## 19. Decisions (recommendations approved 2026-12-07)
 
-| # | Decision | Recommendation |
+Still open as inputs, not decisions: the off-site backup location (D13) and the hardware purchase itself (D10).
+
+| # | Decision | Approved recommendation |
 |---|---|---|
 | D1 | Install PostgreSQL and pgvector on this server (Windows service, local connections only) | Yes, right after Phase 1 merges, for the cutover. Until then nothing is installed |
 | D2 | Tests against PostgreSQL | In GitHub CI (Linux service container). Locally optional: Docker Desktop is present on this machine but not running; it would be used only if you agree |
