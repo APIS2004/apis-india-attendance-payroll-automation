@@ -527,7 +527,7 @@ test("employees: HOD card filters, team panel, add employee and mark Left", asyn
     if (url.endsWith("/v1/employees/SL1/left")) return json(200, EMP("SL1", "Asha Synth", "Production", "Ravi Kumar", "lead.one", "LEFT"));
     return json(404, {});
   }));
-  renderApp("/employees");
+  renderApp("/employees?view=employees");
   await screen.findByText("Charu Synth");
   expect(screen.queryByText("Dev Gone")).not.toBeInTheDocument();            // Left hidden by default
   await userEvent.click(screen.getByRole("button", { name: /Ravi Kumar/ }));
@@ -559,7 +559,7 @@ test("employees: HOD card filters, team panel, add employee and mark Left", asyn
 test("viewers see employees read-only", async () => {
   mockFetch(api({ ...VIEWER, navigation: NAV.filter((p) => p.slug === "employees") }, (url) =>
     (url.endsWith("/v1/employees") ? json(200, EMPLOYEES) : json(200, []))));
-  renderApp("/employees");
+  renderApp("/employees?view=employees");
   await screen.findByText("Charu Synth");
   expect(screen.queryByRole("button", { name: "Add employee" })).not.toBeInTheDocument();
   expect(screen.queryByText("Import Excel")).not.toBeInTheDocument();

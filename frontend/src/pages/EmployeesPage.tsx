@@ -192,7 +192,7 @@ function EmployeeEditor({ employee, list, canEdit, onDone, onClose }: {
   );
 }
 
-export function EmployeesPage() {
+export function EmployeesPage({ embedded = false }: { embedded?: boolean } = {}) {
   const list = useApi<EmployeeList>("/v1/employees");
   const { hasPermission } = useAuth();
   const canEdit = hasPermission("MANAGE_EMPLOYEES");
@@ -238,7 +238,7 @@ export function EmployeesPage() {
 
   return (
     <>
-      <PageHeader title="Routing master" subtitle="HO/Plant employee master · HOD → Team → Reporting manager → Employee" />
+      {!embedded && <PageHeader title="Routing master" subtitle="HO/Plant employee master · HOD → Team → Reporting manager → Employee" />}
       <RoutingSuggestionsCard master="HO" canApply={canEdit} />
       <Toolbar>
         <div className="toolbar-actions">

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -27,6 +27,16 @@ DASHBOARD_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsa
 def routing_overview(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
                      db: Session = Depends(get_db)) -> dict:
     return routing.overview(db, get_email_settings(db, settings))
+
+
+@router.get("/routing/map")
+def routing_map(module: str = Query("HO", pattern="^(HO|FS)$"), _: Principal = Depends(require(Perm.VIEW_INSIGHTS)),
+                settings: Settings = Depends(get_settings), db: Session = Depends(get_db)) -> dict:
+    """Routing master: who receives whose attendance in one module (rules, recipients with To / CC / BCC, everyone's route,
+    people in no email, data to fix). Read only."""
+    from core.timeutils import today_ist
+    from daily import routing_map
+    return routing_map.build(db, settings, module, today_ist())
 
 
 class RecipientIn(BaseModel):

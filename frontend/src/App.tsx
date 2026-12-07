@@ -7,7 +7,7 @@ import { AccountPage, ChangePasswordScreen } from "./pages/AccountPage";
 import { AutomationPage } from "./pages/AutomationPage";
 import { CommandCentrePage } from "./pages/CommandCentrePage";
 import { MailPage } from "./pages/MailPage";
-import { EmployeesPage } from "./pages/EmployeesPage";
+import { FsRoutingMasterPage, HoRoutingMasterPage } from "./pages/RoutingMasterPage";
 import { EmployeeReportPage, ReportsPage } from "./pages/ReportsPage";
 import { LoginPage, UnavailablePage } from "./pages/LoginPage";
 import { PayrollDashboardPage } from "./pages/payroll/PayrollDashboardPage";
@@ -22,7 +22,6 @@ import { SalesAutomationPage, SalesEmployeePage, SalesReportPage } from "./sales
 import { SalesCalibrationPage, SalesCasesPage, SalesMapPage } from "./sales/geo";
 import { SalesPhotosPage } from "./sales/photos";
 import { SalesMailPage, SalesSettingsPage, SalesUpload } from "./sales/pages";
-import { SalesRoutingPage } from "./sales/routing";
 import { SettingsPage } from "./pages/SettingsPage";
 import { UploadPage } from "./pages/UploadPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
@@ -32,7 +31,7 @@ const SCREENS: Record<string, ComponentType> = {
   "command-centre": CommandCentrePage,
   upload: UploadPage,
   mail: MailPage,
-  employees: EmployeesPage,
+  employees: HoRoutingMasterPage,
   automation: AutomationPage,
   reports: ReportsPage,
   "employee-report": EmployeeReportPage,
@@ -57,7 +56,7 @@ const SCREENS: Record<string, ComponentType> = {
   "sales-report": SalesReportPage,
   "sales-employee": SalesEmployeePage,
   "sales-automation": SalesAutomationPage,
-  "sales-routing": SalesRoutingPage,
+  "sales-routing": FsRoutingMasterPage,
   "sales-settings": SalesSettingsPage,
 };
 
