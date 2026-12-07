@@ -119,6 +119,10 @@ class SalesEmail(BaseModel):
     # pilot: while the mode is "test", emails to these addresses only are really sent (everyone else: outbox only)
     pilot_live: list[str] = Field(default_factory=list)
     levels: list[str] = Field(default_factory=lambda: ["manager", "asm", "zonal", "hod"])   # who gets a team email
+    always_cc: list[str] = Field(default_factory=list)            # CC on every Field Sales email (daily and month-end)
+    recipient_cc: dict[str, list[str]] = Field(default_factory=dict)  # recipient email -> own CC list (replaces Always CC for them)
+    query_contact: str | None = None                               # "For any query, please contact ..." at the end of every email
+    never_recipients: list[str] = Field(default_factory=list)      # never get a Field Sales email (their people go to the next level)
     attach_excel: bool = True
     attach_dashboard: bool = True
 
@@ -129,7 +133,7 @@ class SalesEmail(BaseModel):
             raise ValueError("mode must be test or live.")
         return v
 
-    @field_validator("director_emails", "hr_emails", "always_bcc", "pilot_live", "test_cc")
+    @field_validator("director_emails", "hr_emails", "always_bcc", "pilot_live", "test_cc", "always_cc", "never_recipients")
     @classmethod
     def _e(cls, v: list[str]) -> list[str]:
         out = [a.strip().lower() for a in v if a.strip()]
@@ -138,7 +142,21 @@ class SalesEmail(BaseModel):
             raise ValueError(f"Not an email address: {', '.join(bad)}")
         return out
 
-    @field_validator("test_recipient")
+    @field_validator("recipient_cc")
+    @classmethod
+    def _rc(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for key, ccs in v.items():
+            k = key.strip().lower()
+            cc = list(dict.fromkeys(a.strip().lower() for a in ccs if a.strip()))
+            bad = [a for a in [k, *cc] if not _EMAIL.match(a)]
+            if bad:
+                raise ValueError(f"Not an email address: {', '.join(bad)}")
+            if cc:
+                out[k] = cc
+        return out
+
+    @field_validator("test_recipient", "query_contact")
     @classmethod
     def _t(cls, v: str | None) -> str | None:
         v = (v or "").strip().lower() or None

@@ -338,6 +338,8 @@ def email_text(v: dict) -> str:
     if v.get("feedback"):
         lines += ["Was this right? Your answer makes the checks more accurate:"] + [
             f"- {f['name']} ({f['sign'].lower()}): right {f['right']} | not right {f['wrong']}" for f in v["feedback"]] + [""]
+    if v.get("query_contact"):
+        lines += [f"For any query, please contact {v['query_contact']}.", ""]
     lines += ["Automated email from the APIS HR Portal."]
     return "\n".join(lines)
 

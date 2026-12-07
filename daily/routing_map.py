@@ -192,12 +192,12 @@ def field_sales(session: Session, today: date) -> dict:
     recipients, in_email = [], set()
     for r in recs:
         if r.view != "team":                     # Director / HR: company-wide, listed without everyone in them
-            recipients.append({"key": r.key, "name": r.name, "role": r.role, "to": r.to, "cc": [], "bcc": [a for a in bcc if a not in r.to],
+            recipients.append({"key": r.key, "name": r.name, "role": r.role, "to": r.to, "cc": r.cc, "bcc": [a for a in bcc if a not in r.to and a not in r.cc],
                                "status": "HELD" if r.status == "HELD" else "OK", "note": r.note or "Whole company", "people": []})
             continue
         codes = r.detail or r.codes
         in_email |= codes
-        recipients.append({"key": r.key, "name": r.name, "role": r.role, "to": r.to, "cc": [], "bcc": [a for a in bcc if a not in r.to],
+        recipients.append({"key": r.key, "name": r.name, "role": r.role, "to": r.to, "cc": r.cc, "bcc": [a for a in bcc if a not in r.to and a not in r.cc],
                            "status": "OK", "note": None,
                            "people": [person(c) for c in sorted(codes, key=lambda x: (scope[x].zone or "", srouting.title(scope[x].name)))]})
 
@@ -222,7 +222,7 @@ def field_sales(session: Session, today: date) -> dict:
             "who_gets_email": f"Levels that get an email: {', '.join(levels) or 'none'}",
             "daily_subject": "Daily Attendance | date | recipient name",
             "monthly_subject": "Field Sales Monthly Attendance | month | recipient name",
-            "always_cc": [],
+            "always_cc": sorted({a.strip().lower() for a in cfg.always_cc if a.strip()}),
             "always_bcc": bcc,
             "director_email": _on_off(cfg.director_email),
             "hr_email": _on_off(cfg.hr_email),
@@ -251,6 +251,11 @@ def field_sales(session: Session, today: date) -> dict:
             "Employees are matched on EMP_CODE, never on names.",
             "Names in emails come from the staff list in title case; when the name does not match the address it is taken from the address.",
             "People already reported by Module 1 are left out with excluded codes, so nobody is reported twice.",
+            *([f"Own CC list, used instead of Always CC, for {len(cfg.recipient_cc)} recipient{'' if len(cfg.recipient_cc) == 1 else 's'}."]
+              if cfg.recipient_cc else []),
+            *([f"Never sent a Field Sales email: {len(cfg.never_recipients)} address{'' if len(cfg.never_recipients) == 1 else 'es'};"
+               " their people go to the next level that gets an email."] if cfg.never_recipients else []),
+            ("Every email ends with a query contact line." if cfg.query_contact else "No query contact line is set for the emails."),
         ],
         "counting": [
             {"label": "Excluded codes", "value": ", ".join(rules.exclude_codes) or "none"},
@@ -263,7 +268,8 @@ def field_sales(session: Session, today: date) -> dict:
             {"what": "Who reports to whom", "where": "The reporting levels (Sub split ID and above) on HR's Field Sales staff list"},
             {"what": "Levels that get an email", "where": "Field Sales settings", "link": "/sales/settings"},
             {"what": "Leave someone out", "where": "Field Sales settings, Counting: excluded codes", "link": "/sales/settings"},
-            {"what": "BCC", "where": "Field Sales settings: Always BCC", "link": "/sales/settings"},
+            {"what": "CC / BCC", "where": "Field Sales settings: Always CC, CC for one recipient, Always BCC", "link": "/sales/settings"},
+            {"what": "Never email an address, query contact", "where": "Field Sales settings, Email", "link": "/sales/settings"},
             {"what": "Director / HR emails", "where": "Field Sales settings switches", "link": "/sales/settings"},
         ],
     }
