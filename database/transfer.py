@@ -187,8 +187,8 @@ def profile_sqlite(path: Path) -> ProfileReport:
             if name not in present:
                 raise TransferError(f"table {name} is missing from the SQLite file (run its migrations first)")
             cols = list(table.columns)
-            counts[name] = raw.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
-            sql = f'SELECT rowid, {", ".join(chr(34) + c.name + chr(34) for c in cols)} FROM "{name}"'
+            counts[name] = raw.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]  # nosec B608 - names from model metadata, ids are ints
+            sql = f'SELECT rowid, {", ".join(chr(34) + c.name + chr(34) for c in cols)} FROM "{name}"'  # nosec B608 - names from model metadata, ids are ints
             for row in raw.execute(sql):
                 rowid = row[0]
                 for col, value in zip(cols, row[1:]):
@@ -200,7 +200,7 @@ def profile_sqlite(path: Path) -> ProfileReport:
             # references PostgreSQL will enforce
             for fk in table.foreign_keys:
                 parent, pcol, ccol = fk.column.table.name, fk.column.name, fk.parent.name
-                q = (f'SELECT c.rowid FROM "{name}" c WHERE c."{ccol}" IS NOT NULL AND NOT EXISTS '
+                q = (f'SELECT c.rowid FROM "{name}" c WHERE c."{ccol}" IS NOT NULL AND NOT EXISTS '  # nosec B608 - names from model metadata, ids are ints
                      f'(SELECT 1 FROM "{parent}" p WHERE p."{pcol}" = c."{ccol}")')
                 for (rowid,) in raw.execute(q):
                     add(name, ccol, "ORPHAN", rowid)
@@ -212,7 +212,7 @@ def profile_sqlite(path: Path) -> ProfileReport:
             keys += [(c.name,) for c in cols if c.unique]
             for key in {k for k in keys if k}:
                 cols_sql = ", ".join(f'"{k}"' for k in key)
-                q = (f'SELECT t.rowid FROM "{name}" t JOIN (SELECT {cols_sql} FROM "{name}" GROUP BY {cols_sql} '
+                q = (f'SELECT t.rowid FROM "{name}" t JOIN (SELECT {cols_sql} FROM "{name}" GROUP BY {cols_sql} '  # nosec B608 - names from model metadata, ids are ints
                      f'HAVING COUNT(*) > 1) d ON ' + " AND ".join(f't."{k}" IS d."{k}"' for k in key))
                 for (rowid,) in raw.execute(q):
                     add(name, "+".join(key), "DUPLICATE", rowid)
@@ -325,7 +325,7 @@ def _identity_always(conn: Connection, table: Table) -> set[str]:
 def _insert_stmt(conn: Connection, table: Table):
     if conn.dialect.name == "postgresql" and _identity_always(conn, table):
         cols = [c.name for c in table.columns]
-        sql = (f'INSERT INTO "{table.schema}"."{table.name}" ({", ".join(chr(34) + c + chr(34) for c in cols)}) '
+        sql = (f'INSERT INTO "{table.schema}"."{table.name}" ({", ".join(chr(34) + c + chr(34) for c in cols)}) '  # nosec B608 - names from model metadata, ids are ints
                f'OVERRIDING SYSTEM VALUE VALUES ({", ".join(":" + c for c in cols)})')
         return text(sql).bindparams(*[bindparam(c.name, type_=c.type) for c in table.columns])
     return insert(table)
@@ -337,7 +337,7 @@ def _reset_sequences(conn: Connection) -> None:
             seq = conn.execute(text("SELECT pg_get_serial_sequence(:t, :c)"),
                                {"t": f'"{table.schema}"."{table.name}"', "c": col.name}).scalar()
             if seq:
-                conn.execute(text(f'SELECT setval(:seq, COALESCE((SELECT MAX("{col.name}") FROM '
+                conn.execute(text(f'SELECT setval(:seq, COALESCE((SELECT MAX("{col.name}") FROM '  # nosec B608 - names from model metadata, ids are ints
                                   f'"{table.schema}"."{table.name}"), 0) + 1, false)'), {"seq": seq})
 
 
@@ -393,7 +393,7 @@ def copy_database(source: Engine, target: Engine, *, quarantine: dict[str, set[i
             if skip_ids:                       # set aside: read raw (unparsed) so the sink gets exactly what is stored
                 cols = ", ".join(f'"{c}"' for c in names)
                 ids = ", ".join(str(int(i)) for i in sorted(skip_ids))
-                for row in s.exec_driver_sql(f'SELECT rowid, {cols} FROM "{table.name}" WHERE rowid IN ({ids})'):
+                for row in s.exec_driver_sql(f'SELECT rowid, {cols} FROM "{table.name}" WHERE rowid IN ({ids})'):  # nosec B608 - names from model metadata, ids are ints
                     q += 1
                     if quarantine_sink:
                         quarantine_sink(table.name, row[0], {k: _canonical(v) for k, v in zip(names, row[1:])})
