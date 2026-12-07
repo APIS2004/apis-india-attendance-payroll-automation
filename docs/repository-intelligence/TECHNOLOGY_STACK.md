@@ -47,7 +47,7 @@ All versions below are **pinned in the repository** (`requirements.txt`, `fronte
 |---|---|
 | ORM | SQLAlchemy 2.1.8 (2.0-style `Mapped[]`, `select()`) |
 | Migrations | Alembic 1.20.1, 19 hand-written revisions `0001`–`0019`, run via `main.py init-db` (`database/migrate.py`) |
-| Default DB | SQLite (`dev_sqlite` profile; production `sqlite_prod`), WAL, `busy_timeout=15000`, `foreign_keys=ON` |
+| Database | Production: PostgreSQL 18 (`postgresql` profile). Development and tests: SQLite (`dev_sqlite`), WAL, `busy_timeout=15000`, `foreign_keys=ON` |
 | Optional DB | Microsoft SQL Server via `pyodbc` 5.5.0 + "ODBC Driver 18 for SQL Server" (`DB_PROFILE=mssql`) |
 | Schemas | Logical schemas `security`, `audit`, `daily` (+ reserved `staging`, `hr`, `attendance`, `reporting`) — flattened on SQLite with `schema_translate_map` |
 

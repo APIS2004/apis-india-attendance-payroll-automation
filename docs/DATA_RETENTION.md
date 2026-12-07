@@ -34,13 +34,13 @@ Both screens now read the configured value (`GET /api/v1/sales/retention`); noth
 
 ## Attendance data: 4-month window (all three sources)
 
-Asked for on 2026-12-07: keep attendance data from **01-Nov-2026** onwards, and from then on only the last **4 months**;
+Asked for on 2026-12-07: keep attendance data from **01-Nov-2026** onwards (moved to **01-Dec-2026** at the PostgreSQL cutover, the same day), and from then on only the last **4 months**;
 older months are archived, then removed, by an automatic job.
 
 | Setting (`config/settings.yaml`, `jobs`) | Value | Meaning |
 |---|---|---|
 | `keep_months` | 4 | the current month plus the 3 before it are kept |
-| `attendance_keep_from` | 2026-11-01 | nothing on or after this date is ever removed, whatever the window says |
+| `attendance_keep_from` | 2026-12-01 | nothing on or after this date is ever removed, whatever the window says |
 | `attendance_retention_auto` | false | the job only runs on its own once this is `true` (after the PostgreSQL cutover and HR's go-ahead) |
 
 What is covered (a row belongs to the month of its attendance date):

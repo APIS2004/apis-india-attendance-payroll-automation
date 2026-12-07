@@ -7,7 +7,7 @@ Source of truth: ORM models in `database/models/*.py` and Alembic revisions `dat
 | Profile (`config/database.yaml`) | Backend | Notes |
 |---|---|---|
 | `dev_sqlite` (default) | SQLite `storage/dev/apis_mis_dev.db` | refused when `APP_ENV=production` |
-| `sqlite_prod` | SQLite `data/database/attendance.db` (`DB_SQLITE_PATH`) | `production: true` |
+| `postgresql` | PostgreSQL `apis` on the server (`DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`) | production (the only production profile) |
 | `mssql` | SQL Server via pyodbc, Encrypt=yes | `DB_HOST`, `DB_NAME`, `DB_USER`/`DB_PASSWORD` or `DB_TRUSTED_CONNECTION` |
 
 - Logical schemas: `security`, `audit`, `daily` (all Module 1 **and** Module 2 tables live in `daily`). On SQLite they are flattened (`schema_translate_map`), so table names must be globally unique.
