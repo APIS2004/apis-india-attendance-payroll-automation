@@ -122,7 +122,7 @@ export function SalesMapPage() {
   const data = useApi<GeoDayMap>(date && code ? `/v1/sales/map/${date}/${encodeURIComponent(code)}` : null);
   const [focus, setFocus] = useState<number | null>(null);
   const m = data.data;
-  if (!date || !code) return <><PageHeader title="Day map" /><Notice>Open a person's map from <Link to="/sales/cases">Needs checking</Link> or Day insights.</Notice></>;
+  if (!date || !code) return <><PageHeader title="Day map" /><Notice>Open a person's map from <Link to="/sales/cases">Needs checking</Link> or an employee report.</Notice></>;
   const loc = m?.signs.filter((s) => s.kind === "location") ?? [];
   const day = m?.signs.filter((s) => s.kind === "day") ?? [];
   const photoSigns = [...new Map((m?.photos ?? []).flatMap((p) => p.signs).map((s) => [s.code, s])).values()];

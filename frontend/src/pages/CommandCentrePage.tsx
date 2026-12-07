@@ -426,10 +426,10 @@ export function CommandCentrePage() {
           {salesMode === "day" && (!sl ? <Notice>No Bizom day uploaded yet. <Link to="/sales/upload">Upload Bizom files</Link></Notice> : (
               <div className="kpis">
                 <Kpi label="Attendance" value={sl.attendance_pct} unit="%" decimals={1} delta={sdl("attendance_pct", "up", " pts")}
-                  trend={st.map((t) => t.attendance_pct)} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
-                <Kpi label="Present" value={sl.present} tone="ok" delta={sdl("present", "up")} onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+                  trend={st.map((t) => t.attendance_pct)} onOpen={() => navigate(`/sales/report?start=${sl.date}&end=${sl.date}`)} />
+                <Kpi label="Present" value={sl.present} tone="ok" delta={sdl("present", "up")} onOpen={() => navigate(`/sales/report?start=${sl.date}&end=${sl.date}`)} />
                 <Kpi label="Absent" value={sl.absent} tone={sl.absent ? "fail" : undefined} delta={sdl("absent", "down")} trend={st.map((t) => t.absent)}
-                  onOpen={() => navigate(`/sales/day?date=${sl.date}`)} />
+                  onOpen={() => navigate(`/sales/report?start=${sl.date}&end=${sl.date}`)} />
                 <Kpi label="Needs checking" value={sl.needs_checking} tone={sl.needs_checking ? "warn" : undefined} onOpen={() => navigate("/sales/cases")} />
                 <Kpi label="Sales workforce" value={data.sales.sales_workforce_pocket}
                 hint={data.sales.sales_at_head_office ? `Active in Pocket HRMS, not counting ${data.sales.sales_at_head_office} at Head Office` : "Active in Pocket HRMS"}

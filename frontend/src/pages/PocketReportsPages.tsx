@@ -173,35 +173,6 @@ export function TimesheetsPage() {
   );
 }
 
-// ------------------------------------------------------------------ Expense claims
-export function ExpensesPage() {
-  const [from, setFrom] = useState(isoDaysAgo(30));
-  const [to, setTo] = useState(isoToday());
-  const [status, setStatus] = useState("All");
-  const data = useApi<LiveTable & { from: string; to: string }>(withQuery("/v1/reports/expenses", { from_date: from, to_date: to, status }));
-  return (
-    <>
-      <PageHeader title="Expense claims" subtitle="Live from Pocket HRMS HR expense report · read-only, not stored" />
-      <Toolbar>
-        <Field label="From"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-        <Field label="To"><input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-        <Field label="Claim status">
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option>All</option><option>Pending</option><option>Approved</option><option>Rejected</option>
-          </select>
-        </Field>
-      </Toolbar>
-      {data.error && <ErrorNotice error={data.error} />}
-      {data.loading && !data.data && <Loading lines={4} />}
-      {data.data && (
-        <Card title={`Claims ${data.data.from} – ${data.data.to}`}>
-          <LiveTableView data={data.data} name={`expenses-${data.data.from}-${data.data.to}`} empty="No expense claims in this period." />
-        </Card>
-      )}
-    </>
-  );
-}
-
 // ------------------------------------------------------------------ Payroll check (P13)
 interface CheckRow { code: string; name: string | null; department: string | null; category: string | null; active: boolean;
   last_working_date: string | null; days_recorded: number; attendance: Record<string, number>; sales_attendance: Record<string, number>;

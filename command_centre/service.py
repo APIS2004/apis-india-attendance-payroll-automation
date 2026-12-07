@@ -277,9 +277,9 @@ def module_health(s: Session, m1: dict | None, sales: dict, sync: dict) -> list[
     else:
         m3_status, m3_detail = "ok", "Employee master and attendance synchronised"
     return [
-        {"module": "M1", "name": "Attendance Automation", "status": m1_status, "detail": m1_detail, "link": "/home"},
-        {"module": "M2", "name": "Sales Attendance", "status": m2_status, "detail": m2_detail, "link": "/sales"},
-        {"module": "M3", "name": "Staff & Attendance", "status": m3_status, "detail": m3_detail, "link": "/sync-centre"},
+        {"module": "M1", "name": "Attendance Automation", "status": m1_status, "detail": m1_detail, "link": "/reports"},
+        {"module": "M2", "name": "Sales Attendance", "status": m2_status, "detail": m2_detail, "link": "/sales/report"},
+        {"module": "M3", "name": "Staff & Attendance", "status": m3_status, "detail": m3_detail, "link": "/api-mode"},
         {"module": "M4", "name": "Payroll Management", **_payroll_health(s), "link": "/payroll"},
     ]
 
@@ -313,24 +313,24 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
     if m1:
         add("m1_absent", "Absent employees", m1["absent"], "warn", M1_SOURCE,
             "No punch with a shift assigned, no leave, permission or on-duty (Module 1 counting rules)", m1["date"],
-            f"/insights?date={m1['date']}&status=ABSENT")
+            f"/reports?from={m1['date']}&to={m1['date']}&status=ABSENT")
         add("m1_missing_punch", "Missing punches to regularise", m1["missing_punch"], "warn", M1_SOURCE,
-            "Exactly one punch recorded", m1["date"], f"/insights?date={m1['date']}&status=MISSING_PUNCH")
+            "Exactly one punch recorded", m1["date"], f"/reports?from={m1['date']}&to={m1['date']}&status=MISSING_PUNCH")
         add("m1_late", "Late arrivals", m1["late"], "info", M1_SOURCE, "First punch after the latest allowed punch-in (Settings)",
-            m1["date"], f"/insights?date={m1['date']}&flag=LATE")
+            m1["date"], f"/reports?from={m1['date']}&to={m1['date']}&status=LATE")
         rc = m1.get("reconciliation") or {}
         if rc.get("available"):
             add("m1_punch_differences", "Punches differ from the Pocket HRMS API", rc["differences"], "info", M1_SOURCE + " + Pocket HRMS",
                 "Uploaded file's first / last punch compared with the Pocket HRMS attendance API (no effect on counting)",
-                m1["date"], f"/insights?date={m1['date']}#reconcile")
+                m1["date"], f"/reports?from={m1['date']}&to={m1['date']}")
         if not m1["permission_file"]:
             add("m1_permission", "Permission Report not uploaded", 1, "warn", M1_SOURCE,
                 "Without it late arrivals cannot be excused", m1["date"], "/upload")
     if punches:
         add("pocket_single_punch", "Single punches in Pocket HRMS", punches["single_punch"], "info", PUNCH_SOURCE,
-            "In or out punch shown as unswiped / missing", punches["date"], f"/staff-management?view=attendance&date={punches['date']}")
+            "In or out punch shown as unswiped / missing", punches["date"], "/api-mode")
         add("pocket_unmatched", "Attendance without an employee record", punches["unmatched"], "fail", PUNCH_SOURCE,
-            "Employee code not in the Pocket HRMS employee master", punches["date"], "/sync-centre")
+            "Employee code not in the Pocket HRMS employee master", punches["date"], "/api-mode")
     sl = sales.get("latest")
     if sl:
         add("bizom_incomplete", "Bizom reports missing", len(sl["missing_reports"]), "fail", SALES_SOURCE,
@@ -342,9 +342,9 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
         if pmc["available"]:
             add("sales_pocket_unmatched", "Sales employees not matched to Pocket HRMS", pmc["unmatched"], "fail", SALES_SOURCE + " + Pocket HRMS",
                 "Bizom employee code not in Pocket HRMS, not active there, or not in the Sales category", sl["date"],
-                f"/sales/day?date={sl['date']}#pocket")
+                f"/sales/report?start={sl['date']}&end={sl['date']}")
         add("sales_absent", "Sales employees absent", sl["absent"], "warn", SALES_SOURCE,
-            "Not marked in Bizom, or marked absent without a leave reason", sl["date"], f"/sales/day?date={sl['date']}")
+            "Not marked in Bizom, or marked absent without a leave reason", sl["date"], f"/sales/cases?start={sl['date']}&end={sl['date']}")
     labels = {"NOT_IN_POCKET": "Employees in a local master but not in Pocket HRMS", "STATUS": "Status differs from Pocket HRMS",
               "NAME": "Name differs from Pocket HRMS", "DEPARTMENT": "Department differs from Pocket HRMS",
               "HOD": "HOD differs between the routing master and Pocket HRMS",
@@ -363,10 +363,10 @@ def attention(s: Session, m1: dict | None, punches: dict | None, sales: dict, sy
         if api["status"] == "FAILED":
             run = api["last_run"] or {}
             add(f"sync_{key}", f"{api['label']} sync failed", 1, "fail" if api.get("core", True) else "warn", "Pocket HRMS sync log", run.get("error_kind") or "error",
-                (run.get("started_at") or "")[:10] or None, "/sync-centre")
+                (run.get("started_at") or "")[:10] or None, "/api-mode")
     from security import bootstrap
     left = bootstrap.leftover(s)
-    add("security_bootstrap", "Bootstrap sign-in not closed", len(left), "warn", "Security check", " ".join(left), None, "/users")
+    add("security_bootstrap", "Bootstrap sign-in not closed", len(left), "warn", "Security check", " ".join(left), None, None)
     order = {"fail": 0, "warn": 1, "info": 2}
     return sorted(items, key=lambda i: (order[i["severity"]], -i["count"]))
 
@@ -410,7 +410,7 @@ def pipeline(s: Session, m1: dict | None, sales: dict, sync: dict, today: date) 
     else:
         st, detail = "ok", "Up to date"
     stages.append({"key": "sync", "name": "Pocket HRMS sync", "status": st, "detail": detail, "at": last_ok,
-                   "action": "pocket_sync_all", "action_label": "Sync now", "link": "/sync-centre"})
+                   "action": "pocket_sync_all", "action_label": "Sync now", "link": "/api-mode"})
 
     # 2. Head Office daily job
     job = s.scalar(select(JobRun).where(JobRun.job == "DAILY").order_by(JobRun.id.desc()))

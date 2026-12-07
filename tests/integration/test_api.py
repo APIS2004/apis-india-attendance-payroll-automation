@@ -13,12 +13,12 @@ from tests.conftest import TEST_PASSWORD
 H = {CSRF_HEADER: "1"}
 
 # The Command Centre menu (api/navigation.py) by permission: what each role must see - and nothing more.
-VIEW_PAGES = {"command-centre", "home", "insights", "mail", "automation", "employees", "sales", "sales-day", "sales-mail",
-              "sales-cases", "sales-calibration", "sales-photos", "sales-map", "sales-staff", "sales-routing", "sales-automation",
-              "staff-management", "sync-centre", "reports", "employee-report", "emails", "sales-report",
-              "sales-employee", "sales-emails", "data-reports", "analytics", "timesheets", "api-mode", "api-mode-settings"}
+VIEW_PAGES = {"command-centre", "mail", "automation", "employees", "sales-mail",
+              "sales-cases", "sales-calibration", "sales-photos", "sales-map", "sales-routing", "sales-automation",
+              "reports", "employee-report", "sales-report",
+              "sales-employee", "analytics", "timesheets", "api-mode", "api-mode-settings"}
 HR_PAGES = VIEW_PAGES | {"upload", "sales-upload"}
-ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "users", "audit-log", "page-use", "database", "payroll-salary", "payroll-check", "expenses",
+ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "payroll-salary", "payroll-check",
                            "payroll", "payroll-run", "payroll-master", "payroll-payslips", "payroll-policy"}
 
 
@@ -134,7 +134,7 @@ def test_spa_served_with_fallback_and_no_traversal(settings, engine, tmp_path):
     (dist / "assets" / "app.js").write_text("console.log(1)")
     (tmp_path / "secret.txt").write_text("TOP SECRET")
     with TestClient(create_app(settings, engine, frontend_dist=dist)) as c:
-        assert "APP" in c.get("/").text and "APP" in c.get("/insights").text
+        assert "APP" in c.get("/").text and "APP" in c.get("/reports").text
         # browsers must re-check index.html, or they keep showing the old screens after an update
         assert c.get("/").headers["cache-control"] == "no-cache" and c.get("/modules").headers["cache-control"] == "no-cache"
         assert c.get("/assets/app.js").status_code == 200

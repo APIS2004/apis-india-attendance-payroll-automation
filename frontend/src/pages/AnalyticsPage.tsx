@@ -95,7 +95,7 @@ export function AnalyticsPage() {
               { header: "Leave", render: (d) => d.leave, value: (d) => d.leave }, { header: "Avg in", render: (d) => d.avg_in_time ?? "—" },
             ]} />}>
             <TrendChart label="Attendance %" points={ho.data.days.map((d) => ({ date: d.date, value: d.attendance_pct }))}
-              forecast={ho.data.forecast.points} onSelect={(d) => navigate(`/insights?date=${d}`)} />
+              forecast={ho.data.forecast.points} onSelect={(d) => navigate(`/reports?from=${d}&to=${d}`)} />
             <ForecastNote f={ho.data.forecast} />
             {ho.data.best_day && ho.data.worst_day && (
               <p className="small">Best day <strong>{formatDate(ho.data.best_day.date)}</strong> ({ho.data.best_day.attendance_pct}%) · lowest
@@ -150,7 +150,7 @@ export function AnalyticsPage() {
               { header: "Need checking", render: (d) => d.needs_checking, value: (d) => d.needs_checking },
               { header: "Reports", render: (d) => (d.complete ? "complete" : <span className="badge badge-warn">incomplete</span>), value: (d) => (d.complete ? 1 : 0) }]} />}>
             <TrendChart label="Field sales attendance %" points={sales.data.days.map((d) => ({ date: d.date, value: d.attendance_pct }))}
-              forecast={sales.data.forecast.points} onSelect={(d) => navigate(`/sales/day?date=${d}`)} />
+              forecast={sales.data.forecast.points} onSelect={(d) => navigate(`/sales/report?start=${d}&end=${d}`)} />
             <ForecastNote f={sales.data.forecast} />
           </ChartFrame>
           <ChartFrame title="By weekday" subtitle="Average attendance % on each weekday" dim={sales.loading}

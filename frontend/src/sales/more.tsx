@@ -5,10 +5,10 @@ import { api, apiUrl } from "../api/client";
 import { useAction, useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { useConfirm } from "../components/feedback";
-import { ActionMessages, Card, DataTable, ErrorNotice, Field, KpiCard, Loading, Notice, PageHeader, Toolbar } from "../components/ui";
+import { ActionMessages, Card, DataTable, ErrorNotice, KpiCard, Loading, Notice, PageHeader, Toolbar } from "../components/ui";
 import { formatDate, formatDateTime } from "../format";
 import { HolidayListCard } from "../components/HolidayListCard";
-import type { SalesEmailLogRow, SalesEmployeeReport, SalesHolidays, SalesJobs, SalesMailItem, SalesMonthList, SalesMonthMail, SalesReport, SalesStaffRow } from "./types";
+import type { SalesEmployeeReport, SalesHolidays, SalesJobs, SalesMailItem, SalesMonthList, SalesMonthMail, SalesReport } from "./types";
 import { STATUS_COLOR } from "./types";
 
 const pctText = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v}%`);
@@ -128,7 +128,7 @@ export function SalesEmployeePage() {
           </div>
           <Card title="Day by day">
             <DataTable rows={e.days} rowKey={(d) => d.date} exportName={`field_sales_${e.code}`} columns={[
-              { header: "Date", render: (d) => <Link to={`/sales/day?date=${d.date}`}>{formatDate(d.date)}</Link>, value: (d) => d.date },
+              { header: "Date", render: (d) => <Link to={`/sales/map?${qs({ date: d.date, code })}`}>{formatDate(d.date)}</Link>, value: (d) => d.date },
               { header: "Status", render: (d) => <><strong style={{ color: STATUS_COLOR[d.status] }}>{d.status_label}</strong>{d.leave && <div className="muted small">{d.leave}</div>}{d.not_marked && <div className="muted small">did not mark</div>}</>, value: (d) => d.status_label },
               { header: "Marked", render: (d) => d.att },
               { header: "Activity", render: (d) => (d.first ? `${d.first} – ${d.last}` : "") },
@@ -140,31 +140,6 @@ export function SalesEmployeePage() {
             ]} />
           </Card>
         </>
-      )}
-    </>
-  );
-}
-
-// ---------------------------------------------------------------- Email log
-export function SalesEmailLogPage() {
-  const log = useApi<SalesEmailLogRow[]>("/v1/sales/emails");
-  return (
-    <>
-      <PageHeader title="Email log" subtitle="Every Field Sales email sent or saved (test mode), daily and month-end." />
-      {log.error && <ErrorNotice error={log.error} />}
-      {log.loading ? <Loading /> : (
-        <Card>
-          <DataTable rows={log.data ?? []} rowKey={(r) => String(r.id)} search exportName="field_sales_email_log" empty="No emails sent yet." columns={[
-            { header: "Sent", render: (r) => formatDateTime(r.sent_at), value: (r) => r.sent_at },
-            { header: "Kind", render: (r) => r.kind },
-            { header: "For", render: (r) => formatDate(r.report_date), value: (r) => r.report_date },
-            { header: "Recipient", render: (r) => <><strong>{r.recipient}</strong><div className="muted small">{r.role}</div></>, value: (r) => r.recipient },
-            { header: "To", render: (r) => <span className="wrap-any">{r.to || "—"}</span> },
-            { header: "Status", render: (r) => <><span className={`badge badge-${statusKind(r.status)}`}>{r.status.replace("_", " ")}</span>{r.note && <div className="muted small">{r.note}</div>}</>, value: (r) => r.status },
-            { header: "By", render: (r) => r.sent_by ?? "" },
-            { header: "", sortable: false, render: (r) => <a className="btn btn-ghost btn-small" href={apiUrl(`/v1/sales/mail/${r.id}/preview`)} target="_blank" rel="noreferrer">View</a> },
-          ]} />
-        </Card>
       )}
     </>
   );
@@ -336,44 +311,4 @@ function summaryText(s: Record<string, unknown> | null): string {
   if (typeof s.note === "string") parts.push(s.note);
   if (Array.isArray(s.rejected_files) && s.rejected_files.length) parts.push(`skipped: ${s.rejected_files.length} file(s)`);
   return parts.join(" · ");
-}
-
-// ---------------------------------------------------------------- Staff add / edit form
-const STAFF_FIELDS: [keyof SalesStaffRow, string][] = [
-  ["name", "Name"], ["designation", "Role (SO, SR, ASE…)"], ["zone", "Zone"], ["hq", "HQ"],
-  ["manager_name", "Team head"], ["manager_email", "Team head email"], ["zonal_name", "Zonal head"], ["zonal_email", "Zonal head email"],
-  ["hod_name", "HOD"], ["hod_email", "HOD email"], ["date_of_joining", "Date of joining (YYYY-MM-DD)"],
-];
-
-export function StaffEditor({ row, onDone }: { row: SalesStaffRow | "new"; onDone: () => void }) {
-  const isNew = row === "new";
-  const [v, setV] = useState<Record<string, string>>(() => {
-    const o: Record<string, string> = { code: isNew ? "" : row.code };
-    STAFF_FIELDS.forEach(([k]) => { o[k] = isNew ? "" : String(row[k] ?? ""); });
-    return o;
-  });
-  const { busy, error, run } = useAction();
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    const body = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.trim() || null]));
-    const ok = await run(() => (isNew ? api.post("/v1/sales/staff", body) : api.put(`/v1/sales/staff/${row.code}`, body)), "Saved.");
-    if (ok) onDone();
-  }
-  return (
-    <Card title={isNew ? "Add a person" : `Edit ${row.name} (${row.code})`}>
-      <form onSubmit={save}>
-        <div className="form-grid">
-          {isNew && <Field label="Employee code"><input value={v.code} required placeholder="SL04650" onChange={(e) => setV({ ...v, code: e.target.value })} /></Field>}
-          {STAFF_FIELDS.map(([k, l]) => (
-            <Field key={k} label={l}><input value={v[k]} required={k === "name"} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></Field>
-          ))}
-        </div>
-        <ActionMessages error={error} message={null} />
-        <Toolbar>
-          <button type="submit" className="btn btn-primary btn-small" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
-          <button type="button" className="btn btn-ghost btn-small" onClick={onDone}>Cancel</button>
-        </Toolbar>
-      </form>
-    </Card>
-  );
 }

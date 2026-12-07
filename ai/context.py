@@ -68,20 +68,15 @@ class PortalGuide:
 
     ABOUT = {
         "command-centre": "today's overview: workforce numbers, Head Office attendance, HR attention items, data health",
-        "att-overview": "daily attendance overview, HO/Plant or Sales",
         "att-upload": "bring in a day's data: Pocket HRMS (Attendance Summary, On Duty, permissions typed in) or the three Bizom reports",
-        "att-insights": "one day's attendance in detail: statuses, late / early, by HOD and team",
         "att-mail": "check and approve the daily emails to HODs, team leads, the Director and HR",
         "att-automation": "scheduled jobs: the 09:30 daily emails, month-end reports, backups",
         "att-routing": "who receives which daily email (HOD, team lead, managers)",
-        "api-mode": "what Pocket HRMS delivers live and what is still manual; API mode settings",
+        "api-mode": "live Pocket HRMS sync status, last fetch, record counts and manual sync; API mode settings",
         "att-review": "Field Sales warning signs to check: needs checking, calibration, selfie checks",
-        "att-staff": "staff lists (Pocket HRMS directory; Sales staff and managers) and routing suggestions from Pocket HRMS",
         "rep-attendance": "attendance report for any date range, Excel download",
         "rep-employee": "one person's attendance day by day",
-        "rep-emails": "every email sent, with delivery status",
         "analytics": "trends, comparisons and short forecasts",
-        "sync-centre": "Pocket HRMS synchronisation status and manual sync",
         "settings": "counting rules, recipients and email sending settings",
     }
 

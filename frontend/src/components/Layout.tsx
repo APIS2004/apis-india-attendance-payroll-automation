@@ -6,36 +6,17 @@ import { useApi } from "../api/useApi";
 import type { AiStatus } from "../features/assistant/AssistantDrawer";
 import { AssistantLauncher } from "../features/assistant/AssistantLauncher";
 import type { NavPage } from "../api/types";
-import { BrandMark } from "./Brand";
 import { CommandPalette } from "./CommandPalette";
-import { EntryFrame, SIDE_LABEL, entryKey, entryTarget, menuEntries, pagePath, preferredSide, rememberSide, type MenuEntry, type Side } from "./EntryFrame";
+import { EntryFrame, SIDE_LABEL, entryKey, pagePath, preferredSide, rememberSide, type Side } from "./EntryFrame";
 import { ErrorBoundary, PageCrashed } from "./ErrorBoundary";
 import { UpdateNotice } from "./UpdateNotice";
-import { Icon, PAGE_ICON } from "./icons";
+import { Icon } from "./icons";
+import { Sidebar, useRail } from "./Sidebar";
 
 // loaded on first use: keeps the Markdown renderer out of the main bundle
 const AssistantDrawer = lazy(() => import("../features/assistant/AssistantDrawer").then((m) => ({ default: m.AssistantDrawer })));
 
-/** Module tag shown next to a menu section (the four modules of the Command Centre). */
-const MODULE_TAG: Record<string, string> = {
-  "Attendance Automation": "M1·M2",
-  "Staff & Attendance": "M3",
-  "Payroll Management": "M4",
-};
-
 export { pagePath };
-
-/** Menu sections in order, each with its entries (pages that share an entry are listed once). */
-function groupBySection(pages: NavPage[]): [string, MenuEntry[]][] {
-  const groups = new Map<string, NavPage[]>();
-  for (const page of pages) {
-    if (page.hidden) continue;
-    const list = groups.get(page.section) ?? [];
-    list.push(page);
-    groups.set(page.section, list);
-  }
-  return [...groups.entries()].map(([section, list]) => [section, menuEntries(list)]);
-}
 
 function initials(name: string): string {
   return name
@@ -59,6 +40,13 @@ export function Layout() {
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => setNavOpen(false), [location.pathname]); // close the phone menu after choosing a page
+  useEffect(() => {                                       // Esc closes the phone menu
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setNavOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navOpen]);
+  const [rail, toggleRail] = useRail();
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => {                                       // Ctrl+K / Cmd+K opens the quick search from anywhere
     const onKey = (e: KeyboardEvent) => {
@@ -96,43 +84,10 @@ export function Layout() {
   const roleText = (me.role_labels?.length ? me.role_labels : me.roles).join(" · ");
 
   return (
-    <div className={`shell${inSales ? " sales-module" : ""}${navOpen ? " nav-open" : ""}`}>
-      <aside className="sidebar" aria-label="Main navigation">
-        <Link to="/command-centre" className="sidebar-brand">
-          <BrandMark />
-          <div className="sidebar-brand-text">
-            <span className="sidebar-product">HR Command Centre</span>
-            <span className="sidebar-company">APIS India Limited</span>
-          </div>
-        </Link>
-        <nav>
-          {groupBySection(me.navigation).map(([section, pages]) => (
-            <div className="nav-section" key={section}>
-              <div className="nav-section-title">
-                {MODULE_TAG[section] && <span className="nav-module">{MODULE_TAG[section]}</span>}
-                {section}
-              </div>
-              {pages.map((entry) => {
-                const target = entryTarget(entry, side);
-                const first = entry.pages[0]!;
-                const active = entry.key === currentEntry;
-                return (
-                  <Link key={entry.key} to={pagePath(target)} className={active ? "nav-link active" : "nav-link"}
-                    aria-current={active ? "page" : undefined}>
-                    <Icon name={PAGE_ICON[first.slug] ?? first.slug} />
-                    <span>{entry.title}</span>
-                    {!first.implemented && <span className="nav-phase">Soon</span>}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-footer">
-          <span className="dot" aria-hidden="true" />
-          {signInMode ? "Signed-in access" : "Local access · this PC only"}
-        </div>
-      </aside>
+    <div className={`shell${inSales ? " sales-module" : ""}${navOpen ? " nav-open" : ""}${rail ? " shell-rail" : ""}`}>
+      <a className="skip-link" href="#main-content">Skip to content</a>
+      <Sidebar navigation={me.navigation} currentEntry={currentEntry} currentSection={current && !current.hidden ? current.section : undefined}
+        side={side} rail={rail} onToggleRail={toggleRail} signInMode={signInMode} />
       <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
 
       <div className="main">
@@ -169,7 +124,7 @@ export function Layout() {
             )}
           </div>
         </header>
-        <main className="content">
+        <main className="content" id="main-content" tabIndex={-1}>
           <UpdateNotice />
           {/* a crash in one page leaves the menu working; a new path starts with a fresh boundary */}
           <EntryFrame navigation={me.navigation} current={current} search={location.search} />
@@ -186,7 +141,7 @@ export function Layout() {
               page={current?.slug} userName={me.display_name} />
           </Suspense>
         )}
-        <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "staff-management")}
+        <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "employee-report")}
           open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       </div>
     </div>

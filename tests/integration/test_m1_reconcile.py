@@ -121,7 +121,7 @@ def test_reconciliation_api_csv_and_command_centre(settings, engine, monkeypatch
     with session_scope(engine) as s:
         body = cc.summary(s, token_configured=True)
         item = {i["key"]: i for i in body["attention"]}["m1_punch_differences"]
-        assert item["count"] == 7 and item["link"] == "/insights?date=2026-11-13#reconcile" and "Pocket HRMS" in item["source"]
+        assert item["count"] == 7 and item["link"] == "/reports?from=2026-11-13&to=2026-11-13" and "Pocket HRMS" in item["source"]
         assert body["attendance"]["reconciliation"]["counts"]["MATCH"] == 2
 
 

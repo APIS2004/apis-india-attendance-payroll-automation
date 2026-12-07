@@ -15,15 +15,13 @@ def menu(pages):
     return list(dict.fromkeys(p.entry or p.slug for p in pages if not p.hidden))
 
 
-def test_one_attendance_module_with_the_nine_requested_entries():
+def test_one_attendance_module_with_the_requested_entries():
     assert "Sales Attendance" not in SECTIONS and "Staff & Attendance" not in SECTIONS and ATTENDANCE in SECTIONS
     att = [p for p in PAGES if p.section == ATTENDANCE]
-    assert menu(att) == ["att-overview", "att-upload", "att-insights", "att-mail", "att-automation", "att-routing",
-                         "api-mode", "att-review", "att-staff"]
+    assert menu(att) == ["att-upload", "att-mail", "att-automation", "att-routing", "api-mode", "att-review"]
     titles = [ENTRIES.get(k, "API mode (Pocket HRMS)") for k in menu(att)]
-    assert titles == ["Daily overview", "Data upload", "Insights", "Approve emails", "Automation", "Routing master",
-                      "API mode (Pocket HRMS)", "Review", "Staff & routing"]
-    assert len(menu(PAGES)) == 30 and len(PAGES) == 45          # +4 Module 4 payroll pages (run, master, payslips, policy)
+    assert titles == ["Data upload", "Approve emails", "Automation", "Routing master", "API mode (Pocket HRMS)", "Review"]
+    assert len(menu(PAGES)) == 19 and len(PAGES) == 30
 
 
 def test_every_shared_entry_is_consistent():
@@ -42,16 +40,15 @@ def test_every_shared_entry_is_consistent():
 
 def test_both_sides_where_the_job_is_the_same_and_review_tabs():
     entry = {p.slug: p.entry for p in PAGES}
-    for ho, fs in [("home", "sales"), ("upload", "sales-upload"), ("insights", "sales-day"), ("mail", "sales-mail"),
-                   ("automation", "sales-automation"), ("employees", "sales-routing"), ("staff-management", "sales-staff"),
-                   ("reports", "sales-report"), ("employee-report", "sales-employee"), ("emails", "sales-emails"),
+    for ho, fs in [("upload", "sales-upload"), ("mail", "sales-mail"), ("automation", "sales-automation"),
+                   ("employees", "sales-routing"), ("reports", "sales-report"), ("employee-report", "sales-employee"),
                    ("settings", "sales-settings")]:
         assert entry[ho] == entry[fs] is not None, (ho, fs)
     review = [p for p in PAGES if p.entry == "att-review"]
     assert [p.tab for p in review] == ["Needs checking", "Calibration review", "Selfie checks"]
     labels = {p.slug: p.side_label for p in PAGES}
     assert (labels["upload"], labels["sales-upload"]) == ("Pocket HRMS", "Bizom")
-    assert (labels["insights"], labels["sales-day"]) == ("HO/Plant", "Sales")
+    assert (labels["mail"], labels["sales-mail"]) == ("HO/Plant", "Sales")
     paths = {p.slug: p.path or f"/{p.slug}" for p in PAGES}
     assert len(set(paths.values())) == len(paths)                 # no URL lost or shared
 

@@ -137,7 +137,7 @@ def test_pocket_exceptions_api_and_command_centre(pocket, settings, tmp_path):
                                                               "NOT_SALES_CATEGORY": 1, "NOT_IN_POCKET": 4}}
         body = cc.summary(s, token_configured=False)
         item = {i["key"]: i for i in body["attention"]}["sales_pocket_unmatched"]
-        assert item["count"] == 7 and item["link"] == f"/sales/day?date={D}#pocket" and "Pocket HRMS" in item["source"]
+        assert item["count"] == 7 and item["link"] == f"/sales/report?start={D}&end={D}" and "Pocket HRMS" in item["source"]
 
 
 def test_matching_skipped_when_pocket_is_empty(staffed):  # noqa: F811

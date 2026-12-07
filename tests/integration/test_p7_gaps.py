@@ -38,11 +38,11 @@ def _app(settings, engine):
     return TestClient(create_app(local, engine), base_url="http://localhost")
 
 
-def test_navigation_has_a_separate_administration_section():
-    assert SECTIONS[-2:] == (ADMIN, SETTINGS) and len(SECTIONS) == 7
+def test_navigation_sections_end_with_settings():
+    assert SECTIONS[-1] == SETTINGS and len(SECTIONS) == 5 and ADMIN not in SECTIONS
     by = {p.slug: p.section for p in PAGES}
-    assert by["users"] == by["audit-log"] == by["database"] == ADMIN
-    assert by["settings"] == by["sales-settings"] == SETTINGS and by["data-reports"] == "Reports"
+    assert by["settings"] == by["sales-settings"] == SETTINGS and by["analytics"] == "Reports"
+    assert {p.section for p in PAGES} == set(SECTIONS)            # no empty section in the menu
 
 
 def test_location_and_reporting_manager_attendance(settings, staffed, monkeypatch):  # noqa: F811
