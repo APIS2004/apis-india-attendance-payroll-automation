@@ -603,7 +603,7 @@ Ingestion, history, APIs, vectors and APISIQ are then built on PostgreSQL.
 
 ### 17.5 Rollback
 
-- **Before any write on PostgreSQL**: set `DB_PROFILE` back to `sqlite_prod`; SQLite was not changed.
+- **Before any write on PostgreSQL**: set `DB_PROFILE=dev_sqlite` and `DB_SQLITE_PATH` to the kept file (the `sqlite_prod` profile was removed after the cutover); SQLite was not changed.
 - **After writes on PostgreSQL, until Phase 2 merges**: stop tasks, run the reverse copy into a new SQLite file, verify,
   switch the profile. The schema is still the lifted shape, and this path is rehearsed in M4.
 - **From Phase 2 onwards**: PostgreSQL is the only database; rollback of a release is an Alembic downgrade or a

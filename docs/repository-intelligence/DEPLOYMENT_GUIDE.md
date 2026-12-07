@@ -47,7 +47,7 @@ Two supported shapes exist in the repo:
 | File | Role |
 |---|---|
 | `config/settings.yaml` | Defaults (app, storage, logging, uploads, session, rules, jobs, email, api, auth) |
-| `config/database.yaml` | DB profiles (`dev_sqlite`, `sqlite_prod`, `mssql`) |
+| `config/database.yaml` | DB profiles (`dev_sqlite` for development and tests, `postgresql` for production) |
 | `config/security.yaml` | Roles → permissions (synced by `init-db`) |
 | `.env` (git-ignored) | Secrets and per-machine overrides; loaded with `override=False` (real env vars win) |
 | `deploy/env/.env.production.example` | Production template (copied by `install.ps1` on first run) |
@@ -68,7 +68,7 @@ Two supported shapes exist in the repo:
 | `APIS_APP_ROOT` | PowerShell scripts: app folder (default `C:\APIS_Attendance_Automation\app`) |
 | Frontend build: `VITE_BASE_PATH`, `VITE_API_BASE`, `VITE_API_TARGET` | Sub-path hosting / API base / dev proxy target |
 
-Production template values (non-secret, verified): `APP_ENV=production`, `AUTH_MODE=local`, `API_HOST=127.0.0.1`, `API_PORT=8000`, `API_COOKIE_SECURE=true`, `DB_PROFILE=sqlite_prod`, folders under **`D:\APIS_Attendance_Automation\data\…`**.
+Production template values (non-secret, verified): `APP_ENV=production`, `AUTH_MODE=local`, `API_HOST=127.0.0.1`, `API_PORT=8000`, `API_COOKIE_SECURE=true`, `DB_PROFILE=postgresql`, folders under **`D:\APIS_Attendance_Automation\data\…`**.
 
 ## 4. Build process
 

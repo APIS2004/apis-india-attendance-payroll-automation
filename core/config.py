@@ -263,7 +263,6 @@ class DatabaseProfile(_Strict):
     connect_timeout_seconds: int = 15
     pool_size: int = 5
     max_overflow: int = 5
-    production: bool = False          # a SQLite profile must say production: true to be used with APP_ENV=production
 
 
 class RoleDefinition(_Strict):
@@ -307,8 +306,8 @@ class Settings(_Strict):
     @model_validator(mode="after")
     def _environment_rules(self) -> "Settings":
         if self.environment == "production":
-            if self.database.backend == "sqlite" and not self.database.production:
-                raise ValueError("The development SQLite profile is not permitted in production; use DB_PROFILE=sqlite_prod")
+            if self.database.backend != "postgresql":
+                raise ValueError("Production runs on PostgreSQL only: set DB_PROFILE=postgresql (SQLite is for development)")
             key = self.api.secret_key.get_secret_value() if self.api.secret_key else ""
             if len(key) < 32:
                 raise ValueError("APP_SECRET_KEY (>= 32 characters) is required in production")
