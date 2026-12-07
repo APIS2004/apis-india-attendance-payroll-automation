@@ -174,6 +174,31 @@ def _plan_relations(node: dict, out: set[tuple[str, str]]) -> None:
         _plan_relations(child, out)
 
 
+# Plan fields that hold names, not expressions (a denied word in an index name must not count).
+_PLAN_NAME_KEYS = {"Node Type", "Relation Name", "Schema", "Alias", "Index Name", "CTE Name", "Subplan Name",
+                   "Parent Relationship", "Join Type", "Strategy", "Partial Mode", "Scan Direction", "Operation"}
+
+
+def _plan_expressions(node, out: list[str]) -> None:
+    """Every expression string in the plan (Output, Filter, Sort Key, conditions ...)."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k not in _PLAN_NAME_KEYS:
+                _plan_expressions(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _plan_expressions(v, out)
+    elif isinstance(node, str):
+        out.append(node)
+
+
+def _denied_column(plan) -> bool:
+    # VERBOSE writes "t.col" when the query has several tables but a bare "col" when it has one: match the word.
+    exprs: list[str] = []
+    _plan_expressions(plan, exprs)
+    return any(re.search(rf"(?<![\w$]){re.escape(c)}(?![\w$])", e) for e in exprs for c in DENY_COLUMNS)
+
+
 def run_postgres(engine, sql: str, permissions: frozenset[str]) -> str:
     """Same contract as run(), on the PostgreSQL profile."""
     import json as _json
@@ -202,9 +227,8 @@ def run_postgres(engine, sql: str, permissions: frozenset[str]) -> str:
             plan = plan if isinstance(plan, list) else _json.loads(plan)
             rels: set[tuple[str, str]] = set()
             _plan_relations(plan[0]["Plan"], rels)
-            plan_text = _json.dumps(plan)
             bad_table = any(schema not in DOMAIN_SCHEMAS or name not in allowed for schema, name in rels)
-            bad_column = any(re.search(rf"\.{re.escape(c)}\b", plan_text) for c in DENY_COLUMNS)
+            bad_column = _denied_column(plan)
             if bad_table or bad_column:
                 raise QueryError("Not allowed: the query touches a table or column this user may not read "
                                  "(or a protected column such as bank account / PAN). Leave it out.")

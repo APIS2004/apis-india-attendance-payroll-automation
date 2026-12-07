@@ -252,6 +252,20 @@ def test_assistant_query_on_postgresql_is_read_only_and_follows_permissions(sett
     assert "PostgreSQL" in dq.schema_text("postgresql") and "is_current = 1" not in dq.POSTGRES_HEADER
 
 
+def test_denied_columns_are_found_in_a_postgresql_plan():
+    """EXPLAIN VERBOSE writes bare names for a one-table query and t.col for several; index names do not count."""
+    from ai.dataquery import _denied_column
+
+    def plan(output, **extra):
+        return [{"Plan": {"Node Type": "Seq Scan", "Relation Name": "mail_item", "Schema": "comms", "Output": output,
+                          **extra}}]
+
+    assert _denied_column(plan(["id", "content", "status"]))
+    assert _denied_column(plan(["m.id", "m.content"]))
+    assert _denied_column(plan(["id"], Filter="(lower(pan) = 'x'::text)"))
+    assert not _denied_column(plan(["id", "content_type", "panel", "subject"], **{"Index Name": "ix_pan"}))
+
+
 @pytest.mark.postgres_only
 def test_backup_and_restore_on_postgresql(settings, engine):
     import shutil
