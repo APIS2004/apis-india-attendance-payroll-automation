@@ -166,6 +166,7 @@ class JobsSection(_Strict):
     keep_months: int = Field(default=4, ge=1)    # months of attendance kept (current + 3 before); older: archived, then removed
     # attendance retention (daily/retention.py): Module 1, Pocket HRMS punches / day status and Field Sales day data.
     # Nothing before this day is kept, whatever keep_months says; the nightly run acts only when auto is switched on.
+    attendance_keep_days: int = Field(default=90, ge=7)   # rolling window; the day that falls out goes every night
     attendance_keep_from: date | None = None
     attendance_retention_auto: bool = False      # env ATTENDANCE_RETENTION_AUTO
     alert_emails: list[str] = Field(default_factory=list)   # job failures; empty = the HR mailbox in Email settings
