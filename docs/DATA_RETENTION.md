@@ -32,51 +32,56 @@ Both screens now read the configured value (`GET /api/v1/sales/retention`); noth
 | Timesheets, projects, clients, expense claims | **Not stored.** Fetched live on each request. | Timesheets: VIEW_INSIGHTS. Expenses: VIEW_PAYROLL. | — |
 | Bank account, PAN, address, mobile, payslips, self-service passwords | **Never fetched.** The client refuses these endpoints. | — | — |
 
-## Attendance data: 4-month window (all three sources)
+## Attendance data: rolling 90-day window (all three sources)
 
-Asked for on 2026-12-07: keep attendance data from **01-Nov-2026** onwards (moved to **01-Dec-2026** at the PostgreSQL cutover, the same day), and from then on only the last **4 months**;
-older months are archived, then removed, by an automatic job.
+Decided on 2026-12-07: PostgreSQL holds attendance data from **01-Dec-2026** on (the cutover loaded nothing older), and
+from then on only the last **90 days**. Every night the day that falls out of the window is archived, then removed, by
+the application itself. The first day to go is 01-Dec-2026: archived on the night of 01-Mar-2027 and removed on the
+night of 02-Mar-2027.
 
 | Setting (`config/settings.yaml`, `jobs`) | Value | Meaning |
 |---|---|---|
-| `keep_months` | 4 | the current month plus the 3 before it are kept |
-| `attendance_keep_from` | 2026-12-01 | nothing on or after this date is ever removed, whatever the window says |
-| `attendance_retention_auto` | false | the job only runs on its own once this is `true` (after the PostgreSQL cutover and HR's go-ahead) |
+| `attendance_keep_days` | 90 | today and the 89 days before it are kept |
+| `attendance_keep_from` | 2026-12-01 | nothing before this day is kept |
+| `attendance_retention_auto` | true | the 23:30 backup task runs the removal after every successful backup. `ATTENDANCE_RETENTION_AUTO=false` in `.env` stops it |
 
-What is covered (a row belongs to the month of its attendance date):
+What is covered (a row belongs to the day of its attendance date):
 
 | Source | Tables |
 |---|---|
 | Module 1 (biometric upload) | `employee_day` (by upload day), `permission_entry`, `permission_day_status` |
 | Pocket HRMS | `pocket_attendance` (punches), `pocket_day_status` |
 | Field Sales (Bizom) | `sales_employee_day`, `sales_call`, `sales_location`, `sales_device`, `sales_case`, `sales_day_score`, `sales_history_day`, `sales_photo`, `sales_photo_pair` |
-| Raw source versions | `ingest.raw_record` of the above sources, once no older month is left |
+| Raw source versions | `ingest.raw_record` of the above sources, once no older day is left |
 
 Kept: upload records (`day_upload`, `sales_day_upload`), month-end summaries, mail logs, employees, the audit log.
 
-How a month is removed (`daily/retention.py`):
+How a day is removed (`daily/retention.py`):
 
-1. **Archive.** Every row of the month is written to a zip (one JSONL file per table plus a manifest) under
+1. **Archive.** Every row of the day is written to a zip (one JSONL file per table plus a manifest) under
    `storage/archive/attendance/`, read back and checked; the zip's SHA-256 and row counts go into a job record (`ATT_ARCHIVE`).
-2. **Wait for a backup.** Nothing is deleted until a database backup has finished after the archive.
-3. **Delete.** Only if the row counts are unchanged and the zip still has the recorded SHA-256; otherwise the month is
-   archived again. The deletion is recorded as `ATT_DELETE`. Stored upload files of those days are removed with it.
+2. **Wait for a backup.** Nothing is deleted until a database backup has finished after the archive. The task backs up
+   first and runs retention after, so a day is archived one night and removed the next: at most 92 days are stored.
+3. **Delete.** Only if the row counts are unchanged and the zip still has the recorded SHA-256; otherwise the day is
+   archived again. The deletion is recorded as `ATT_DELETE`. Stored upload files of that day are removed with it.
+
+The zips stay in `storage/archive/attendance/` (a few MB a day); they are the way to look up a removed day.
 
 Commands:
 
-- `python main.py attendance-retention` shows the plan (each older month, its row count and what would happen) and changes nothing.
+- `python main.py attendance-retention` shows the plan (each older day, its row count and what would happen) and changes nothing.
 - `python main.py attendance-retention --confirm` archives and deletes as above.
 - `python main.py attendance-retention --auto` is what `deploy/scripts/backup_database.ps1` runs after every successful
-  backup; it does nothing while `attendance_retention_auto` is `false` (or `ATTENDANCE_RETENTION_AUTO` in `.env`).
+  backup; it does nothing while `attendance_retention_auto` is `false`.
 
-The Bizom location purge (`sales.keep_months`, 12) still runs, but the 4-month window removes those rows sooner.
-The first real run needs HR's go-ahead on the preview numbers. Tests: `tests/integration/test_retention.py`.
+The Bizom location purge (`sales.keep_months`, 12) still runs, but the 90-day window removes those rows sooner.
+`jobs.keep_months` now only guards the Module 1 month-end cleanup (`main.py cleanup`). Tests: `tests/integration/test_retention.py`.
 
 ## Other modules
 
 | Data | Kept | Deletion |
 |---|---|---|
-| Module 1 daily rows (`employee_day`) and stored upload files | `jobs.keep_months` (4), see the attendance section above; the month-end Excel archive is unchanged | guarded cleanup (`main.py cleanup --month … --confirm`) after the archive and a backup exist |
+| Module 1 daily rows (`employee_day`) and stored upload files | 90 days, see the attendance section above; the month-end Excel archive is unchanged | guarded cleanup (`main.py cleanup --month … --confirm`) after the archive and a backup exist |
 | Module 1 month-end summary and archive | kept | — |
 | Page-use counts (`page_view_daily`: day, page, role, number of opens - **no user id or name**) | kept; about 120 small rows a day at most | not deleted automatically; Administrators see the totals under Administration › Page use |
 | HR Assistant usage (audit `AI_CHAT`: user, provider, model, usage counts, masked counts - **no question or answer text**); conversations themselves are not stored, only kept in the open browser tab | as the audit log | not deleted automatically (see `docs/modules/HR_ASSISTANT.md`) |
