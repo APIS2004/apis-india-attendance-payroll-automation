@@ -201,7 +201,7 @@ def generate(settings: Settings, engine, month: str | None = None, trigger: str 
                     status, note = "DUPLICATE", "Month-end report already sent."
                 v = build_view(s, month, rec.codes, rec.view, rec.name)
                 s.add(SalesMailItem(upload_id=last_upload, report_date=end, recipient_key=key[:200], recipient_name=rec.name[:200],
-                                    role=f"Month-end · {rec.role}", to_addrs=", ".join(rec.to) or None,
+                                    role=f"Month-end · {rec.role}", to_addrs=", ".join(rec.to) or None, cc_addrs=", ".join(rec.cc) or None,
                                     subject=f"Field Sales Monthly Attendance | {label(month)} | {rec.name}"[:300],
                                     content=json.dumps({"kind": "monthly", "month": month, "codes": sorted(rec.codes), "view": rec.view}),
                                     counts=json.dumps({"people": v["n"], "absent": v["absent"], "late": v["late"], "flagged": len(v["attention"]),
@@ -232,6 +232,7 @@ def render(session: Session, item: SalesMailItem) -> tuple[str, str, list[Attach
     c = json.loads(item.content)
     v = build_view(session, c["month"], set(c["codes"]), c["view"], item.recipient_name)
     cfg = get_email(session)
+    v["query_contact"] = cfg.query_contact
     files = []
     if cfg.attach_excel:
         files.append(Attachment(f"{v['stem']}.xlsx", excel(v), XLSX))
@@ -250,6 +251,8 @@ def text(v: dict) -> str:
         lines += ["Needs a conversation:"] + [f"- {p['name']} ({p['code']}): {'; '.join(p['reasons'])}" for p in v["attention"][:15]] + [""]
     if v["perfect"]:
         lines += ["Full attendance: " + ", ".join(p["name"] for p in v["perfect"][:40]), ""]
+    if v.get("query_contact"):
+        lines += [f"For any query, please contact {v['query_contact']}.", ""]
     lines.append("Automated email from the APIS HR Portal.")
     return "\n".join(lines)
 

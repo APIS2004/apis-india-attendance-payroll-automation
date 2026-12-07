@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from api.main import CSRF_HEADER, create_app
 from database.connection import session_scope
 from database.models.sales import SalesEmployee
+from sales.config import SalesEmail, save_email
 from daily.settings_store import get_email_settings, save_email_settings
 from tests.integration.test_mail import routing_workbook
 
@@ -49,12 +50,17 @@ def test_field_sales_map_lists_team_heads_exclusions_and_problems(settings, engi
             SalesEmployee(code="VACANT1", name="Vacant", manager_email="lead.one@example.com", status="ACTIVE"),
             SalesEmployee(code="SL009", name="Gone Person", status="LEFT"),
         ])
+        save_email(s, SalesEmail(levels=["manager", "hod"], always_cc=["cc.all@example.com"], always_bcc=["cc.all@example.com", "b@example.com"],
+                                 recipient_cc={"head.one@example.com": ["cc.head@example.com"]}, query_contact="hr.desk@example.com"), "t")
     with _app(settings, engine, tmp_path) as c:
         m = c.get("/api/v1/routing/map?module=FS").json()
         assert c.get("/api/v1/routing/map?module=XX").status_code == 422
     assert m["glance"]["staff_active"] == 4 and m["glance"]["staff_left"] == 1
     lead = next(r for r in m["recipients"] if r["key"] == "lead.one@example.com")
     assert lead["role"] == "Team head" and [p["code"] for p in lead["people"]] == ["SL001", "SL002"]
+    assert lead["cc"] == ["cc.all@example.com"] and lead["bcc"] == ["b@example.com"]           # CC wins over BCC for one address
+    assert next(r for r in m["recipients"] if r["key"] == "head.one@example.com")["cc"] == ["cc.head@example.com"]
+    assert m["glance"]["always_cc"] == ["cc.all@example.com"] and any("query contact line" in n for n in m["notes"])
     assert {"code": "VACANT1", "name": "Vacant", "group": "", "reason": "Excluded code (Field Sales settings)"} in m["not_in_email"]
     assert any(x["code"] == "SL003" and x["issue"] == "NO_SUB_SPLIT_ID" for x in m["to_fix"])
     assert {r["key"]: r["people"] for r in m["rules"]}["excluded"] == 1

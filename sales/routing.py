@@ -29,6 +29,7 @@ class Recipient:
     detail: set[str] = field(default_factory=set)       # people whose Sub split ID is this address (shown one by one)
     status: str = "PENDING"
     note: str | None = None
+    cc: list[str] = field(default_factory=list)         # Always CC, or this recipient's own CC list (Settings)
 
 
 def _tokens(s: str) -> list[str]:
@@ -96,8 +97,16 @@ def display_name(name: str | None, email: str) -> str:
     return title(name) if name and belongs(name, email) else name_from_email(email)
 
 
+def cc_for(cfg: SalesEmail, key: str, to: list[str]) -> list[str]:
+    """A recipient's own CC list replaces Always CC for them; nobody is copied on their own email."""
+    own = cfg.recipient_cc.get(key.lower())
+    return [a for a in (own if own is not None else cfg.always_cc) if a not in {t.lower() for t in to}]
+
+
 def recipients(codes_in_day: set[str], staff: dict[str, SalesEmployee], cfg: SalesEmail, hr_always: bool = True) -> list[Recipient]:
-    """hr_always=False (daily): the HR email is only made when exceptions() finds something to fix."""
+    """hr_always=False (daily): the HR email is only made when exceptions() finds something to fix.
+    Addresses in Never a recipient are skipped at every level, so their people show in the next filled level's email."""
+    never = {a.lower() for a in cfg.never_recipients}
     by_email: dict[str, Recipient] = {}
     best: dict[str, str] = {}
     for code in codes_in_day:
@@ -106,7 +115,7 @@ def recipients(codes_in_day: set[str], staff: dict[str, SalesEmployee], cfg: Sal
             continue
         for lvl in cfg.levels:
             email = (getattr(m, f"{lvl}_email") or "").strip().lower()
-            if not valid_email(email):
+            if not valid_email(email) or email in never:
                 continue
             name = display_name(getattr(m, f"{lvl}_name"), email)
             r = by_email.get(email)
@@ -129,4 +138,6 @@ def recipients(codes_in_day: set[str], staff: dict[str, SalesEmployee], cfg: Sal
         if not r.to:
             r.status, r.note = "HELD", f"{r.role} email not set (Field Sales -> Settings)."
         out.append(r)
+    for r in out:
+        r.cc = cc_for(cfg, r.key, r.to)
     return out

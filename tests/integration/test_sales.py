@@ -439,3 +439,34 @@ def test_three_named_upload_boxes(staffed, settings, tmp_path):
                       files=[("files", ("a.csv", attendance_csv(), "text/csv")), ("files", ("e.csv", eod_csv(), "text/csv")),
                              ("files", ("c.csv", calls_csv(), "text/csv"))])
         assert ok.status_code == 200, ok.text
+
+
+def test_field_sales_cc_never_and_query_contact_settings(staffed):
+    """HR's routing document: Always CC, one recipient's own CC list (replaces Always CC), an address that never
+    gets an email (their people go to the next level that gets one) and a query contact line in every email."""
+    from database.models.sales import SalesEmployee as E
+    from sales import routing
+
+    staff = {"S1": E(code="S1", name="A B", manager_name="Lead A", manager_email="lead.a@example.com",
+                     hod_name="Head A", hod_email="head.a@example.com", status="ACTIVE")}
+    cfg = SalesEmail(levels=["manager", "hod"], always_cc=["Cc.All@example.com"], director_email=False, hr_email=False,
+                     recipient_cc={"Head.A@example.com": ["cc.head@example.com", "head.a@example.com"]})
+    recs = {r.key: r for r in routing.recipients({"S1"}, staff, cfg, hr_always=False)}
+    assert recs["lead.a@example.com"].cc == ["cc.all@example.com"]
+    assert recs["head.a@example.com"].cc == ["cc.head@example.com"]          # own list replaces Always CC; never CC'd on their own email
+    never = cfg.model_copy(update={"never_recipients": ["lead.a@example.com"]})
+    recs = {r.key: r for r in routing.recipients({"S1"}, staff, never, hr_always=False)}
+    assert set(recs) == {"head.a@example.com"} and recs["head.a@example.com"].detail == {"S1"}
+    with pytest.raises(ValueError):
+        SalesEmail(recipient_cc={"head.a@example.com": ["not an email"]})
+
+    with session_scope(staffed) as s:
+        save_email(s, SalesEmail(levels=["manager"], always_cc=["cc.all@example.com"], never_recipients=["zonal1@example.com"],
+                                 query_contact="hr.desk@example.com"), "tester")
+        up = service.process(s, [("a.csv", attendance_csv()), ("e.csv", eod_csv()), ("c.csv", calls_csv())], "tester")
+        items = mail.items_for(s, up.report_date)
+        ravi = next(i for i in items if i.recipient_key == "ravi@example.com")
+        assert ravi.cc_addrs == "cc.all@example.com" and mail.item_dict(ravi)["cc"] == "cc.all@example.com"
+        html, text, _ = mail.render(s, ravi)
+        assert "For any query, please contact" in html and "hr.desk@example.com" in html
+        assert "For any query, please contact hr.desk@example.com." in text
