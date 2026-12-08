@@ -152,6 +152,7 @@ def test_module_lookups_give_exact_figures_with_source_and_as_of(engine):
 
     sales = call("sales_day", {"group_by": "zone"})
     assert "people\t2\ncalls\t14\nproductive_calls\t9\norder_value\t12500.5" in sales and "as_of\t2026-12-01" in sales
+    assert "North\t2\t14\t9\t12500.5\t380\t42.0" in sales                        # averages skip the empty values
 
     mail = call("mail_status", {})
     assert "Head Office 2026-12-01" in mail and "PENDING\t1" in mail and "SENT\t1" in mail
