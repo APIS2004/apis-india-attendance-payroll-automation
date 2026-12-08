@@ -186,7 +186,7 @@ def apply(s: Session, actor: str = ACTOR) -> dict:
     for u in p["update"]:
         by_code.setdefault(u["code"], {})[u["field"]] = u["api"]
     for code, data in by_code.items():
-        done["updated"] += guard(code, lambda code=code, data=data: emp.update(s, code, data, actor))
+        done["updated"] += guard(code, lambda code=code, data=data: emp.update(s, code, _keep_hod_email(s, code, data), actor))
     for r in p["left"]:
         done["left"] += guard(r["code"], lambda r=r: emp.mark_left(s, r["code"], r["exit_date"], actor))
     for r in p["restore"]:
@@ -200,6 +200,21 @@ def apply(s: Session, actor: str = ACTOR) -> dict:
                        "failed": len(failed)}
     _put(s, cfg, actor)
     return {"status": "SUCCESS" if not failed else "PARTIAL", **done, "failed": failed[:50]}
+
+
+def _keep_hod_email(s: Session, code: str, data: dict) -> dict:
+    """Pocket HRMS often spells a HOD differently ("Vipul" for "Vipul Kumar"). A new HOD name whose email HR's HOD list
+    does not know keeps the employee's HOD email, so the report still reaches someone; a known name brings its own."""
+    if "hod_name" not in data or "hod_email" in data:
+        return data
+    e = emp.get(s, code)
+    if not e.hod_email:
+        return data
+    try:
+        known = emp.hod_email_for(s, data["hod_name"]) if data["hod_name"] else None
+    except emp.EmployeeError:
+        known = None                    # two HODs share the new name: keep the email HR set
+    return {**data, "hod_email": known or e.hod_email}
 
 
 def run_if_on(s: Session, actor: str = ACTOR) -> str:

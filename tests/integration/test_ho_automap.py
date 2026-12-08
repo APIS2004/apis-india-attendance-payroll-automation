@@ -118,3 +118,23 @@ def test_employee_sync_maps_when_switched_on(settings, engine, monkeypatch):
     assert out["routing_master"] == "SUCCESS"
     with session_scope(engine) as s:
         assert s.query(Employee).one().code == "E001"
+
+
+def test_a_hod_renamed_by_pocket_keeps_the_email_unless_the_new_name_is_a_known_hod(engine):
+    with session_scope(engine) as s:
+        s.add_all([p("HO1", "Ravi One", hod="Asha"), p("HO2", "Sita Two", hod="Vikram Hod"), p("HO3", "Third", hod="Vikram Hod")])
+        s.add(Employee(code="HO1", name="Ravi One", department="IT", status="ACTIVE", hod_name="Asha Hod",
+                       hod_email="asha@apis.example", date_of_joining=date(2024, 1, 10)))
+        s.add(Employee(code="HO2", name="Sita Two", department="IT", status="ACTIVE", hod_name="Asha Hod",
+                       hod_email="asha@apis.example", date_of_joining=date(2024, 1, 10)))
+        s.add(Employee(code="HO3", name="Third", department="IT", status="ACTIVE", hod_name="Vikram Hod",
+                       hod_email="vikram@apis.example", date_of_joining=date(2024, 1, 10)))
+    with session_scope(engine) as s:
+        ho_automap.set_on(s, True, "hr.one")
+        assert ho_automap.apply(s)["status"] == "SUCCESS"
+    with session_scope(engine) as s:
+        e = {x.code: x for x in s.query(Employee)}
+        assert e["HO1"].hod_name == "Asha" and e["HO1"].hod_email == "asha@apis.example"          # spelling only: kept
+        assert e["HO2"].hod_name == "Vikram Hod" and e["HO2"].hod_email == "vikram@apis.example"  # a known HOD: theirs
+        assert e["HO3"].hod_email == "vikram@apis.example"                                         # unchanged
+        assert ho_automap.apply(s)["updated"] == 0 and e["HO1"].hod_email == "asha@apis.example"   # stable on re-run
