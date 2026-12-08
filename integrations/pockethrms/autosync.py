@@ -62,8 +62,9 @@ def run_scheduled(settings: Settings, engine, *, now: datetime | None = None, fo
         if due:
             out["employees"] = _guarded(engine, lambda s: sync_employees(s, actor=actor).status, "employee master")
             out["reporting_lines"] = _guarded(engine, lambda s: sync_reporting_lines(s, actor).status, "reporting lines")
+            out["routing_master"] = _guarded(engine, _map_routing_master, "routing master mapping")                 if out["employees"] == "SUCCESS" else "skipped (employee sync failed)"
         else:
-            out["employees"] = out["reporting_lines"] = "skipped (synced recently)"
+            out["employees"] = out["reporting_lines"] = out["routing_master"] = "skipped (synced recently)"
         if force_attendance or ATTENDANCE_HOURS_IST[0] <= local.hour < ATTENDANCE_HOURS_IST[1]:
             today = local.date()
             out["attendance"] = _guarded(engine, lambda s: sync_attendance(s, today - timedelta(days=1), today, actor=actor).status,
@@ -86,6 +87,13 @@ def run_scheduled(settings: Settings, engine, *, now: datetime | None = None, fo
             out["lookups"] = "skipped (synced today)"
     log.info("pocket hrms scheduled sync", extra=out)
     return out
+
+
+def _map_routing_master(session) -> str:
+    """The Head Office routing master follows Pocket HRMS when HR has switched that on (workforce.ho_automap)."""
+    from workforce.ho_automap import run_if_on
+
+    return run_if_on(session)
 
 
 def _guarded(engine, work, label: str) -> str:

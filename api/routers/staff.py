@@ -153,6 +153,12 @@ def staff_sync_status(
     return get_sync_status(db, token_configured=AuthenticationManager().is_configured, limit=15)
 
 
+def _map_routing_master(db: Session) -> str:
+    from workforce.ho_automap import run_if_on
+
+    return run_if_on(db)
+
+
 @router.post("/sync/employees")
 def staff_sync_employees(
     principal: Principal = Depends(require(Perm.MANAGE_EMPLOYEES)),
@@ -161,6 +167,8 @@ def staff_sync_employees(
 ) -> dict:
     with _exclusive(settings):
         outcome = sync_employees(db, principal.username)
+        if outcome.status == "SUCCESS":
+            _map_routing_master(db)
     record_activity(
         db,
         "POCKET_SYNC_EMPLOYEES",
@@ -213,6 +221,7 @@ def staff_sync_all(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "to_date must not be before from_date.")
     with _exclusive(settings):
         emp_out = sync_employees(db, principal.username)
+        mapped = _map_routing_master(db) if emp_out.status == "SUCCESS" else None
         att_out = (
             sync_attendance(db, start_d, end_d, principal.username)
             if emp_out.status == "SUCCESS"
@@ -230,6 +239,7 @@ def staff_sync_all(
         "employee_sync": emp_out.to_dict(),
         "attendance_sync": att_out.to_dict() if att_out else None,
         "day_status_sync": day_out.to_dict() if day_out else None,          # P11: reported, does not decide "status"
+        "routing_master": mapped,                                           # "off" unless HR switched mapping on
         "status": "SUCCESS" if (emp_out.status == "SUCCESS" and att_out and att_out.status == "SUCCESS") else "FAILED",
     }
 

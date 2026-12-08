@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import { Link } from "react-router-dom";
 import { ActionMessages, Card, DataTable, ErrorNotice, Field, Loading, Notice, PageHeader, Toolbar, FilterGrid } from "../components/ui";
 import { formatDate, formatDateTime } from "../format";
+import { FromPocketCard } from "./FromPocketCard";
 import { RoutingSuggestionsCard } from "./RoutingSuggestionsCard";
 
 type StatusFilter = "ACTIVE" | "LEFT" | "ALL";
@@ -16,8 +17,9 @@ interface Filters {
   team: string;
   manager: string;
   status: StatusFilter;
+  gaps: string;
 }
-const NO_FILTERS: Filters = { q: "", hod: "", department: "", team: "", manager: "", status: "ACTIVE" };
+const NO_FILTERS: Filters = { q: "", hod: "", department: "", team: "", manager: "", status: "ACTIVE", gaps: "" };
 const PAGE = 100;
 const NONE = "(none)";
 
@@ -72,6 +74,13 @@ function toDraft(e?: Employee): Draft {
   };
 }
 
+/** Nobody to email: no HOD email and no Sub split ID (Pocket HRMS has neither; HR fills them with Edit). */
+export function routingGap(e: Employee): boolean {
+  return e.status === "ACTIVE" && !e.hod_email.trim() && !e.team_lead_email.trim();
+}
+
+const API_HINT = "From Pocket HRMS. Change it there; the next sync brings it here.";
+
 function fmt(v: unknown): string {
   return v === null || v === undefined || v === "" ? "—" : String(v);
 }
@@ -123,10 +132,17 @@ function EmployeeEditor({ employee, list, canEdit, onDone, onClose }: {
   }
 
   const ro = !canEdit;
+  const api_ = new Set(employee?.from_api ?? []);
+  const lock = (f: string) => ro || api_.has(f);
+  const hint = (f: string, other?: string) => (api_.has(f) ? API_HINT : other);
   return (
     <div ref={top}>
     <Card title={employee ? `${employee.name} (${employee.code})` : "Add employee"}
       actions={<button className="btn btn-ghost btn-small" onClick={onClose}>Close</button>}>
+      {api_.size > 0 && (
+        <Notice>From Pocket HRMS: {[...api_].filter((f) => f !== "status").map((f) => FIELD_LABELS[f] ?? f).join(", ") || "Left / active status"} and Left / active status.
+          Fill the other fields here when they are empty.</Notice>
+      )}
       {employee?.status === "LEFT" && (
         <Notice kind="warn">Left · last working day {employee.exit_date ? formatDate(employee.exit_date) : "not set"}. Not included in reports after that date.</Notice>
       )}
@@ -137,11 +153,11 @@ function EmployeeEditor({ employee, list, canEdit, onDone, onClose }: {
         <Field label="Employee code" hint={employee ? "The code links attendance to this person and cannot be changed." : "Same code as in Pocket HRMS, e.g. SL1234"}>
           <input value={d.code} disabled={!!employee || ro} onChange={(e) => set({ code: e.target.value.toUpperCase() })} />
         </Field>
-        <Field label="Employee name"><input value={d.name} disabled={ro} onChange={(e) => set({ name: e.target.value })} /></Field>
-        <Field label="Department"><input list="dl-departments" value={d.department} disabled={ro} onChange={(e) => set({ department: e.target.value })} /></Field>
-        <Field label="Date of joining"><input type="date" value={d.date_of_joining} disabled={ro} onChange={(e) => set({ date_of_joining: e.target.value })} /></Field>
-        <Field label="HOD" hint={sharedNames.has(d.hod_name) ? "Two HODs have this name - pick the one with the right email." : "Pick an existing HOD; their email fills in."}>
-          <input list="dl-hods" value={hodText} disabled={ro} onChange={(e) => pickHod(e.target.value)} />
+        <Field label="Employee name" hint={hint("name")}><input value={d.name} disabled={lock("name")} onChange={(e) => set({ name: e.target.value })} /></Field>
+        <Field label="Department" hint={hint("department")}><input list="dl-departments" value={d.department} disabled={lock("department")} onChange={(e) => set({ department: e.target.value })} /></Field>
+        <Field label="Date of joining" hint={hint("date_of_joining")}><input type="date" value={d.date_of_joining} disabled={lock("date_of_joining")} onChange={(e) => set({ date_of_joining: e.target.value })} /></Field>
+        <Field label="HOD" hint={hint("hod_name", sharedNames.has(d.hod_name) ? "Two HODs have this name - pick the one with the right email." : "Pick an existing HOD; their email fills in.")}>
+          <input list="dl-hods" value={hodText} disabled={lock("hod_name")} onChange={(e) => pickHod(e.target.value)} />
         </Field>
         <Field label="HOD email" hint="Receives this HOD's daily report."><input type="email" value={d.hod_email} disabled={ro} onChange={(e) => set({ hod_email: e.target.value })} /></Field>
         <Field label="Team lead email (Sub split ID)" hint="Blank = reports directly to the HOD.">
@@ -150,8 +166,8 @@ function EmployeeEditor({ employee, list, canEdit, onDone, onClose }: {
         <Field label="Also send to (second HOD)" hint="Optional. Email(s) that also get this person in their daily team email, e.g. when someone works for two HODs. Reports still count them under the HOD above.">
           <input value={d.also_to} disabled={ro} placeholder="amit@apisindia.com" onChange={(e) => set({ also_to: e.target.value })} />
         </Field>
-        <Field label="Reporting manager" hint="For information only; the team lead email decides who gets the email.">
-          <input list="dl-managers" value={d.reporting_manager} disabled={ro} onChange={(e) => set({ reporting_manager: e.target.value })} />
+        <Field label="Reporting manager" hint={hint("reporting_manager", "For information only; the team lead email decides who gets the email.")}>
+          <input list="dl-managers" value={d.reporting_manager} disabled={lock("reporting_manager")} onChange={(e) => set({ reporting_manager: e.target.value })} />
         </Field>
         <Field label="Routing issue" hint="HOD_EMAIL_CONFLICT holds this person for HR. Clear it once the emails are confirmed.">
           <input value={d.routing_issue} disabled={ro} onChange={(e) => set({ routing_issue: e.target.value.toUpperCase() })} placeholder="none" />
@@ -161,13 +177,13 @@ function EmployeeEditor({ employee, list, canEdit, onDone, onClose }: {
       {canEdit && (
         <div className="form-actions">
           <button className="btn btn-primary btn-inline" disabled={act.busy} onClick={() => void save()}>{employee ? "Save changes" : "Add employee"}</button>
-          {employee?.status === "ACTIVE" && (
+          {employee?.status === "ACTIVE" && !api_.has("status") && (
             <span className="inline-actions">
               <label className="small muted">Last working day <input type="date" value={exitDate} onChange={(e) => setExitDate(e.target.value)} /></label>
               <button className="btn btn-ghost btn-inline danger" disabled={act.busy} onClick={() => void left()}>Mark as Left</button>
             </span>
           )}
-          {employee?.status === "LEFT" && (
+          {employee?.status === "LEFT" && !api_.has("status") && (
             <button className="btn btn-ghost btn-inline" disabled={act.busy} onClick={() => void restore()}>Restore</button>
           )}
         </div>
@@ -215,6 +231,7 @@ export function EmployeesPage({ embedded = false }: { embedded?: boolean } = {})
       && (skip === "department" || !f.department || (e.department || NONE) === f.department)
       && (skip === "team" || !f.team || e.team === f.team)
       && (skip === "manager" || !f.manager || (e.reporting_manager || NONE) === f.manager)
+      && (!f.gaps || routingGap(e))
       && (!q || [e.code, e.name, e.department, e.hod_name, e.team, e.reporting_manager].some((v) => v.toLowerCase().includes(q)));
   };
   const shown = useMemo(() => byStatus.filter((e) => matches(e)), [byStatus, f]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -222,7 +239,9 @@ export function EmployeesPage({ embedded = false }: { embedded?: boolean } = {})
   const hodCards = useMemo(() => countBy(byStatus.filter((e) => matches(e, "hod")), hodOf), [byStatus, f, shared]);  // eslint-disable-line react-hooks/exhaustive-deps
   const teams = useMemo(() => (f.hod ? countBy(byStatus.filter((e) => (hodOf(e) || NONE) === f.hod), (e) => e.team) : []), [byStatus, f.hod, shared]);  // eslint-disable-line react-hooks/exhaustive-deps
   const hodInfo = useMemo(() => new Map((list.data?.summary.hods ?? []).map((h) => [h.label ?? h.name, h])), [list.data]);
-  const anyFilter = f.q || f.hod || f.department || f.team || f.manager || f.status !== "ACTIVE";
+  const anyFilter = f.q || f.hod || f.department || f.team || f.manager || f.gaps || f.status !== "ACTIVE";
+  const fromPocket = !!list.data?.from_pocket;
+  const gapCount = useMemo(() => all.filter(routingGap).length, [all]);
 
   async function doImport(file: File) {
     const form = new FormData();
@@ -239,11 +258,12 @@ export function EmployeesPage({ embedded = false }: { embedded?: boolean } = {})
   return (
     <>
       {!embedded && <PageHeader title="Routing master" subtitle="HO/Plant employee master · HOD → Team → Reporting manager → Employee" />}
+      <FromPocketCard canEdit={canEdit} onChanged={list.reload} />
       <RoutingSuggestionsCard master="HO" canApply={canEdit} />
       <Toolbar>
         <div className="toolbar-actions">
-          {canEdit && <button className="btn btn-primary btn-inline" onClick={() => { setEditing("new"); setSaved(null); }}>Add employee</button>}
-          {canEdit && (
+          {canEdit && !fromPocket && <button className="btn btn-primary btn-inline" onClick={() => { setEditing("new"); setSaved(null); }}>Add employee</button>}
+          {canEdit && !fromPocket && (
             <label className="btn btn-ghost btn-inline file-btn">
               {importAct.busy ? "Importing…" : "Import Excel"}
               <input ref={fileRef} type="file" accept=".xlsx,.csv" hidden onChange={(e) => e.target.files?.[0] && void doImport(e.target.files[0])} />
@@ -273,7 +293,14 @@ export function EmployeesPage({ embedded = false }: { embedded?: boolean } = {})
           )}
         </Notice>
       )}
-      {summary.total === 0 && (
+      {gapCount > 0 && !f.gaps && (
+        <Notice kind="warn">
+          {gapCount} active employee{gapCount === 1 ? " has" : "s have"} no HOD email and no Sub split ID, so their attendance goes to the Director report or is held for HR.
+          Pocket HRMS does not send these; fill them with Edit.{" "}
+          <button className="btn btn-ghost btn-small" onClick={() => set({ gaps: "1", status: "ACTIVE" })}>Show them</button>
+        </Notice>
+      )}
+      {summary.total === 0 && !fromPocket && (
         <Notice>No employees yet. Use <strong>Import Excel</strong> with HR's Employee Amendment file (EMPLOYEE CODE, Employee Name, Department, DOJ, HOD, Email ID - HOD, Sub split ID, Reporting Manager).</Notice>
       )}
       {summary.hods_without_email.length > 0 && (
@@ -301,6 +328,12 @@ export function EmployeesPage({ embedded = false }: { embedded?: boolean } = {})
           <FilterSelect label="Department" value={f.department} options={opts("department", (e) => e.department)} onChange={(v) => set({ department: v })} />
           <FilterSelect label="Team" value={f.team} options={opts("team", (e) => e.team)} onChange={(v) => set({ team: v })} />
           <FilterSelect label="Reporting manager" value={f.manager} options={opts("manager", (e) => e.reporting_manager)} onChange={(v) => set({ manager: v })} />
+          <Field label="Routing">
+            <select value={f.gaps} onChange={(e) => set({ gaps: e.target.value })}>
+              <option value="">Everyone</option>
+              <option value="1">No HOD email and no Sub split ID ({gapCount})</option>
+            </select>
+          </Field>
           <Field label="Status">
             <select value={f.status} onChange={(e) => set({ status: e.target.value as StatusFilter })}>
               <option value="ACTIVE">Active ({summary.active})</option>
