@@ -80,18 +80,9 @@
 .ai-step-running .ai-step-dot { background: var(--blue); animation: ai-blink 1s infinite; }
 .ai-spinner { width: 12px; height: 12px; border: 2px solid var(--line-strong); border-top-color: var(--blue); border-radius: 50%; animation: ai-spin .8s linear infinite; display: inline-block; }
 
-/* action cards */
-.ai-action { margin: .65rem 0 .2rem; border: 1px solid var(--line-strong); border-left: 3px solid var(--blue); border-radius: var(--radius-sm); background: var(--surface); padding: .65rem .8rem; }
-.ai-action-done { border-left-color: var(--ok-fg); }
-.ai-action-failed { border-left-color: var(--fail-fg); }
-.ai-action-dismissed { opacity: .7; border-left-color: var(--line-strong); }
-.ai-action-head { display: flex; align-items: center; gap: .45rem; color: var(--navy); }
-.ai-action-icon { width: 16px; height: 16px; color: var(--blue); }
-.ai-action-effect { margin: .3rem 0; font-size: .86rem; color: var(--ink); }
-.ai-action-details { margin: 0 0 .4rem; padding-left: 1.1rem; font-size: .82rem; color: var(--muted); }
-.ai-action-warn { margin: .2rem 0 .4rem; font-size: .82rem; color: var(--warn-fg); font-weight: 600; }
-.ai-action-buttons { display: flex; gap: .4rem; flex-wrap: wrap; }
-.ai-action-status { margin: .3rem 0 0; font-size: .84rem; display: flex; align-items: center; gap: .4rem; }
+/* figure check (grounding) */
+.ai-untraced { color: var(--warn-fg); font-weight: 600; }
+.ai-traced { color: var(--ok-fg); }
 
 .ai-typing { display: inline-flex; gap: 4px; padding: .35rem 0; }
 .ai-typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .35; animation: ai-blink 1.2s infinite; }

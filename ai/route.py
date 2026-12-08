@@ -1,6 +1,6 @@
 """Auto mode: pick the assistant for each question.
 
-    portal data or an action  -> Quick Assist (Groq) with read access to the portal and action cards
+    portal data              -> Quick Assist (Groq) with read-only access to the database and the portal
     drafting / long analysis  -> Deep Analyst (Gemini), which never receives portal data
     anything else             -> Quick Assist
 

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { api } from "../../api/client";
 import { Icon } from "../../components/icons";
 import { Markdown } from "./Markdown";
-import { useAssistant, type ActionCard, type ChatTurn, type Mode } from "./useAssistant";
+import { useAssistant, type AnswerMeta, type ChatTurn, type Mode } from "./useAssistant";
 import "./assistant.css";
 
 export interface AiStatus {
@@ -14,8 +14,8 @@ export interface AiStatus {
 }
 
 const MODES: { key: Mode; label: string; hint: string }[] = [
-  { key: "auto", label: "Auto", hint: "Picks for you: portal data and actions go to Quick Assist, drafting to Deep Analyst." },
-  { key: "quick", label: "Quick Assist", hint: "Fast answers. Reads portal data and can prepare syncs and jobs for you to confirm." },
+  { key: "auto", label: "Auto", hint: "Picks for you: questions about portal data go to Quick Assist, drafting to Deep Analyst." },
+  { key: "quick", label: "Quick Assist", hint: "Fast, exact answers from live portal data in every module. Read-only." },
   { key: "deep", label: "Deep Analyst", hint: "Careful drafting and analysis: letters, policies, appraisals. Does not see portal data." },
 ];
 
@@ -30,13 +30,22 @@ const PAGE_SUGGESTIONS: [RegExp, Suggestion[]][] = [
   [/^(mail|sales-mail|emails|sales-emails)$/, [{ label: "Emails waiting for approval", prompt: "Which daily emails are still waiting for approval, and for which days?" }]],
   [/^(upload|api-mode|api-mode-settings|sales-upload)$/, [{ label: "What still needs uploading?", prompt: "What does Pocket HRMS cover today and what is still manual? Use the API coverage." }]],
   [/^sync-centre$/, [{ label: "Did the last sync work?", prompt: "When did each Pocket HRMS sync last run, and did any fail?" },
-                     { label: "Sync Pocket HRMS now", prompt: "Sync Pocket HRMS now (employees and attendance)." }]],
+                     { label: "How current is the data?", prompt: "How up to date is each data source right now?" }]],
   [/^(automation|sales-automation)$/, [{ label: "Job schedule and last runs", prompt: "When do the scheduled jobs run, and how did the last runs go?" },
-                                       { label: "Run yesterday's daily job", prompt: "Run yesterday's Head Office daily job, emails waiting for approval." }]],
+                                       { label: "Month-end status", prompt: "Has the month-end report been generated for last month, for both modules?" }]],
   [/^sales/, [{ label: "Latest Field Sales day", prompt: "Summarise the latest Field Sales day: attendance and teams with the lowest attendance." },
               { label: "Warning signs to check", prompt: "Which Field Sales warning signs still need checking?" }]],
-  [/^(staff-management|employees)$/, [{ label: "Find a person", prompt: "Find employee " }]],
+  [/^(staff-management|employees)$/, [{ label: "Find a person", prompt: "Find employee " },
+                                      { label: "Who gets a person's email?", prompt: "Who receives the daily attendance email for employee " },
+                                      { label: "Headcount by department", prompt: "Give me the active headcount by department." }]],
   [/^payroll/, [{ label: "Latest payroll run", prompt: "Summarise the latest payroll run and anything waiting for approval." }]],
+];
+// with portal data on: one question per module, before the drafting ones
+const DATA_GENERAL: Suggestion[] = [
+  { label: "Latest Head Office day", prompt: "Summarise the latest Head Office and Plant attendance day: absent, late, and the HODs with the lowest attendance." },
+  { label: "Latest Field Sales day", prompt: "Summarise the latest Field Sales day: attendance, productive calls and order value by zone." },
+  { label: "Emails waiting", prompt: "Which daily emails are still waiting for approval?" },
+  { label: "How current is the data?", prompt: "How up to date is each data source right now?" },
 ];
 const GENERAL: Suggestion[] = [
   { label: "Draft a leave application", mode: "quick",
@@ -87,7 +96,7 @@ function Steps({ steps, streaming }: { steps: ChatTurn["steps"]; streaming?: boo
     <details className="ai-steps" open={running || streaming}>
       <summary>
         {running ? <span className="ai-spinner" aria-hidden="true" /> : <Icon name="check" className="ai-steps-icon" />}
-        {running ? "Reading the portal…" : `Read ${done} portal page${done === 1 ? "" : "s"}`}
+        {running ? "Looking it up…" : `${done} lookup${done === 1 ? "" : "s"}`}
         {failed ? <span className="ai-steps-failed"> · {failed} not available</span> : null}
       </summary>
       <ul>
@@ -102,33 +111,23 @@ function Steps({ steps, streaming }: { steps: ChatTurn["steps"]; streaming?: boo
   );
 }
 
-function ActionCardView({ card, onConfirm, onDismiss }: { card: ActionCard; onConfirm: () => void; onDismiss: () => void }) {
-  return (
-    <div className={`ai-action ai-action-${card.state ?? "proposed"}`} role="group" aria-label={card.label}>
-      <div className="ai-action-head">
-        <Icon name="flag" className="ai-action-icon" />
-        <strong>{card.label}</strong>
-      </div>
-      <p className="ai-action-effect">{card.effect}</p>
-      {card.details.length > 0 && <ul className="ai-action-details">{card.details.map((d) => <li key={d}>{d}</li>)}</ul>}
-      {!card.allowed && <p className="ai-action-warn">You do not have the permission this needs ({card.permission}).</p>}
-      {card.state === "proposed" && (
-        <div className="ai-action-buttons">
-          <button type="button" className="btn btn-primary btn-small" onClick={onConfirm} disabled={!card.allowed}>Confirm and run</button>
-          <button type="button" className="btn btn-ghost btn-small" onClick={onDismiss}>Not now</button>
-        </div>
-      )}
-      {card.state === "running" && <p className="ai-action-status" role="status"><span className="ai-spinner" aria-hidden="true" /> Running…</p>}
-      {card.state === "done" && <p className="ai-action-status ai-ok" role="status">Done. {card.result}</p>}
-      {card.state === "failed" && <p className="ai-action-status ai-error" role="alert">Not done: {card.result}</p>}
-      {card.state === "dismissed" && <p className="ai-action-status ai-note">Not run.</p>}
-    </div>
-  );
+/** How well the answer's figures are backed by what was looked up (checked on the server, ai/grounding.py). */
+function GroundingNote({ meta }: { meta: AnswerMeta }) {
+  const g = meta.grounding;
+  if (!meta.data || !g || !g.figures) return null;
+  if (g.untraced > 0) {
+    return (
+      <span className="ai-note ai-untraced" role="note">
+        {g.untraced} of {g.figures} figure{g.figures === 1 ? "" : "s"} could not be traced to a lookup
+        {g.examples.length ? ` (${g.examples.join(", ")})` : ""}. Check before you use them.
+      </span>
+    );
+  }
+  return <span className="ai-note ai-traced">All {g.figures} figure{g.figures === 1 ? "" : "s"} traced to live data</span>;
 }
 
-function Answer({ turn, question, last, busy, onRegenerate, onConfirm, onDismiss }: {
+function Answer({ turn, question, last, busy, onRegenerate }: {
   turn: ChatTurn; question: string; last: boolean; busy: boolean; onRegenerate: () => void;
-  onConfirm: (c: ActionCard) => void; onDismiss: (c: ActionCard) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [reported, setReported] = useState<"no" | "sending" | "sent" | "failed">("no");
@@ -162,14 +161,12 @@ function Answer({ turn, question, last, busy, onRegenerate, onConfirm, onDismiss
           <div className="ai-typing" role="status" aria-label="The assistant is writing"><span /><span /><span /></div>
         )}
         {turn.content && <Markdown text={turn.content} />}
-        {(turn.actions ?? []).map((c) => (
-          <ActionCardView key={c.id} card={c} onConfirm={() => onConfirm(c)} onDismiss={() => onDismiss(c)} />
-        ))}
         {turn.stopped && <p className="ai-note">Stopped.</p>}
         {turn.error && <p className="ai-error" role="alert">{turn.error}</p>}
         {!turn.streaming && (m || turn.content || turn.error) && (
           <div className="ai-msg-foot">
-            {who && <span className="ai-note" title={m?.model}>{who}{m?.data ? " · from portal data" : ""} · {time(turn.at)}</span>}
+            {who && <span className="ai-note" title={m?.model}>{who}{m?.data ? " · from live portal data" : ""}{m?.cached ? " · cached" : ""} · {time(turn.at)}</span>}
+            {m && <GroundingNote meta={m} />}
             {m?.fallback && <span className="ai-note">{m.fallback.from} was unavailable, so {m.label} answered</span>}
             {masked && <span className="ai-note">{masked}</span>}
             <span className="ai-foot-actions">
@@ -199,7 +196,7 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
   const [mode, setMode] = useState<Mode>("auto");
   const [text, setText] = useState("");
   const [wide, setWide] = useState(false);
-  const { turns, busy, send, regenerate, runAction, dismissAction, stop, clear } = useAssistant(onAsked);
+  const { turns, busy, send, regenerate, stop, clear } = useAssistant(onAsked);
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
@@ -236,7 +233,8 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(text); }
   };
-  const suggestions = [...(PAGE_SUGGESTIONS.find(([re]) => page && re.test(page))?.[1] ?? []), ...GENERAL].slice(0, 5);
+  const suggestions = [...(PAGE_SUGGESTIONS.find(([re]) => page && re.test(page))?.[1] ?? []),
+    ...(dataOn ? DATA_GENERAL : []), ...GENERAL].slice(0, 6);
   const lastAnswer = [...turns].reverse().find((t) => t.role === "assistant");
 
   return (
@@ -278,7 +276,7 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
             <div className="ai-empty">
               <h3>{greeting(userName)}</h3>
               <p>{dataOn
-                ? "Ask about attendance, staff, emails, syncs, Field Sales or payroll - I read the portal for you. Or ask me to draft something."
+                ? "Ask anything about Head Office and Plant attendance, Field Sales, employees and routing, Pocket HRMS, emails, month-end or settings. I look it up live and show where each figure comes from. Or ask me to draft something."
                 : "Ask an HR question or ask me to draft something."}</p>
               <div className="ai-chips">
                 {suggestions.map((s) => (
@@ -292,8 +290,7 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
                 ? <div key={t.id} className="ai-row ai-row-user"><div className="ai-msg ai-msg-user">{t.content}</div></div>
                 : <Answer key={t.id} turn={t} last={t === lastAnswer} busy={busy}
                     question={turns.slice(0, i).reverse().find((u) => u.role === "user")?.content ?? ""}
-                    onRegenerate={() => void regenerate(mode, page)}
-                    onConfirm={(c) => void runAction(t.id, c)} onDismiss={(c) => dismissAction(t.id, c.id)} />))}
+                    onRegenerate={() => void regenerate(mode, page)} />))}
               <div ref={end} />
             </div>
           )}
@@ -315,7 +312,7 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
             <span>{left} of {status.daily_limit} questions left today</span>
           </p>
           <p className="ai-privacy">
-            {dataOn ? "Reads only what you can see. Actions run only after you confirm. " : ""}
+            {dataOn ? "Read-only: reads only what you can see, never runs jobs, changes data or sends emails. " : ""}
             PAN, Aadhaar, phone and bank numbers are masked before sending. Check answers before you use them.
           </p>
         </div>

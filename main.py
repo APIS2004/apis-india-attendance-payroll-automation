@@ -1072,6 +1072,7 @@ def cmd_ai_eval(args: argparse.Namespace) -> int:
     def ask(question: str, perms: frozenset[str]):
         return apisiq.ask_agent(models, system, question, perms, fixed=fixed_tools.runner(engine, perms),
                                 query=dataquery.runner(settings, engine, perms),
+                                describe=dataquery.describer(settings, engine, perms),
                                 max_tokens=settings.ai.quick_max_output_tokens)
 
     def truth(name: str, a: dict, perms: frozenset[str]) -> str:

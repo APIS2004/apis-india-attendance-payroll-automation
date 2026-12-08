@@ -5,12 +5,14 @@
                              "activity" lines for each read and "action" cards, see ai/agent.py)
 
 Routes (ai/route.py picks one in Auto mode):
-    quick  Groq. With ai.data_access it reads the portal AS THE SIGNED-IN USER (ai/portal.py, read-only, the user's own
-           permissions) and proposes automation actions that the user confirms in the browser.
+    quick  Groq. With ai.data_access it reads the database and the portal AS THE SIGNED-IN USER, read-only, with the
+           user's own permissions (ai/catalog.py, ai/dataquery.py, ai/tools.py, ai/portal.py). It never runs a job,
+           changes data or sends an email: no such tool exists. Figures in the answer are checked against what was
+           looked up (ai/grounding.py).
     deep   Gemini, for drafting and long analysis. It never receives portal data: earlier answers built from portal
            data are withheld from it.
 
-Every question is audited (route, provider, model, token counts, pages read, actions proposed) - never its text or
+Every question is audited (route, provider, model, token counts, pages read, untraced figures) - never its text or
 the answer.
 """
 
@@ -126,6 +128,7 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
     # exact answers from the database (SQLite or PostgreSQL); read-only, guarded per user (ai/dataquery.py)
     query = dataquery.runner(settings, db.get_bind(), principal.permissions) if use_tools else None
     fixed = fixed_tools.runner(db.get_bind(), principal.permissions) if use_tools else None
+    describe = dataquery.describer(settings, db.get_bind(), principal.permissions) if query else None
     embedder = None
     if ai.ollama_url and ai.ollama_embed_model:
         from ai.providers.ollama import Embedder
@@ -150,7 +153,8 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
             return _cached_answer(hit, request.app.state.engine, principal, route, masked_total, body.mode == "auto")
     system = prompts.system_instruction(route, reference, today, _page_name(body.page), data_access=use_tools,
                                         catalog=(portal.CATALOG_SHORT if query else portal.CATALOG) if use_tools else "",
-                                        schema=dataquery.schema_text(settings.database.backend) if query else "")
+                                        schema=dataquery.schema_text(settings.database.backend, principal.permissions)
+                                        if query else "")
 
     outcome = gateway.Outcome()
     tool_log = agent.AgentLog()
@@ -168,7 +172,8 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
         try:
             async for kind, data in agent.run(groq_models, system, messages, reader, principal.permissions,
                                               ai.quick_max_output_tokens, tool_log, transport=transport,
-                                              timeout=ai.first_token_timeout_seconds * 2, query=query, fixed=fixed):
+                                              timeout=ai.first_token_timeout_seconds * 2, query=query, fixed=fixed,
+                                              describe=describe):
                 if kind == "meta":
                     outcome.provider, outcome.model = data["provider"], data["model"]
                     outcome.fallback_from = (data.get("fallback") or {}).get("from")
@@ -204,7 +209,7 @@ def ai_chat(body: ChatIn, request: Request, principal: Principal = Depends(requi
             _audit(engine, principal, route, outcome, masked_total, len(titles), tool_log, body.mode == "auto")
             if clean and use_tools and not outcome.error and answer_parts:
                 text = "".join(answer_parts)
-                if cache_key and not tool_log.actions:
+                if cache_key and not (tool_log.grounding or {}).get("untraced"):   # only fully traced answers
                     with session_scope(engine) as s:
                         answers.put(s, cache_key, route, {"meta": answer_meta, "text": text}, ai.answer_cache_minutes)
                 if ai.shadow and ai.ollama_url and live == "groq":
@@ -273,7 +278,9 @@ def _audit(engine, principal: Principal, mode: str, outcome: gateway.Outcome, ma
            tools: agent.AgentLog | None = None, auto: bool = False) -> None:
     detail = {"mode": mode, "auto": auto, "provider": outcome.provider,
               "pages_read": sorted(set(tools.reads)) if tools else [], "failed_reads": tools.failed_reads if tools else 0,
-              "actions_proposed": tools.actions if tools else [],
+              "described": tools.described if tools else 0,
+              "figures": (tools.grounding or {}).get("figures", 0) if tools else 0,
+              "untraced_figures": (tools.grounding or {}).get("untraced", 0) if tools else 0,
               "queries": tools.queries if tools else 0, "failed_queries": tools.failed_queries if tools else 0, "model": outcome.model, "fallback_from": outcome.fallback_from,
               "usage_in": outcome.usage.input_tokens, "usage_out": outcome.usage.output_tokens,   # "token" keys get redacted
               "answer_chars": outcome.chars_out, "masked": masked, "references": references,

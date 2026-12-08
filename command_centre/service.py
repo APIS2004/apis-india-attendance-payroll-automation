@@ -381,7 +381,8 @@ def _age_hours(iso: str | None, now: datetime) -> float | None:
 
 def pipeline(s: Session, m1: dict | None, sales: dict, sync: dict, today: date) -> list[dict]:
     """The morning run, stage by stage: what happened last, whether it is OK, and the one step that moves it on.
-    `action` names an entry of ai/portal.ACTIONS (same endpoint, same permission); `link` is the page that finishes it."""
+    `action` names an entry of ACTIONS in frontend/src/pages/CommandCentrePage.tsx (same endpoint, same permission);
+    `link` is the page that finishes it."""
     from daily import apimode
     from daily import mail as m1_mail
     from database.models.daily import MonthlySummary
