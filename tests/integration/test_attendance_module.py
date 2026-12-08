@@ -21,7 +21,7 @@ def test_one_attendance_module_with_the_requested_entries():
     assert menu(att) == ["att-upload", "att-mail", "att-automation", "att-routing", "api-mode", "att-review"]
     titles = [ENTRIES.get(k, "API mode (Pocket HRMS)") for k in menu(att)]
     assert titles == ["Data upload", "Approve emails", "Automation", "Routing master", "API mode (Pocket HRMS)", "Review"]
-    assert len(menu(PAGES)) == 20 and len(PAGES) == 31                         # APISIQ has its own page
+    assert len(menu(PAGES)) == 19 and len(PAGES) == 30
 
 
 def test_every_shared_entry_is_consistent():

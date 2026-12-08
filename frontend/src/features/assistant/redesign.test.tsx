@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, vi } from "vitest";
 import { AssistantDrawer, type AiStatus } from "./AssistantDrawer";
-import { ApisiqPage, EvidencePanel } from "./ApisiqPage";
+import { EvidencePanel } from "./Evidence";
 import { followUps, modulesFor } from "./content";
 import { chartable } from "./Markdown";
 import { AssistantStore, type ChatTurn } from "./store";
@@ -15,8 +15,7 @@ function streamed(text: string) {
 }
 
 afterEach(() => vi.restoreAllMocks());
-vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ me: { display_name: "Asha Rao", permissions: ["USE_AI"] } }) }));
-const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
+
 
 test("module cards follow permissions and portal data", () => {
   expect(modulesFor(["USE_AI"], true).map((m) => m.key)).not.toContain("payroll");
@@ -106,25 +105,18 @@ test("the evidence panel shows the figure check, sources and what was masked", (
   expect(screen.getByText("1.5 s")).toBeInTheDocument();
 });
 
-test("the full page lists conversations, answers in the middle and shows evidence on the right", async () => {
-  vi.spyOn(globalThis, "fetch").mockImplementation(((u: RequestInfo | URL) => Promise.resolve(String(u).includes("/ai/status") ? json(STATUS)
-    : streamed(sse("meta", { provider: "groq", label: "Quick Assist", model: "m", fallback: null, data: true,
-        grounding: { figures: 1, untraced: 0, examples: [] } }) + sse("delta", { text: "12 absent." })))) as typeof fetch);
-  render(<ApisiqPage />);
-  expect(await screen.findByRole("heading", { name: "APISIQ", level: 1 })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: /Asha$/ })).toBeInTheDocument();
+test("widening the drawer shows the evidence for an answer beside the chat", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((() => Promise.resolve(streamed(
+    sse("meta", { provider: "groq", label: "Quick Assist", model: "m", fallback: null, data: true,
+      grounding: { figures: 1, untraced: 0, examples: [] } }) + sse("delta", { text: "12 absent." })))) as typeof fetch);
+  render(<AssistantDrawer open onClose={() => {}} status={STATUS} onAsked={() => {}} />);
   await userEvent.type(screen.getByLabelText("Your question"), "How many absent?{Enter}");
   expect(await screen.findByText("12 absent.")).toBeInTheDocument();
-  const threads = screen.getByRole("complementary", { name: "Conversations" });
-  expect(within(threads).getByRole("button", { name: /^How many absent\?/ })).toHaveAttribute("aria-current", "true");
+  expect(screen.queryByRole("complementary", { name: "Evidence" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Evidence" }));
   const evidence = screen.getByRole("complementary", { name: "Evidence" });
   expect(within(evidence).getByText("1/1")).toBeInTheDocument();
-  await userEvent.click(within(threads).getByRole("button", { name: "New chat" }));
+  expect(screen.getByRole("button", { name: "Narrow APISIQ" })).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(screen.getByRole("button", { name: /New chat/ }));
   expect(screen.getByRole("region", { name: "Field Sales" })).toBeInTheDocument();     // back to the welcome cards
-});
-
-test("the full page says when APISIQ is switched off", async () => {
-  vi.spyOn(globalThis, "fetch").mockImplementation((() => Promise.resolve(json({ ...STATUS, enabled: false }))) as typeof fetch);
-  render(<ApisiqPage />);
-  expect(await screen.findByRole("heading", { name: "APISIQ is switched off" })).toBeInTheDocument();
 });

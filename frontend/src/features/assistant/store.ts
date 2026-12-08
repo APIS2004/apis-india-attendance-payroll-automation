@@ -1,5 +1,5 @@
 /**
- * APISIQ conversations, shared by the drawer and the full page (so a chat started in one continues in the other).
+ * APISIQ conversations, kept by Layout so a chat survives closing the drawer.
  * Kept in memory only, never saved: closing or reloading the tab forgets them. APISIQ only reads; nothing here runs a
  * job or sends an email.
  */
