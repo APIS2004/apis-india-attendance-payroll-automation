@@ -1,5 +1,5 @@
 /** APISIQ building blocks used by the drawer. */
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { Icon } from "../../components/icons";
 import { followUps, type ModuleCard, type Suggestion } from "./content";
@@ -17,10 +17,10 @@ export interface AiStatus {
   used_today: number;
 }
 
-export const MODES: { key: Mode; label: string; hint: string }[] = [
-  { key: "auto", label: "Auto", hint: "Picks for you: questions about portal data go to Quick Assist, drafting to Deep Analyst." },
-  { key: "quick", label: "Quick Assist", hint: "Fast, exact answers from live portal data in every module. Read-only." },
-  { key: "deep", label: "Deep Analyst", hint: "Careful drafting and analysis: letters, policies, appraisals. Does not see portal data." },
+export const MODES: { key: Mode; label: string; short: string; hint: string }[] = [
+  { key: "auto", label: "Auto", short: "Auto", hint: "Picks for you: questions about portal data go to Quick Assist, drafting to Deep Analyst." },
+  { key: "quick", label: "Quick Assist", short: "Quick", hint: "Fast, exact answers from live portal data in every module. Read-only." },
+  { key: "deep", label: "Deep Analyst", short: "Deep", hint: "Careful drafting and analysis: letters, policies, appraisals. Does not see portal data." },
 ];
 
 const MASK_LABEL: Record<string, string> = {
@@ -54,9 +54,15 @@ export function HiveMark({ className = "ai-mark" }: { className?: string }) {
   );
 }
 
-/** The 3D hive where WebGL and motion are available; the flat mark otherwise (and while it loads). */
+/** The 3D hive where WebGL and motion are available; the flat mark otherwise (and while the drawer opens). */
 export function Orb({ thinking, size }: { thinking?: boolean; size: number }) {
-  const [live] = useState(webglAvailable);
+  const [canLive] = useState(webglAvailable);
+  const [live, setLive] = useState(false);
+  useEffect(() => {                                  // start WebGL after the drawer's opening, so the reveal stays smooth
+    if (!canLive) return;
+    const t = window.setTimeout(() => setLive(true), 650);
+    return () => window.clearTimeout(t);
+  }, [canLive]);
   const flat = <span className="ai-orb-flat" style={{ width: size, height: size }}><HiveMark className="ai-orb-mark" /></span>;
   return (
     <div className={`ai-orb${thinking ? " ai-orb-thinking" : ""}`} style={{ width: size, height: size }}>
@@ -106,7 +112,7 @@ function StepRow({ step: s }: { step: Step }) {
   );
 }
 
-/** How well the answer's figures are backed by what was looked up (checked on the server, ai/grounding.py). */
+/** A warning when some figures could not be traced to a lookup (checked on the server, ai/grounding.py). */
 export function GroundingNote({ meta }: { meta: AnswerMeta }) {
   const g = meta.grounding;
   if (!meta.data || !g || !g.figures) return null;
@@ -118,7 +124,7 @@ export function GroundingNote({ meta }: { meta: AnswerMeta }) {
       </span>
     );
   }
-  return <span className="ai-note ai-traced">All {g.figures} figure{g.figures === 1 ? "" : "s"} traced to live data</span>;
+  return null;                                      // all traced: the small badge by the answer's icons says so
 }
 
 /** A ring showing the share of figures traced to a lookup (Evidence panel). */
@@ -167,11 +173,12 @@ export function Answer({ turn, question, last, busy, onRegenerate, onFollow, onS
   };
   const m = turn.meta;
   const masked = m ? maskedNote(m.masked) : null;
-  const who = m ? (m.auto ? `Auto · ${m.label}` : m.label) : null;
+  const who = m ? `${m.auto ? `Auto · ${m.label}` : m.label}${m.data ? " · from live portal data" : ""}${m.cached ? " · cached" : ""} · ${time(turn.at)}` : "";
+  const g = m?.grounding;
+  const allTraced = !!(m?.data && g && g.figures && !g.untraced);
   const next = !turn.streaming && last && onFollow ? followUps(turn.steps) : [];
   return (
-    <div className={`ai-row ai-row-assistant${selected ? " ai-selected" : ""}`}>
-      <span className="ai-avatar" aria-hidden="true"><HiveMark /></span>
+    <div className={`ai-row ai-row-assistant${selected ? " ai-selected" : ""}${last ? " ai-last" : ""}`}>
       <div className="ai-msg ai-msg-assistant">
         <Steps steps={turn.steps} streaming={turn.streaming} />
         {turn.streaming && !turn.content && !turn.error && !(turn.steps ?? []).some((s) => s.status === "running") && (
@@ -181,31 +188,36 @@ export function Answer({ turn, question, last, busy, onRegenerate, onFollow, onS
         {turn.streaming && turn.content && <span className="ai-caret" aria-hidden="true" />}
         {turn.stopped && <p className="ai-note">Stopped.</p>}
         {turn.error && <p className="ai-error" role="alert">{turn.error}</p>}
-        {!turn.streaming && (m || turn.content || turn.error) && (
-          <div className="ai-msg-foot">
-            {who && <span className="ai-note" title={m?.model}>{who}{m?.data ? " · from live portal data" : ""}{m?.cached ? " · cached" : ""} · {time(turn.at)}</span>}
-            {m && <GroundingNote meta={m} />}
-            {m?.fallback && <span className="ai-note">{m.fallback.from} was unavailable, so {m.label} answered</span>}
-            {masked && <span className="ai-note">{masked}</span>}
-            <span className="ai-foot-actions">
-              {onSelect && m?.data && (
-                <button type="button" className="ai-icon-btn" aria-pressed={!!selected} onClick={onSelect}>Evidence</button>
-              )}
-              {turn.content && (
-                <button type="button" className="ai-icon-btn" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
-              )}
-              {last && !busy && <button type="button" className="ai-icon-btn" onClick={onRegenerate}>Regenerate</button>}
-              {turn.content && question && (reported === "sent"
-                ? <span className="ai-note" role="status">Sent to HR for review</span>
-                : <button type="button" className="ai-icon-btn" disabled={reported === "sending"} onClick={() => void report()}
-                    title="Tell HR this answer is wrong (your question is sent with personal details masked)">
-                    {reported === "failed" ? "Could not send - retry" : "Wrong answer"}</button>)}
-            </span>
+        {m && !turn.streaming && <GroundingNote meta={m} />}
+        {m?.fallback && !turn.streaming && <p className="ai-note">{m.fallback.from} was unavailable, so {m.label} answered</p>}
+        {masked && !turn.streaming && <p className="ai-note">{masked}</p>}
+        {!turn.streaming && (turn.content || turn.error) && (
+          <div className="ai-actions" title={who}>
+            {turn.content && (
+              <button type="button" className="ai-act" onClick={() => void copy()} aria-label={copied ? "Copied" : "Copy"} title={copied ? "Copied" : "Copy"}>
+                <Icon name={copied ? "check" : "copy"} />
+              </button>
+            )}
+            {last && !busy && (
+              <button type="button" className="ai-act" onClick={onRegenerate} aria-label="Regenerate" title="Regenerate"><Icon name="sync-centre" /></button>
+            )}
+            {turn.content && question && (reported === "sent"
+              ? <span className="ai-note" role="status">Sent to HR for review</span>
+              : <button type="button" className="ai-act" disabled={reported === "sending"} onClick={() => void report()}
+                  aria-label={reported === "failed" ? "Could not send - retry" : "Wrong answer"}
+                  title="Wrong answer: tell HR (your question is sent with personal details masked)"><Icon name="thumb-down" /></button>)}
+            {onSelect && m?.data && (
+              <button type="button" className="ai-act" aria-pressed={!!selected} onClick={onSelect} aria-label="Evidence" title="Evidence"><Icon name="insights" /></button>
+            )}
+            {allTraced && (
+              <span className="ai-traced-badge" role="img" aria-label={`All ${g!.figures} figure${g!.figures === 1 ? "" : "s"} traced to live data`}
+                title={`All ${g!.figures} figure${g!.figures === 1 ? "" : "s"} traced to live data`}><Icon name="check" />{g!.figures}/{g!.figures}</span>
+            )}
           </div>
         )}
         {next.length > 0 && !busy && (
           <div className="ai-followups" aria-label="Ask next">
-            {next.map((s) => <button key={s.label} type="button" className="ai-chip ai-chip-soft" onClick={() => onFollow!(s)}>{s.label}</button>)}
+            {next.map((s) => <button key={s.label} type="button" className="ai-chip" onClick={() => onFollow!(s)}>{s.label}</button>)}
           </div>
         )}
       </div>
@@ -233,54 +245,29 @@ export function Conversation({ turns, busy, onRegenerate, onFollow, selectedId, 
   );
 }
 
-/** The empty state: greeting, the hive, and one card per module with ready questions. */
-export function Welcome({ name, dataOn, modules, extra, onPick, compact = false, thinking }: {
-  name: string; dataOn: boolean; modules: ModuleCard[]; extra: Suggestion[]; onPick: (s: Suggestion) => void;
-  compact?: boolean; thinking?: boolean;
+/** The empty state, ChatGPT-style: the hive, one line of greeting, the box in the middle, a few suggestions. */
+export function Welcome({ name, suggestions, onPick, children }: {
+  name: string; suggestions: Suggestion[]; onPick: (s: Suggestion) => void; children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  useReveal(root, ".ai-card, .ai-welcome-head", [modules.length]);
+  useReveal(root, ".ai-welcome > *, .ai-suggest .ai-chip", []);
   return (
-    <div className={`ai-welcome${compact ? " ai-welcome-compact" : ""}`} ref={root}>
-      <div className="ai-welcome-head">
-        <Orb size={compact ? 88 : 200} thinking={thinking} />
-        <div>
-          <h3>{greeting(name)}</h3>
-          <p>{dataOn
-            ? "Ask anything about Head Office and Plant attendance, Field Sales, employees and routing, Pocket HRMS, emails, month-end or settings. I look it up live and show where each figure comes from. Or ask me to draft something."
-            : "Ask an HR question or ask me to draft something."}</p>
-          {dataOn && <p className="ai-tip">Tip: type <kbd>/</kbd> for ready questions by module.</p>}
-        </div>
-      </div>
-      {extra.length > 0 && (
-        <div className="ai-chips" aria-label="For this page">
-          {extra.map((s) => <button key={s.label} type="button" className="ai-chip" onClick={() => onPick(s)}>{s.label}</button>)}
+    <div className="ai-welcome" ref={root}>
+      <Orb size={92} />
+      <h3>{greeting(name)}</h3>
+      {children}
+      {suggestions.length > 0 && (
+        <div className="ai-suggest" aria-label="Suggestions">
+          {suggestions.map((s) => <button key={s.label} type="button" className="ai-chip" onClick={() => onPick(s)}>{s.label}</button>)}
         </div>
       )}
-      <div className="ai-cards">
-        {modules.map((m) => (
-          <section key={m.key} className="ai-card" style={{ ["--card-accent" as string]: m.accent }} aria-label={m.title}>
-            <header>
-              <span className="ai-card-icon" aria-hidden="true"><Icon name={m.icon} /></span>
-              <div><h4>{m.title}</h4><p>{m.blurb}</p></div>
-            </header>
-            <div className="ai-card-qs">
-              {(compact ? m.questions.slice(0, 1) : m.questions).map((q) => (
-                <button key={q.label} type="button" className="ai-card-q" onClick={() => onPick(q)}>
-                  {q.label}<Icon name="arrow" />
-                </button>
-              ))}
-            </div>
-          </section>
-        ))}
-      </div>
     </div>
   );
 }
 
 interface SlashItem { module: ModuleCard; q: Suggestion }
 
-/** The message box: grows with the text, Enter sends, "/" opens ready questions by module, the mode switch above. */
+/** The message box: grows with the text, Enter sends, "/" opens ready questions by module, the mode inside the box. */
 export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dataOn, modules, inputRef, initial }: {
   busy: boolean; left: number; limit: number; mode: Mode; setMode: (m: Mode) => void;
   onSend: (text: string, mode?: Mode) => void; onStop: () => void; dataOn: boolean; modules: ModuleCard[];
@@ -291,11 +278,11 @@ export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dat
   useEffect(() => {
     if (initial) { setText(initial.text); inputRef.current?.focus(); }
   }, [initial, inputRef]);
-  useLayoutEffect(() => {                                  // the box grows with the text, up to six lines
+  useLayoutEffect(() => {                                  // the box grows with the text, up to eight lines
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text, inputRef]);
 
   const slash = text.startsWith("/") && !text.includes("\n") ? text.slice(1).toLowerCase().trim() : null;
@@ -329,16 +316,7 @@ export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dat
 
   return (
     <div className="ai-compose">
-      <div className="ai-modes" role="radiogroup" aria-label="Assistant mode">
-        {MODES.map((m) => (
-          <button key={m.key} type="button" role="radio" aria-checked={mode === m.key} className={mode === m.key ? "on" : undefined}
-            onClick={() => setMode(m.key)} title={m.hint}>
-            {m.label}
-          </button>
-        ))}
-        <span className="ai-hint">{MODES.find((m) => m.key === mode)!.hint}</span>
-      </div>
-      <div className="ai-input-wrap">
+      <div className="ai-box">
         {items.length > 0 && (
           <ul className="ai-slash" role="listbox" id="ai-slash" aria-label="Ready questions">
             {items.map((it, i) => (
@@ -354,23 +332,25 @@ export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dat
         <label className="sr-only" htmlFor="ai-input">Your question</label>
         <textarea id="ai-input" ref={inputRef} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
           aria-controls={items.length ? "ai-slash" : undefined} aria-autocomplete="list"
-          placeholder={left ? (dataOn ? "Ask about any module, or type / for ready questions…" : "Ask an HR question, or ask for a draft…") : "Today's limit is reached."}
+          placeholder={left ? (dataOn ? "Ask anything, or type /" : "Ask anything") : "Today's limit is reached."}
           disabled={!left && !busy} />
-        {busy
-          ? <button type="button" className="ai-send ai-stop" onClick={onStop} aria-label="Stop generating"><span className="ai-stop-square" /></button>
-          : <button type="button" className="ai-send" onClick={submit} disabled={!text.trim() || !left} aria-label="Send">
-              <Icon name="arrow" />
-            </button>}
+        <div className="ai-box-bar">
+          <div className="ai-modes" role="radiogroup" aria-label="Assistant mode">
+            {MODES.map((m) => (
+              <button key={m.key} type="button" role="radio" aria-checked={mode === m.key} aria-label={m.label}
+                className={mode === m.key ? "on" : undefined} onClick={() => setMode(m.key)} title={m.hint}>
+                {m.short}
+              </button>
+            ))}
+          </div>
+          {left < 10 && <span className="ai-low" title={`${left} of ${limit} questions left today`}>{left} left today</span>}
+          {busy
+            ? <button type="button" className="ai-send ai-stop" onClick={onStop} aria-label="Stop generating"><span className="ai-stop-square" /></button>
+            : <button type="button" className="ai-send" onClick={submit} disabled={!text.trim() || !left} aria-label="Send">
+                <Icon name="arrow-up" />
+              </button>}
+        </div>
       </div>
-      <p className="ai-compose-foot">
-        <span>Enter to send · Shift+Enter for a new line · / for ready questions</span>
-        <span className={left < 10 ? "ai-low" : undefined}>{left} of {limit} questions left today</span>
-      </p>
-      <p className="ai-privacy">
-        {dataOn ? "Read-only: reads only what you can see, never runs jobs, changes data or sends emails. " : ""}
-        PAN, Aadhaar, phone and bank numbers are masked before sending. Check answers before you use them.
-      </p>
     </div>
   );
 }
-

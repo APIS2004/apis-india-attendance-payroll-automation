@@ -21,9 +21,9 @@ and names the page where the user does it. (The earlier "propose an action" card
 | Month-end | "Was the November report generated?", "Did the month-end job fail?" | `month_end` |
 | Data health | "How current is the data?", "When did attendance last sync?", "Open data-quality issues" | `data_freshness`, `get_sync_status`, `get_data_issues` |
 | Settings | counting rules and email settings | `read_portal /settings`; `app_setting` for MANAGE_SETTINGS |
-| Payroll (VIEW_PAYROLL only) | "Total net pay for the latest month", "Payroll run status" | `get_pay_summary`; `payroll_*`, `pocket_salary` |
-| Administration (ADMIN_USERS only) | "Who signed in today?", "Page use by role" | `user_activity_log`, `page_view_daily`, users |
-| Anything else in those tables | any count, total, list or comparison | `describe_tables` then `query_data` |
+| Payroll | "Total net pay for the latest month", "Payroll run status" | `get_pay_summary`; `payroll_*`, `pocket_salary` |
+| Administration | "Who signed in today?", "Page use by role" | `user_activity_log`, `page_view_daily`, users |
+| Anything else in the database | any count, total, list or comparison | `describe_tables` then `query_data` |
 
 ### How it reads
 
@@ -32,26 +32,30 @@ and names the page where the user does it. (The earlier "propose an action" card
   get_data_issues, and `calculate` for arithmetic. Each module lookup ends with a `source` and `as_of` line. They run in
   a session that is never committed (READ ONLY on PostgreSQL).
 - **Any other question: `describe_tables`, then one `query_data` SELECT.** The system instruction carries a one-line
-  index of every table the user may read, generated from the models (`ai/catalog.py`), so it never goes stale;
+  index of every table in the database, generated from the models (`ai/catalog.py`), so it never goes stale;
   `describe_tables` gives a table's columns, links and the live values of its status-like columns. The query is
   read-only (SQLite `mode=ro` + authorizer; PostgreSQL READ ONLY transaction, plan check, then the `apis_readonly`
-  role with column grants and row-level security, migrations 0033 and 0034), one statement, at most 200 rows and 4 s.
+  role, which has SELECT on every table, migration 0035), one statement, at most 200 rows and 4 s.
 - **`read_portal`** for computed or live pages (Command Centre, Sync Centre, a day's insights, live punch-in status):
   an allow-list of the pages in `ai/portal.py`, called in-process with the user's own session, GET only.
-- **Never readable:** password hashes, bank account, PAN, IFSC, UAN, PF / ESI numbers, email bodies, server file paths,
-  file hashes and selfie links (any table), and the raw-payload, before / after change, outbox and APISIQ's own tables.
+- **Every table and every column is readable (since 08-Dec-2026, decided by the owner).** This includes password
+  hashes, bank account, PAN, IFSC, UAN, PF / ESI numbers, email bodies, file paths, raw payloads, change history, the
+  outbox and APISIQ's own tables. What a query returns is sent to the AI provider (Groq) to write the answer. Still
+  refused: any write (INSERT, UPDATE, DELETE, DDL, PRAGMA, ATTACH), more than one statement, and the database's own
+  system catalogues (`pg_catalog`, `information_schema`, `sqlite_master`).
 
 ### Permissions per role
 
 | Role | APISIQ | Data it can read |
 |---|---|---|
-| Administrator | yes | everything readable, including payroll, users and audit, settings |
-| HR Operator | yes | every module except payroll tables, users / audit and saved settings |
+| Administrator | yes | every table and column |
+| HR Operator | yes | every table and column (the same as an Administrator) |
 | Payroll Officer, Management / HOD | no (`USE_AI` not granted) | - |
 
-A table is gated by permission in `ai/catalog.py` (payroll: VIEW_PAYROLL; users, audit, department access, API timings:
-ADMIN_USERS; saved settings: MANAGE_SETTINGS). A test fails when a new table is added without a decision there, and
-another when the catalogue and the PostgreSQL grants disagree.
+`ai/catalog.py` still names every table and its area so the index stays readable, and a test fails when a new table is
+added without an entry there. Migration 0035 gives `apis_readonly` SELECT on every table (and on tables created later),
+removes the column grants and row-level security of 0033 and 0034, and never grants a write; its downgrade puts 0033
+and 0034 back.
 
 ### How answers stay grounded
 
@@ -66,9 +70,9 @@ another when the catalogue and the PostgreSQL grants disagree.
 
 ### Limits and switches
 
-- Each step of a data answer sends about 18,900 characters (instruction, table index, tool list; measured for an HR
-  user with 2,500 characters of policy passages), against about 14,400 before this change: roughly 4,700 tokens instead
-  of 3,600 (estimate, 4 characters per token). On Groq's free tier (8,000 tokens per minute) that means about one data
+- Each step of a data answer sends the instruction, the table index (about 7,300 characters, now the same for every
+  user) and the tool list; with the full index this is somewhat more than the earlier 18,900 characters (estimate, not
+  re-measured). On Groq's free tier (8,000 tokens per minute) that means about one data
   question per minute; a short "try again in N s" is waited out automatically. A paid Groq plan removes this limit.
 - **Auto mode** (default) sends data questions to Quick Assist (Groq, with the tools) and drafting / long analysis to
   Deep Analyst (Gemini). **Gemini never receives portal data**: earlier answers built from portal data are withheld.
@@ -81,19 +85,25 @@ another when the catalogue and the PostgreSQL grants disagree.
 APISIQ opens from the beehive at the bottom-right of every page, for Admin and HR (USE_AI). It has no menu entry of
 its own. The conversation stays while the drawer is closed, in the browser tab's memory only; nothing is saved.
 
-- **Welcome**: a card per module (Head Office and Plant, Field Sales, Employees, Routing, Daily emails, Pocket HRMS,
-  Month-end, Data health, Payroll for VIEW_PAYROLL, Drafting) with ready questions, and questions for the open page.
-- **`/` in the box** lists the same questions by module (arrow keys, Enter, Escape).
-- **Answers** show their lookups as a timeline with the source and the date of the data, suggest follow-up questions
-  based on those lookups, and any table with a numeric column can be switched to a bar chart.
-- **Widen** (or "Evidence" under an answer) puts the evidence beside the chat: the share of figures traced to a lookup
-  (the figure check), the sources and dates, each lookup (SQL lookups with their row count), the model, the time
-  taken and what was masked.
+- **Launch**: a click on the bee sends out two ripples and speeds up its orbit; the drawer opens as a circle growing
+  from the launcher while a bee flies across the header. Nothing moves for people who ask for reduced motion, and the
+  drawer then opens at once. The drawer code is loaded in the background 1.5 s after the page loads, so it opens
+  without a wait.
+- **Clean layout**: a white drawer with the name, a status dot (its tooltip says what APISIQ can read) and three icon
+  buttons (new chat, widen, close). The empty chat shows the hive, a greeting, the message box in the middle and up to
+  five suggested questions; there is no other text.
+- **Message box**: one rounded box with the mode switch (Auto, Quick, Deep), a round send button and, only when fewer
+  than 10 questions are left today, the number left. `/` lists ready questions by module (arrow keys, Enter, Escape).
+- **Answers** are plain text without a bubble. Under each answer, icon buttons copy it, ask again, report a wrong answer
+  and show the evidence, with a small "N/N" mark when every figure was traced; follow-up questions appear under the
+  latest answer. Lookups show as a quiet timeline, and any table with a numeric column can be switched to a bar chart.
+- **Widen** (or the evidence button) puts the evidence beside the chat: the share of figures traced to a lookup, the
+  sources and dates, each lookup (SQL lookups with their row count), the model, the time taken and what was masked.
 
-Motion uses GSAP (new messages, cards) and Lenis (smooth scrolling of the conversation); the hive on the welcome
-screen is Three.js. All three load only with APISIQ, and nothing moves for people who ask for reduced motion or where
-WebGL is not available (a flat hive is shown instead). The drawer still only reads: there is no button that runs a
-job, changes data or sends an email.
+Motion uses GSAP (new messages), Lenis (smooth scrolling of the conversation) and CSS keyframes (launch); the hive on
+the welcome screen is Three.js, started after the drawer has opened. Nothing moves for people who ask for reduced
+motion, and a flat hive is shown where WebGL is not available. The drawer still only reads: there is no button that
+runs a job, changes data or sends an email.
 
 ## What it can and cannot see (general HR help, Deep Analyst)
 

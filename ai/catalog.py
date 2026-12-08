@@ -1,9 +1,11 @@
 """What APISIQ may read in the database, and how it learns the tables: generated from the SQLAlchemy models, so a new
 column or table never goes stale in a hand-written schema.
 
-    TABLES          table -> permission needed (None: any APISIQ user). A table not listed is never readable.
-    DENY_COLUMNS    never readable in any table (passwords, bank / PAN / UAN, email bodies, file paths, photo links).
-    NEVER           tables kept away on purpose (raw payloads, before / after values, APISIQ's own tables).
+    Full read access (decided 08-Dec-2026): every table in the models and every column, for every APISIQ user
+    (Admin and HR). APISIQ still only reads: read-only connection / transaction, one SELECT, no system functions.
+    TABLES          the tables grouped in the index (AREA); readable() is every model table.
+    DENY_COLUMNS    empty: no column is held back.
+    NEVER           empty: no table is held back.
     index_text()    one line per readable table for the system instruction (short: Groq's free tier counts tokens).
     describe(...)   the describe_tables tool: columns, types, links, notes and allowed values, for the tables asked.
 """
@@ -36,18 +38,12 @@ BY_PERMISSION: dict[str, tuple[str, ...]] = {
                     "page_view_daily", "user_department_access", "latency_daily"),
     "MANAGE_SETTINGS": ("app_setting",),
 }
-TABLES: dict[str, str | None] = {**{t: None for t in ANY_USER},
-                                 **{t: p for p, ts in BY_PERMISSION.items() for t in ts}}
-NEVER = ("raw_record", "row_change", "outbox", "agg_cache", "answer_cache", "ai_chunk", "ai_document", "ai_feedback",
-         "embedding_model", "eval_case", "eval_result", "eval_run", "model_gate", "shadow_result")
-
-DENY_COLUMNS = frozenset({
-    "password_hash", "session_version", "bank_account", "ifsc", "pan", "uan", "pf_number", "esi_number",
-    "content", "raw_hash", "sha256", "pdf_sha256", "phash",
-    # added with the all-modules catalogue: server file paths and selfie links
-    "stored_path", "bizom_path", "permission_path", "onduty_path", "bizom_sha256", "permission_sha256",
-    "onduty_sha256", "archive_path", "archive_sha256", "outbox_file", "file_sha256", "photo_url", "url",
-})
+# Platform and APISIQ tables (raw loads, change history, outbox, caches, APISIQ's own records).
+PLATFORM = ("raw_record", "row_change", "outbox", "agg_cache", "answer_cache", "ai_document", "ai_chunk",
+            "ai_feedback", "embedding_model", "eval_case", "eval_result", "eval_run", "model_gate", "shadow_result")
+TABLES: dict[str, str | None] = {t: None for t in ANY_USER + PLATFORM + tuple(x for ts in BY_PERMISSION.values() for x in ts)}
+NEVER: tuple[str, ...] = ()
+DENY_COLUMNS: frozenset[str] = frozenset()
 
 AREA = {
     "Head Office / Plant attendance": ("day_upload", "employee_day", "permission_entry", "permission_day_status",
@@ -63,6 +59,7 @@ AREA = {
     "Payroll": BY_PERMISSION["VIEW_PAYROLL"],
     "Administration": BY_PERMISSION["ADMIN_USERS"],
     "Settings": BY_PERMISSION["MANAGE_SETTINGS"],
+    "Platform (raw loads, change history, outbox, caches, APISIQ records)": PLATFORM,
 }
 
 # One line each: what a row is. Shown in the index.
@@ -119,6 +116,14 @@ PURPOSE = {
     "page_view_daily": "page views per day and role", "user_department_access": "department access per user",
     "latency_daily": "API response times per day",
     "app_setting": "saved settings (counting rules, email settings)",
+    "raw_record": "raw source rows as loaded (payload JSON) per data source",
+    "row_change": "before / after values of every changed row",
+    "outbox": "queued background messages", "agg_cache": "cached computed summaries",
+    "answer_cache": "cached APISIQ answers", "ai_document": "policy documents APISIQ can cite",
+    "ai_chunk": "pieces of those documents", "ai_feedback": "'Wrong answer' reports",
+    "embedding_model": "embedding models", "eval_case": "APISIQ test questions", "eval_result": "APISIQ test results",
+    "eval_run": "APISIQ test runs", "model_gate": "local-model switch-over checks",
+    "shadow_result": "local vs primary model comparisons",
 }
 
 # Column notes the model needs to write correct filters.
@@ -158,8 +163,9 @@ def _tables() -> dict[str, Table]:
     return {t.name: t for t in Base.metadata.tables.values()}
 
 
-def readable(permissions: frozenset[str]) -> set[str]:
-    return {t for t, perm in TABLES.items() if perm is None or perm in permissions}
+def readable(permissions: frozenset[str] = frozenset()) -> set[str]:
+    """Every table in the models, for every APISIQ user (full read access)."""
+    return set(_tables())
 
 
 def _type(col) -> str:
@@ -183,7 +189,12 @@ def index_text(backend: str, permissions: frozenset[str]) -> str:
     tables = _tables()
     out = [SQLITE_HEADER if backend == "sqlite" else POSTGRES_HEADER,
            "Call describe_tables for the exact columns before writing SQL on a table you have not described yet."]
-    for area, names in AREA.items():
+    grouped = {n for names in AREA.values() for n in names}
+    areas = dict(AREA)
+    rest = tuple(sorted(n for n in allowed if n not in grouped))
+    if rest:
+        areas["Other"] = rest
+    for area, names in areas.items():
         names = [n for n in names if n in allowed and n in tables]
         if not names:
             continue

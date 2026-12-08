@@ -188,10 +188,9 @@ def test_query_data_is_exact_read_only_and_follows_permissions(settings, engine)
                         JOIN day_upload d ON d.upload_id = e.upload_id WHERE d.is_current = 1
                         GROUP BY d.report_date ORDER BY d.report_date""", hr)
     assert out.splitlines() == ["2 row(s)", "report_date\tabsent", "2026-11-27\t2", "2026-11-28\t1"]
-    for sql, why in [("SELECT net_pay FROM pocket_salary", "Not allowed"),
-                     ("SELECT password_hash FROM app_user", "Not allowed"),
-                     ("SELECT username FROM app_user", "Not allowed"),               # admin only
-                     ("DELETE FROM employee_day", "Only one SELECT"),
+    for sql in ("SELECT net_pay FROM pocket_salary", "SELECT username, password_hash FROM app_user"):
+        dq.run(db, sql, hr)                                                 # full read access, any APISIQ user
+    for sql, why in [("DELETE FROM employee_day", "Only one SELECT"),
                      ("SELECT 1; DROP TABLE employee", "Only one statement"),
                      ("SELECT * FROM nope", "SQL error")]:
         try:
@@ -201,11 +200,7 @@ def test_query_data_is_exact_read_only_and_follows_permissions(settings, engine)
             assert why in str(exc), (sql, exc)
     admin = frozenset({"VIEW_INSIGHTS", "ADMIN_USERS", "VIEW_PAYROLL"})
     assert dq.run(db, "SELECT COUNT(*) AS n FROM pocket_salary", admin).splitlines()[-1] == "0"
-    try:
-        dq.run(db, "SELECT pan FROM payroll_employee", admin)                 # protected even for payroll users
-        raise AssertionError("pan")
-    except dq.QueryError:
-        pass
+    dq.run(db, "SELECT pan FROM payroll_employee", admin)                     # no column is held back
 
 
 @pytest.mark.sqlite_only          # SQLite SQL; the PostgreSQL variant is in test_postgres.py

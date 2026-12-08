@@ -29,6 +29,11 @@ test("follow-up questions come from the lookups an answer used", () => {
   expect(followUps(undefined)).toEqual([]);
 });
 
+test("the box says how many questions are left only when few are", () => {
+  render(<AssistantDrawer open onClose={() => {}} status={{ ...STATUS, used_today: 145 }} onAsked={() => {}} />);
+  expect(screen.getByText("5 left today")).toBeInTheDocument();
+});
+
 test("a table becomes a chart only when a column is numeric in every row", () => {
   const c = chartable([["HOD", "Present", "Rate"], ["A", "10", "91%"], ["B", "8", "80%"], ["Total", "18", "86%"]]);
   expect(c?.unit).toBe("%");
@@ -118,5 +123,5 @@ test("widening the drawer shows the evidence for an answer beside the chat", asy
   expect(within(evidence).getByText("1/1")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Narrow APISIQ" })).toHaveAttribute("aria-pressed", "true");
   await userEvent.click(screen.getByRole("button", { name: /New chat/ }));
-  expect(screen.getByRole("region", { name: "Field Sales" })).toBeInTheDocument();     // back to the welcome cards
+  expect(screen.getByRole("button", { name: "Latest day by zone" })).toBeInTheDocument();   // back to the start
 });

@@ -3,14 +3,12 @@ computed exactly by the database instead of being estimated by the model from pa
 
 Safety, in layers:
   * the connection is opened read-only by SQLite itself (URI mode=ro): no write can happen whatever the SQL says;
-  * a SQLite authorizer checks EVERY table and column the statement touches against the signed-in user's permissions
-    (payroll only with VIEW_PAYROLL, users / audit only with ADMIN_USERS; ai/catalog.py) and a column deny list (password
-    hashes, bank account, PAN, IFSC, UAN, PF / ESI numbers, email bodies, file paths); anything else - PRAGMA, ATTACH, functions that
-    write - is refused;
+  * a SQLite authorizer allows reading every table and column of the HR database (full read access, ai/catalog.py);
+    anything else - PRAGMA, ATTACH, functions that write - is refused;
   * one statement, SELECT / WITH only; at most MAX_ROWS rows and a few seconds of work.
 On PostgreSQL the same rules hold through different means (run_postgres): a READ ONLY transaction with a statement
-timeout; the plan (EXPLAIN VERBOSE) lists every table and column the statement reads, which are checked against the same
-permission map and deny list; functions that read files or run other SQL are refused. From Phase 3 the query also runs
+timeout; the plan (EXPLAIN VERBOSE) lists every table the statement reads, which must be HR tables (not system
+catalogues); functions that read files or run other SQL are refused. From Phase 3 the query also runs
 as a read-only database role under row-level security (docs/architecture/DATABASE_BLUEPRINT.md 9.2).
 """
 
@@ -22,7 +20,7 @@ import time
 from pathlib import Path
 
 # What may be read is defined once, from the models, in ai/catalog.py (tables per permission, protected columns).
-from ai.catalog import DENY_COLUMNS, POSTGRES_HEADER, SQLITE_HEADER, TABLES  # noqa: F401
+from ai.catalog import DENY_COLUMNS, POSTGRES_HEADER, SQLITE_HEADER, TABLES, readable  # noqa: F401
 
 MAX_ROWS = 200
 MAX_CHARS = 4000
@@ -35,7 +33,7 @@ class QueryError(ValueError):
 
 
 def _authorizer(permissions: frozenset[str]):
-    allowed = {t for t, perm in TABLES.items() if perm is None or perm in permissions}
+    allowed = readable(permissions)
 
     def check(action, arg1, arg2, dbname, source):
         if action == sqlite3.SQLITE_SELECT:
@@ -168,7 +166,7 @@ def run_postgres(engine, sql: str, permissions: frozenset[str]) -> str:
         raise QueryError("Only one statement is allowed.")
     if _BLOCKED.search(q):
         raise QueryError("Not allowed: system functions and catalogues cannot be used. Query the HR tables only.")
-    allowed = {t for t, perm in TABLES.items() if perm is None or perm in permissions}
+    allowed = readable(permissions)
     with engine.connect() as conn:
         with conn.begin():
             conn.exec_driver_sql("SET TRANSACTION READ ONLY")
