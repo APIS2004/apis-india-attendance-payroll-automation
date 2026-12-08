@@ -366,12 +366,14 @@ def sales_day(s: Session, perms: frozenset[str], args: dict) -> str:
     if col is None:
         raise ToolError("group_by must be status, zone, manager or hod")
     measures = (func.count(), func.coalesce(func.sum(D.calls), 0), func.coalesce(func.sum(D.productive_calls), 0),
-                func.coalesce(func.sum(D.order_value), 0), func.round(func.avg(D.market_minutes), 0),
-                func.round(func.avg(D.km), 1))
+                func.coalesce(func.sum(D.order_value), 0), func.avg(D.market_minutes), func.avg(D.km))
+    # averages are rounded here, not in SQL: PostgreSQL has no round(double precision, int)
     rows = s.execute(select(col, *measures).where(D.upload_id == upload).group_by(col)
                      .order_by(func.count().desc(), col)).all()
     head = (group, "people", "calls", "productive_calls", "order_value", "avg_market_min", "avg_km")
-    fmt = [(v or "(blank)", n, int(c), int(pc), round(float(ov), 2), a, k) for v, n, c, pc, ov, a, k in rows]
+    fmt = [(v or "(blank)", n, int(c), int(pc), round(float(ov), 2),
+            None if a is None else round(float(a)), None if k is None else round(float(k), 1))
+           for v, n, c, pc, ov, a, k in rows]
     tot = s.execute(select(*measures).where(D.upload_id == upload)).one()
     out = (f"date\t{day}\npeople\t{tot[0]}\ncalls\t{int(tot[1])}\nproductive_calls\t{int(tot[2])}\n"
            f"order_value\t{round(float(tot[3]), 2)}\n\n" + _table(head, fmt))
