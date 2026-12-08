@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from datetime import date
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.deps import get_db, get_settings, require
+from api.deps import get_db, get_engine, get_settings, require
 from core.config import Settings
 from daily import employees as emp
 from daily import mail, routing, service
@@ -134,6 +134,56 @@ async def upload(master: UploadFile | None = File(None), hrms: UploadFile | None
     return {**_day_payload(db, up, include_rows=False), "send_note": note, "mail": [mail.item_dict(i, sendable) for i in items],
             "auto_sent": any(i.status in mail.DELIVERED for i in items), "master_import": master_result,
             "send_mode": send_mode or service.default_send_mode(cfg)}
+
+
+# ---------------------------------------------------------------- month-end Permission Report (API mode)
+def _month_end_in_background(settings: Settings, engine, month: str, actor: str) -> None:
+    from daily import jobs, month_end
+
+    try:
+        month_end.run_month_end(settings, engine, month, actor=actor, trigger="UPLOAD")
+    except jobs.JobLocked:
+        pass                          # another month-end is running; the scheduled task finishes it
+    except Exception:  # noqa: BLE001 - recorded as a failed job run and alerted inside run_month_end
+        pass
+
+
+@router.get("/days/permission-month")
+def permission_month_status(_: Principal = Depends(require(Perm.VIEW_INSIGHTS)), settings: Settings = Depends(get_settings),
+                            db: Session = Depends(get_db)) -> dict:
+    """Months whose Permission Report is in, the month-end run after each, the month due now, and how emails go out."""
+    from daily import apimode, month_end, monthly
+
+    cfg = get_email_settings(db, settings)
+    months = {m: {k: v for k, v in e.items() if k != "path"} for m, e in sorted(month_end._months(db).items(), reverse=True)}
+    return {"api_mode": apimode.is_on(db), "due": monthly.previous_month(), "months": months,
+            "email": {"mode": cfg.mode, "approval_required": cfg.approval_required, "auto_send": cfg.auto_send,
+                      "test_recipient": cfg.test_recipient or None}}
+
+
+@router.post("/days/permission-month", status_code=status.HTTP_202_ACCEPTED)
+async def permission_month_upload(background: BackgroundTasks, file: UploadFile = File(...),
+                                  principal: Principal = Depends(require(Perm.UPLOAD_AND_SEND)),
+                                  settings: Settings = Depends(get_settings), engine=Depends(get_engine),
+                                  db: Session = Depends(get_db)) -> dict:
+    """The Permission Report of a whole finished month (on the 1st, about 1 PM). Stored now; then, in the background:
+    re-fetch the month from Pocket HRMS, apply the permissions to every day, and generate the month-end report
+    (sent as Settings say). Progress: Automation (job MONTH_END) and GET /days/permission-month."""
+    from daily import month_end
+
+    limit = settings.uploads.max_file_size_mb * 1024 * 1024 + 1
+    data = await file.read(limit)
+    try:
+        out = month_end.record_upload(db, settings, file.filename or "PermissionReport.xlsx", data, principal.username)
+    except FileError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    record_activity(db, "PERMISSION_MONTH_UPLOAD", "SUCCESS", username=principal.username,
+                    detail={"month": out["month"], "dates": out["dates"], "permissions": out["permissions"]})
+    db.commit()                       # the background run reads it in its own session
+    background.add_task(_month_end_in_background, settings, engine, out["month"], principal.username)
+    return {**out, "started": True,
+            "note": f"Permission Report for {out['month']} saved. The month-end is running now: re-fetch from Pocket HRMS, "
+                    "permissions applied to every day, then the month-end report. Follow it on Automation."}
 
 
 @router.get("/days")
