@@ -81,27 +81,24 @@ def seed(engine) -> None:
 
 
 # --------------------------------------------------------------------------------------------- catalogue
-def test_every_table_has_a_decision_and_protected_columns_never_show():
+def test_every_table_and_every_column_is_readable():
+    """Full read access (08-Dec-2026): every model table and column, for every APISIQ user."""
     tables = catalog._tables()
-    undecided = sorted(set(tables) - set(catalog.TABLES) - set(catalog.NEVER))
-    assert not undecided, f"new tables need a decision in ai/catalog.py (TABLES or NEVER): {undecided}"
-    assert not set(catalog.TABLES) & set(catalog.NEVER)
-    everything = catalog.describe(sorted(catalog.TABLES)[:6], ADMIN) + catalog.index_text("sqlite", ADMIN)
-    for name in sorted(catalog.TABLES):
-        text = catalog.describe([name], ADMIN)
-        for col in catalog.DENY_COLUMNS:
-            assert f"\n  {col} " not in text, (name, col)
-    assert "raw_record" not in everything and "password_hash" not in catalog.describe(["app_user"], ADMIN)
+    assert catalog.readable(HR) == catalog.readable(ADMIN) == set(tables)
+    assert not catalog.NEVER and not catalog.DENY_COLUMNS
+    assert "password_hash" in catalog.describe(["app_user"], HR)
+    assert "payload" in catalog.describe(["raw_record"], HR)
+    assert "may not read" not in catalog.describe(["payroll_line", "app_setting"], HR)
 
 
-def test_the_index_follows_the_users_permissions():
+def test_the_index_lists_every_table_for_every_user():
     hr = catalog.index_text("sqlite", HR)
     admin = catalog.index_text("postgresql", ADMIN)
-    assert "employee_day(" in hr and "sales_employee_day(" in hr and "dq_issue(" in hr and "mail_item(" in hr
-    assert "pocket_salary(" not in hr and "app_user(" not in hr and "app_setting(" not in hr
-    assert "pocket_salary(" in admin and "app_user(" in admin and admin.startswith(catalog.POSTGRES_HEADER)
-    assert "may not read" in catalog.describe(["payroll_line"], HR)
-    assert "no such table" in catalog.describe(["raw_record"], ADMIN)
+    assert admin.startswith(catalog.POSTGRES_HEADER)
+    for name in ("employee_day(", "pocket_salary(", "app_user(", "app_setting(", "raw_record(", "row_change(", "outbox("):
+        assert name in hr and name in admin, name
+    grouped = {n for names in catalog.AREA.values() for n in names}
+    assert set(catalog._tables()) <= grouped | {line.split("(")[0].strip() for line in hr.splitlines() if "(" in line}
 
 
 @pytest.mark.sqlite_only
@@ -113,11 +110,11 @@ def test_describe_tables_reads_status_values_live(settings, engine):
     text = describe(["sales_employee_day", "mail_item"])
     assert "status text [PRESENT LATE HALF_DAY LEAVE WEEK_OFF ABSENT]" in text
     assert "zone text [values: North]" in text                       # read from the database, not hard-coded
-    assert "photo_url" not in text and "content" not in text.split("mail_item", 1)[1]
+    assert "photo_url" in text and "\n  content " in text.split("mail_item", 1)[1]     # nothing held back
 
 
 @pytest.mark.sqlite_only
-def test_query_data_reads_new_modules_but_not_raw_or_protected_data(settings, engine):
+def test_query_data_reads_every_table_but_never_writes(settings, engine):
     from ai import dataquery as dq
 
     seed(engine)
@@ -126,11 +123,11 @@ def test_query_data_reads_new_modules_but_not_raw_or_protected_data(settings, en
     assert dq.run(db, "SELECT status, COUNT(*) FROM sales_mail_item GROUP BY status", HR).splitlines()[-1] == "HELD\t1"
     for sql in ("SELECT payload FROM raw_record", "SELECT old FROM row_change", "SELECT stored_path FROM day_upload",
                 "SELECT photo_url FROM sales_employee_day", "SELECT key FROM answer_cache",
-                "SELECT value FROM app_setting", "SELECT * FROM user_department_access"):
-        with pytest.raises(dq.QueryError, match="Not allowed"):
-            dq.run(db, sql, HR)
+                "SELECT value FROM app_setting", "SELECT * FROM user_department_access",
+                "SELECT username, password_hash FROM app_user"):
+        dq.run(db, sql, HR)                                             # full read access: all of these run
     for sql in ("INSERT INTO company(code, name) VALUES ('X', 'X')", "UPDATE employee SET name = 'x'",
-                "PRAGMA table_info(employee)", "ATTACH DATABASE 'x.db' AS x"):
+                "PRAGMA table_info(employee)", "ATTACH DATABASE 'x.db' AS x", "SELECT * FROM sqlite_master"):
         with pytest.raises(dq.QueryError):
             dq.run(db, sql, ADMIN)
     with pytest.raises(dq.QueryError):                                  # a write hidden in a CTE
@@ -278,7 +275,7 @@ def test_the_system_instruction_states_the_rules(settings, engine, tmp_path, mak
         c.post("/api/v1/ai/chat", json={"mode": "quick", "messages": [{"role": "user", "content": "hi"}]}, headers=H)
     system = json.loads(net.requests[0].content)["messages"][0]["content"]
     assert "You only READ" in system and "Source: <what you looked up>, as of" in system
-    assert "sales_employee_day(" in system and "pocket_salary(" not in system   # HR's index has no payroll tables
+    assert "sales_employee_day(" in system and "pocket_salary(" in system       # full read access: HR sees every table
 
 
 # --------------------------------------------------------------------------------------------- who may use it
@@ -290,27 +287,17 @@ def test_only_admin_and_hr_may_use_apisiq(settings, engine, tmp_path, make_user,
         assert c.get("/api/v1/ai/status").status_code == code
 
 
-def test_postgres_grants_cover_the_catalogue():
-    """What APISIQ may read (ai/catalog.py) and what the read-only role may read (migrations 0033 + 0034) agree:
-    a change to the catalogue needs a new grants migration."""
-    import importlib.util
+def test_postgres_grants_give_the_readonly_role_every_table():
+    """Migration 0035 grants the read-only role SELECT on every table (and later ones) and drops the RLS filters,
+    matching the catalogue's full read access. It grants SELECT only: no write privilege."""
     from pathlib import Path
 
-    def load(name):
-        path = next(Path("database/migrations/versions").glob(f"{name}_*.py"))
-        spec = importlib.util.spec_from_file_location(f"m{name}", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
-    m33, m34 = load("0033"), load("0034")
-    granted = set(m33.ANY_USER) | {t for ts in m33.BY_PERMISSION.values() for t in ts}
-    granted |= set(m34.NEW_ANY_USER) | set(m34.NEW_ADMIN)
-    assert granted == set(catalog.TABLES)
-    assert set(m34.DENY_COLUMNS) == set(catalog.DENY_COLUMNS)
-    tables = catalog._tables()
-    holders = {n for n in granted if any(c.name in m34.NEWLY_DENIED for c in tables[n].columns)}
-    assert holders - set(m34.NEW_ANY_USER) - set(m34.NEW_ADMIN) <= set(m34.REGRANT)
+    src = next(Path("database/migrations/versions").glob("0035_*.py")).read_text(encoding="utf-8")
+    assert 'down_revision = "0034"' in src
+    assert "GRANT SELECT ON TABLES TO" in src and "DISABLE ROW LEVEL SECURITY" in src
+    for word in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "GRANT ALL"):
+        assert f"GRANT {word}" not in src.replace("GRANT SELECT", ""), word
+    assert not catalog.NEVER and not catalog.DENY_COLUMNS
 
 
 def test_lookup_steps_carry_their_source_date_and_row_count():

@@ -14,8 +14,10 @@ import { UpdateNotice } from "./UpdateNotice";
 import { Icon } from "./icons";
 import { Sidebar, useRail } from "./Sidebar";
 
-// loaded on first use: keeps the Markdown renderer out of the main bundle
-const AssistantDrawer = lazy(() => import("../features/assistant/AssistantDrawer").then((m) => ({ default: m.AssistantDrawer })));
+// loaded on first use (and preloaded while the browser is idle, so the bee's launch runs straight into it): keeps the
+// Markdown renderer and the animations out of the main bundle
+const loadDrawer = () => import("../features/assistant/AssistantDrawer");
+const AssistantDrawer = lazy(() => loadDrawer().then((m) => ({ default: m.AssistantDrawer })));
 
 export { pagePath };
 
@@ -74,6 +76,13 @@ export function Layout() {
   const aiStatus = useApi<AiStatus>(canAi ? "/v1/ai/status" : null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiUsed, setAiUsed] = useState(false);     // mounted from the first open on, so the conversation survives closing
+  const aiOn = !!aiStatus.data?.enabled;
+  useEffect(() => {
+    if (!aiOn) return;
+    // mount it closed once loaded, so the first click opens it at once (no Suspense wait after the bee's launch)
+    const t = window.setTimeout(() => { loadDrawer().then(() => setAiUsed(true), () => { /* loaded again on open */ }); }, 1500);
+    return () => window.clearTimeout(t);
+  }, [aiOn]);
   // Head Office or Field Sales: remembered from the last page of either side, so shared menu entries open that side
   const [side, setSide] = useState<Side>(preferredSide);
   const currentSide = !me ? undefined : currentPage(me.navigation, location.pathname)?.side;

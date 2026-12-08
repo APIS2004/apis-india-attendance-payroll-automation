@@ -1,14 +1,28 @@
+import { useRef, useState } from "react";
+import { motionAllowed } from "./motion";
 import "./launcher.css";
 
 /**
  * APISIQ's button: a 3D-looking beehive on a branch with two bees flying round it, fixed in the bottom-right
- * corner. Clicking it opens the chat. Pure SVG + CSS (no images, nothing downloaded); the motion stops for people who
- * ask their system for reduced motion.
+ * corner. Clicking it plays a short launch (the hive pulses, a golden ripple, the bees dart out) and opens the chat.
+ * Pure SVG + CSS (no images, nothing downloaded); the motion stops for people who ask for reduced motion.
  */
+export const LAUNCH_MS = 420;
+
 export function AssistantLauncher({ onOpen, hidden }: { onOpen: () => void; hidden?: boolean }) {
+  const [launching, setLaunching] = useState(false);
+  const timer = useRef<number | null>(null);
   if (hidden) return null;
+  const launch = () => {
+    if (launching) return;
+    if (!motionAllowed()) { onOpen(); return; }
+    setLaunching(true);
+    timer.current = window.setTimeout(() => { setLaunching(false); onOpen(); }, LAUNCH_MS);
+  };
   return (
-    <button type="button" className="hive-launcher" onClick={onOpen} aria-haspopup="dialog" aria-label="Open APISIQ">
+    <button type="button" className={`hive-launcher${launching ? " hive-launching" : ""}`} onClick={launch}
+      aria-haspopup="dialog" aria-label="Open APISIQ">
+      <span className="hive-ripple" aria-hidden="true" /><span className="hive-ripple hive-ripple-b" aria-hidden="true" />
       <span className="hive-tip" aria-hidden="true">Ask APISIQ</span>
       <svg className="hive-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
         <defs>
@@ -76,7 +90,7 @@ export function AssistantLauncher({ onOpen, hidden }: { onOpen: () => void; hidd
 // ring grooves between the hive's layers: [y, half width]
 const RINGS: [number, number][] = [[44, 22], [57, 29], [71, 31], [85, 27]];
 
-function Bee({ x, y, flip }: { x: number; y: number; flip?: boolean }) {
+export function Bee({ x, y, flip }: { x: number; y: number; flip?: boolean }) {
   return (
     <g transform={`translate(${x} ${y}) scale(${flip ? -1 : 1} 1)`}>
       <g className="hive-bee">

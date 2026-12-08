@@ -42,11 +42,11 @@ export function useReveal(root: RefObject<HTMLElement | null>, selector: string,
  * Smooth wheel scrolling inside a scroll container (the conversation). Returns scrollToEnd(): glides to the newest
  * message with Lenis when it is running, else jumps there.
  */
-export function useSmoothScroll(wrapper: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>) {
+export function useSmoothScroll(wrapper: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, active = true) {
   const glide = useRef<((to: number) => void) | null>(null);
   useEffect(() => {
     const w = wrapper.current, c = content.current;
-    if (!w || !c || !motionAllowed()) return;
+    if (!active || !w || !c || !motionAllowed()) return;
     let stop = () => {};
     let cancelled = false;
     void import("lenis").then(({ default: Lenis }) => {
@@ -57,7 +57,7 @@ export function useSmoothScroll(wrapper: RefObject<HTMLElement | null>, content:
       stop = () => { glide.current = null; lenis.destroy(); };
     });
     return () => { cancelled = true; stop(); };
-  }, [wrapper, content]);
+  }, [wrapper, content, active]);
   return useCallback(() => {
     const w = wrapper.current;
     if (!w) return;

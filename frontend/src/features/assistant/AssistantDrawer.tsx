@@ -1,8 +1,10 @@
 /** APISIQ as a side drawer over any page (opened from the bee): the open page goes with each question. */
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/icons";
+import { Bee } from "./AssistantLauncher";
 import { ChatPanel } from "./ChatPanel";
 import { EvidencePanel } from "./Evidence";
+import { motionAllowed } from "./motion";
 import { HiveMark, time, type AiStatus } from "./parts";
 import { AssistantContext, useAssistantState, useAssistantStore } from "./store";
 import "./assistant.css";
@@ -20,10 +22,19 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
   const state = useAssistantState(store);
   const [wide, setWide] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
+  const [flying, setFlying] = useState(false);     // the bee that flies from the launcher into the header
   const opener = useRef<Element | null>(null);
   useEffect(() => {
-    if (open) opener.current = document.activeElement;
-    else if (opener.current instanceof HTMLElement) opener.current.focus();   // back to the button that opened it
+    if (open) {
+      opener.current = document.activeElement;
+      if (motionAllowed()) {
+        setFlying(true);
+        const t = window.setTimeout(() => setFlying(false), 1100);
+        return () => window.clearTimeout(t);
+      }
+    } else if (opener.current instanceof HTMLElement) {
+      opener.current.focus();                      // back to the button that opened it
+    }
   }, [open]);
 
   if (!open) return null;
@@ -32,33 +43,37 @@ export function AssistantDrawer({ open, onClose, status, onAsked, page, userName
   const answers = (active?.turns ?? []).filter((t) => t.role === "assistant");
   // the answer the evidence column shows: the one picked, else the latest built from lookups
   const selected = answers.find((t) => t.id === picked) ?? [...answers].reverse().find((t) => t.meta?.data || t.steps?.length);
+  const about = dataOn
+    ? "Connected to portal data · read-only, as you. Never runs jobs, changes data or sends emails."
+    : "General HR help · no portal data.";
   return (
     <AssistantContext.Provider value={store}>
       <div className="ai-scrim" onClick={onClose} aria-hidden="true" />
       <aside className={`ai-drawer${wide ? " ai-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="ai-title"
         onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+        {flying && (
+          <svg className="ai-fly-bee" viewBox="-14 -16 28 26" aria-hidden="true"><Bee x={0} y={0} /></svg>
+        )}
         <header className="ai-head">
           <span className="ai-head-mark" aria-hidden="true"><HiveMark /></span>
-          <div className="ai-head-text">
-            <h2 id="ai-title">APISIQ</h2>
-            <span className="ai-head-sub">
-              <span className={`ai-dot${dataOn ? " on" : ""}`} aria-hidden="true" />
-              {dataOn ? "Connected to portal data · read-only, as you" : "General HR help · no portal data"}
-            </span>
-          </div>
+          <h2 id="ai-title">APISIQ</h2>
+          <span className={`ai-dot${dataOn ? " on" : ""}`} title={about} aria-hidden="true" />
+          <span className="sr-only">{about}</span>
+          <span className="ai-head-gap" />
           {state.activeId !== null && (
-            <button type="button" className="ai-icon-btn" onClick={() => { store.clear(); setPicked(null); }} disabled={state.busy}>
-              <Icon name="plus" /> New chat
+            <button type="button" className="ai-close" onClick={() => { store.clear(); setPicked(null); }} disabled={state.busy}
+              aria-label="New chat" title="New chat">
+              <Icon name="plus" />
             </button>
           )}
           <button type="button" className="ai-close hide-sm" onClick={() => setWide((w) => !w)} aria-pressed={wide}
             aria-label={wide ? "Narrow APISIQ" : "Widen APISIQ"} title={wide ? "Narrow" : "Widen, with the evidence beside the chat"}>
             <Icon name="panel-right" />
           </button>
-          <button type="button" className="ai-close" onClick={onClose} aria-label="Close APISIQ"><Icon name="close" /></button>
+          <button type="button" className="ai-close" onClick={onClose} aria-label="Close APISIQ" title="Close"><Icon name="close" /></button>
         </header>
         <div className="ai-drawer-main">
-          <ChatPanel status={status} page={page} userName={userName} permissions={permissions} onAsked={onAsked} compact={!wide}
+          <ChatPanel status={status} page={page} userName={userName} permissions={permissions} onAsked={onAsked}
             selectedId={wide ? selected?.id ?? null : null}
             onSelect={(id) => { setPicked(id); setWide(true); }} />
           {wide && (

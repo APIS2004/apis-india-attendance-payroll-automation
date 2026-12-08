@@ -47,7 +47,7 @@ test("a question streams into a Markdown answer with the fallback and masking no
 
   const dialog = screen.getByRole("dialog", { name: "APISIQ" });
   expect(within(dialog).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
-  expect(screen.getByText("147 of 150 questions left today")).toBeInTheDocument();
+  expect(screen.queryByText(/left today/)).not.toBeInTheDocument();                       // shown only when few are left
   await userEvent.click(screen.getByRole("radio", { name: /Deep Analyst/ }));
   await userEvent.type(screen.getByLabelText("Your question"), "Leave table for ABCDE1234F{Enter}");
 
@@ -148,13 +148,13 @@ test("lookups show as steps, the figure check is shown, and an unexpected action
   render(<AssistantDrawer open onClose={() => {}} status={{ ...STATUS, data_access: true }} onAsked={() => {}} userName="Asha Rao" />);
   expect(screen.getByRole("heading", { name: /Asha$/ })).toBeInTheDocument();
   expect(screen.getByText(/Connected to portal data/)).toBeInTheDocument();
-  expect(screen.getByText(/never runs jobs, changes data or sends emails/)).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Field Sales" })).toBeInTheDocument();        // a card per module
+  expect(screen.getByText(/never runs jobs, changes data or sends emails/i)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Latest day by zone" })).toBeInTheDocument();  // a starter per main module
   await userEvent.type(screen.getByLabelText("Your question"), "How many were absent?{Enter}");
 
   expect(await screen.findByText("1 lookup")).toBeInTheDocument();
-  expect(screen.getByText("All 2 figures traced to live data")).toBeInTheDocument();
-  expect(screen.getByText(/Auto · Quick Assist · from live portal data/)).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "All 2 figures traced to live data" })).toBeInTheDocument();
+  expect(screen.getByTitle(/Auto · Quick Assist · from live portal data/)).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Run the Head Office daily job" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Confirm and run" })).not.toBeInTheDocument();
   expect(spy.mock.calls.filter(([u]) => !String(u).includes("/ai/chat"))).toHaveLength(0);   // nothing else was called

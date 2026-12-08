@@ -48,6 +48,10 @@ const PATHS: Record<string, string> = {
   "panel-left": "M4 4h16v16H4zM9 4v16",
   "panel-right": "M4 4h16v16H4zM15 4v16",
   plus: "M12 5v14M5 12h14",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  "thumb-down": "M10 15v4a3 3 0 003 3l4-9V2H5.7a2 2 0 00-2 1.7l-1.4 9A2 2 0 004.3 15zM17 2h3a2 2 0 012 2v7a2 2 0 01-2 2h-3",
+  "arrow-up": "M12 19V5M5 12l7-7 7 7",
+  "chevron-down": "M6 9l6 6 6-6",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
 };
 

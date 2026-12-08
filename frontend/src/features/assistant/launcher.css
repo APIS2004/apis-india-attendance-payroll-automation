@@ -37,6 +37,23 @@
 }
 .hive-launcher:hover .hive-tip, .hive-launcher:focus-visible .hive-tip { opacity: 1; transform: translate(-10px, -50%) scale(1); }
 
+/* launch: the hive pulses and lifts, two golden ripples, the bees dart outwards */
+.hive-ripple { position: absolute; inset: 8%; border-radius: 50%; border: 2px solid rgba(245, 184, 0, .8); opacity: 0; pointer-events: none; }
+.hive-launching { animation: none; }
+.hive-launching .hive-art { animation: hive-launch .42s cubic-bezier(.3, 1.4, .5, 1) forwards; }
+.hive-launching .hive-ripple { animation: hive-ripple .42s ease-out forwards; }
+.hive-launching .hive-ripple-b { animation-delay: .1s; }
+.hive-launching .hive-orbit-a { animation: hive-orbit .42s linear infinite; }
+.hive-launching .hive-orbit-b { animation: hive-orbit .5s linear infinite reverse; }
+.hive-launching .hive-tip { opacity: 0; }
+@keyframes hive-launch {
+  0% { transform: scale(1); }
+  35% { transform: scale(.86) rotate(-6deg); }
+  70% { transform: scale(1.22) rotate(4deg) translateY(-6px); }
+  100% { transform: scale(.4) translate(-40px, -60px); opacity: 0; }
+}
+@keyframes hive-ripple { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.4); opacity: 0; } }
+
 @keyframes hive-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes hive-ground { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.85); opacity: .7; } }
 @keyframes hive-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
@@ -49,6 +66,6 @@
   .hive-tip { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hive-launcher, .hive-sway, .hive-ground, .hive-orbit, .hive-bee, .hive-wing { animation: none; }
+  .hive-launcher, .hive-sway, .hive-ground, .hive-orbit, .hive-bee, .hive-wing, .hive-ripple { animation: none; }
   .hive-art { transition: none; }
 }

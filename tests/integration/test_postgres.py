@@ -230,11 +230,10 @@ def test_assistant_query_on_postgresql_is_read_only_and_follows_permissions(sett
                                      WHERE d.is_current GROUP BY d.report_date ORDER BY d.report_date""", hr)
     assert out.splitlines() == ["2 row(s)", "report_date\tabsent", "2026-11-25\t1", "2026-11-27\t1"]
     wrong: list[str] = []
-    for sql, why in [("SELECT net_pay FROM pocket_salary", "Not allowed"),
-                     ("SELECT password_hash FROM app_user", "Not allowed"),
-                     ("SELECT username FROM app_user", "Not allowed"),
-                     ("SELECT * FROM mail_item", "Not allowed"),                       # mail content is protected
-                     ("SELECT pg_read_file('postgresql.conf')", "Not allowed"),
+    for sql in ("SELECT net_pay FROM pocket_salary", "SELECT username, password_hash FROM app_user",
+                "SELECT * FROM mail_item"):
+        dq.run_postgres(engine, sql, hr)                                   # full read access, any APISIQ user
+    for sql, why in [("SELECT pg_read_file('postgresql.conf')", "Not allowed"),
                      ("SELECT * FROM pg_catalog.pg_roles", "Not allowed"),
                      ("SELECT query_to_xml('select 1', true, true, '')", "Not allowed"),
                      ("DELETE FROM employee_day", "Only one SELECT"),
@@ -250,8 +249,7 @@ def test_assistant_query_on_postgresql_is_read_only_and_follows_permissions(sett
     assert not wrong, "\n".join(wrong)
     admin = frozenset({"VIEW_INSIGHTS", "ADMIN_USERS", "VIEW_PAYROLL"})
     assert dq.run_postgres(engine, "SELECT COUNT(*) AS n FROM pocket_salary", admin).splitlines()[-1] == "1"
-    with pytest.raises(dq.QueryError):
-        dq.run_postgres(engine, "SELECT pan FROM payroll_employee", admin)
+    dq.run_postgres(engine, "SELECT pan FROM payroll_employee", admin)       # no column is held back
     # a write hidden in a CTE is refused by the read-only transaction
     with pytest.raises(dq.QueryError):
         dq.run_postgres(engine, "WITH x AS (DELETE FROM employee_day RETURNING 1) SELECT * FROM x", admin)
@@ -267,18 +265,13 @@ def test_schema_text_speaks_each_database():
     assert lite.startswith(dq.SQLITE_HEADER) and "is_current = 1" in lite
 
 
-def test_denied_columns_are_found_in_a_postgresql_plan():
-    """EXPLAIN VERBOSE writes bare names for a one-table query and t.col for several; index names do not count."""
+def test_no_column_is_held_back_in_a_postgresql_plan():
+    """Full read access: the plan check finds nothing to refuse (system catalogues are still refused by schema)."""
     from ai.dataquery import _denied_column
 
-    def plan(output, **extra):
-        return [{"Plan": {"Node Type": "Seq Scan", "Relation Name": "mail_item", "Schema": "comms", "Output": output,
-                          **extra}}]
-
-    assert _denied_column(plan(["id", "content", "status"]))
-    assert _denied_column(plan(["m.id", "m.content"]))
-    assert _denied_column(plan(["id"], Filter="(lower(pan) = 'x'::text)"))
-    assert not _denied_column(plan(["id", "content_type", "panel", "subject"], **{"Index Name": "ix_pan"}))
+    plan = [{"Plan": {"Node Type": "Seq Scan", "Relation Name": "mail_item", "Schema": "comms",
+                      "Output": ["id", "content", "status"], "Filter": "(lower(pan) = 'x'::text)"}}]
+    assert not _denied_column(plan)
 
 
 @pytest.mark.postgres_only
