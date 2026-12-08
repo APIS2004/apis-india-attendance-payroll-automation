@@ -1,8 +1,8 @@
-/** APISIQ building blocks shared by the drawer and the full page. */
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+/** APISIQ building blocks used by the drawer. */
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../../api/client";
 import { Icon } from "../../components/icons";
-import { followUps, MODULES, type ModuleCard, type Suggestion } from "./content";
+import { followUps, type ModuleCard, type Suggestion } from "./content";
 import { Markdown } from "./Markdown";
 import { useReveal, webglAvailable } from "./motion";
 import type { AnswerMeta, ChatTurn, Mode, Step } from "./store";
@@ -281,10 +281,10 @@ export function Welcome({ name, dataOn, modules, extra, onPick, compact = false,
 interface SlashItem { module: ModuleCard; q: Suggestion }
 
 /** The message box: grows with the text, Enter sends, "/" opens ready questions by module, the mode switch above. */
-export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dataOn, modules, inputRef, initial, wide }: {
+export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dataOn, modules, inputRef, initial }: {
   busy: boolean; left: number; limit: number; mode: Mode; setMode: (m: Mode) => void;
   onSend: (text: string, mode?: Mode) => void; onStop: () => void; dataOn: boolean; modules: ModuleCard[];
-  inputRef: React.RefObject<HTMLTextAreaElement | null>; initial?: { text: string; n: number } | null; wide?: boolean;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>; initial?: { text: string; n: number } | null;
 }) {
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -328,7 +328,7 @@ export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dat
   };
 
   return (
-    <div className={`ai-compose${wide ? " ai-compose-wide" : ""}`}>
+    <div className="ai-compose">
       <div className="ai-modes" role="radiogroup" aria-label="Assistant mode">
         {MODES.map((m) => (
           <button key={m.key} type="button" role="radio" aria-checked={mode === m.key} className={mode === m.key ? "on" : undefined}
@@ -374,8 +374,3 @@ export function Composer({ busy, left, limit, mode, setMode, onSend, onStop, dat
   );
 }
 
-export function EmptyNote({ children }: { children: ReactNode }) {
-  return <p className="ai-note ai-empty-note">{children}</p>;
-}
-
-export { MODULES };

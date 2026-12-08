@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
@@ -39,8 +39,7 @@ export function currentPage(pages: NavPage[], pathname: string): NavPage | undef
 export function Layout() {
   const { me, logout } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
-  // one APISIQ conversation store for the drawer and the full page (memory only)
+  // one APISIQ conversation store, kept while the drawer is closed (memory only)
   const [aiStore] = useState(() => new AssistantStore());
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => setNavOpen(false), [location.pathname]); // close the phone menu after choosing a page
@@ -82,7 +81,6 @@ export function Layout() {
     if (currentSide) { rememberSide(currentSide); setSide(currentSide); }
   }, [currentSide]);
   if (!me) return null;
-  const onAiPage = location.pathname === "/apisiq";
   const signInMode = me.auth_mode === "local";
   const current = currentPage(me.navigation, location.pathname);
   const currentEntry = current && !current.hidden ? entryKey(current) : undefined;
@@ -138,14 +136,13 @@ export function Layout() {
             <Outlet />
           </ErrorBoundary>
         </main>
-        {aiStatus.data?.enabled && !onAiPage && (
+        {aiStatus.data?.enabled && (
           <AssistantLauncher hidden={aiOpen} onOpen={() => { setAiUsed(true); setAiOpen(true); }} />
         )}
-        {aiStatus.data?.enabled && aiUsed && !onAiPage && (
+        {aiStatus.data?.enabled && aiUsed && (
           <Suspense fallback={null}>
             <AssistantDrawer open={aiOpen} onClose={() => setAiOpen(false)} status={aiStatus.data} onAsked={aiStatus.reload}
-              page={current?.slug} userName={me.display_name} permissions={me.permissions}
-              onOpenPage={me.navigation.some((p) => p.slug === "apisiq") ? () => { setAiOpen(false); navigate("/apisiq"); } : undefined} />
+              page={current?.slug} userName={me.display_name} permissions={me.permissions} />
           </Suspense>
         )}
         <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "employee-report")}

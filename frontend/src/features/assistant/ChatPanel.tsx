@@ -5,9 +5,9 @@ import { useSmoothScroll } from "./motion";
 import { Composer, Conversation, Welcome, type AiStatus } from "./parts";
 import { useAssistant, type Mode } from "./useAssistant";
 
-export function ChatPanel({ status, page, userName, permissions, onAsked, compact = false, wide = false, selectedId, onSelect }: {
+export function ChatPanel({ status, page, userName, permissions, onAsked, compact = false, selectedId, onSelect }: {
   status: AiStatus; page?: string; userName: string; permissions?: string[]; onAsked: () => void;
-  compact?: boolean; wide?: boolean; selectedId?: number | null; onSelect?: (id: number) => void;
+  compact?: boolean; selectedId?: number | null; onSelect?: (id: number) => void;
 }) {
   const [mode, setMode] = useState<Mode>("auto");
   const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null);
@@ -50,7 +50,7 @@ export function ChatPanel({ status, page, userName, permissions, onAsked, compac
         </div>
       </div>
       <Composer busy={busy} left={left} limit={status.daily_limit} mode={mode} setMode={setMode} dataOn={dataOn} modules={modules}
-        onSend={(text, m) => { if (m) setMode(m); ask(text, m ?? mode); }} onStop={stop} inputRef={input} initial={prefill} wide={wide} />
+        onSend={(text, m) => { if (m) setMode(m); ask(text, m ?? mode); }} onStop={stop} inputRef={input} initial={prefill} />
     </div>
   );
 }

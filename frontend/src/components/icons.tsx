@@ -49,12 +49,11 @@ const PATHS: Record<string, string> = {
   "panel-right": "M4 4h16v16H4zM15 4v16",
   plus: "M12 5v14M5 12h14",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
-  expand: "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7",
 };
 
 /** Menu icon of a page: Field Sales pages reuse the matching Module 1 icon. */
 export const PAGE_ICON: Record<string, string> = {
-  apisiq: "assistant", employees: "route", "sales-routing": "route", "sales-upload": "upload", "sales-mail": "mail", "sales-cases": "flag",
+  employees: "route", "sales-routing": "route", "sales-upload": "upload", "sales-mail": "mail", "sales-cases": "flag",
   "sales-calibration": "check", "sales-photos": "camera", "sales-map": "map", "sales-automation": "automation",
   "sales-report": "reports", "sales-employee": "employee-report", "sales-settings": "settings",
 };
