@@ -1,8 +1,8 @@
-/* APISIQ: drawer and full page. Portal tokens from styles.css; Jost for titles (loaded only with APISIQ). */
+/* APISIQ drawer. Portal tokens from styles.css; Jost for titles (loaded only with APISIQ). */
 @import "@fontsource/jost/500.css";
 @import "@fontsource/jost/600.css";
 
-.ai-drawer, .ai-page {
+.ai-drawer {
   --ai-title: "Jost", var(--font);
   --ai-gold-glow: 0 0 0 1px rgba(245, 184, 0, .35), 0 8px 24px rgba(245, 184, 0, .14);
   --ai-card: var(--surface);
@@ -43,7 +43,7 @@
 .ai-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ai-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-behavior: auto; }
 .ai-body-inner { padding: 1.1rem .95rem 1.6rem; }
-.ai-drawer.ai-wide .ai-body-inner, .ai-page .ai-body-inner { max-width: 860px; margin: 0 auto; }
+.ai-drawer.ai-wide .ai-body-inner { max-width: 860px; margin: 0 auto; }
 
 /* welcome */
 .ai-welcome-head { display: flex; align-items: center; gap: 1.4rem; margin-bottom: 1.2rem; }
@@ -198,7 +198,7 @@
 
 /* ---------- composer ---------- */
 .ai-compose { padding: .65rem .95rem .75rem; background: var(--surface); border-top: 1px solid var(--line); }
-.ai-compose-wide > *, .ai-drawer.ai-wide .ai-compose > * { max-width: 860px; margin-left: auto; margin-right: auto; }
+.ai-drawer.ai-wide .ai-compose > * { max-width: 860px; margin-left: auto; margin-right: auto; }
 .ai-modes { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .6rem; margin-bottom: .5rem; }
 .ai-modes button {
   min-height: 28px; padding: 0 .8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--muted);
@@ -242,44 +242,12 @@
 .ai-slash li.on { background: var(--blue-50); color: var(--blue-700); }
 .ai-slash-mod { font: 600 .76rem var(--mono); min-width: 5.5rem; }
 
-/* ---------- full page ---------- */
-.ai-page {
-  position: relative; display: grid; grid-template-columns: 240px minmax(0, 1fr) 300px; gap: 0;
-  height: calc(100dvh - var(--topbar-h) - 4.6rem); min-height: 520px; background: var(--surface);
-  border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden;
-}
-.ai-threads, .ai-evidence { background: var(--surface-2); display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
-.ai-threads { border-right: 1px solid var(--line); padding: .85rem .7rem; }
-.ai-evidence { border-left: 1px solid var(--line); }
-.ai-new {
-  display: flex; align-items: center; justify-content: center; gap: .4rem; width: 100%; min-height: 38px; border: 0; border-radius: 10px;
-  background: var(--navy); color: #fff; font: inherit; font-weight: 600; font-size: .88rem; cursor: pointer; transition: background .15s ease;
-}
-.ai-new svg { width: 16px; height: 16px; }
-.ai-new:hover:not(:disabled) { background: var(--navy-700); }
-.ai-new:disabled { opacity: .6; cursor: not-allowed; }
-.ai-threads h3, .ai-evidence h3, .ai-evidence h4 { font: 600 .72rem/1 var(--ai-title); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 1.1rem .2rem .5rem; }
-.ai-threads ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.ai-threads li { display: flex; align-items: center; border-radius: 9px; }
-.ai-threads li:hover, .ai-threads li.on { background: var(--surface); box-shadow: var(--shadow); }
-.ai-threads li.on { box-shadow: inset 3px 0 0 var(--gold), var(--shadow); }
-.ai-thread { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: .5rem .55rem; cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: .1rem; }
-.ai-thread-title { font-size: .84rem; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ai-thread-meta { font-size: .7rem; color: var(--muted); }
-.ai-thread-del { border: 0; background: transparent; color: var(--muted); width: 28px; height: 28px; border-radius: 6px; cursor: pointer; display: grid; place-items: center; opacity: 0; }
-.ai-thread-del svg { width: 14px; height: 14px; }
-.ai-threads li:hover .ai-thread-del, .ai-thread-del:focus-visible { opacity: 1; }
-.ai-thread-del:hover { color: var(--fail-fg); background: var(--fail-bg); }
-.ai-threads-foot { margin-top: auto; padding: .8rem .2rem 0; display: flex; gap: .4rem; align-items: center; font-size: .72rem; color: var(--muted); }
-
-.ai-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
-.ai-main-head { display: flex; align-items: center; gap: .7rem; padding: .7rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--surface); }
-.ai-main-head h1 { margin: 0; font: 600 1.15rem/1 var(--ai-title); letter-spacing: .05em; color: var(--navy); }
-.ai-main-head .ai-head-sub { color: var(--muted); flex: 1; }
-.ai-only-narrow { display: none; }
-
+/* ---------- wide drawer: evidence beside the chat ---------- */
+.ai-drawer-main { flex: 1; min-height: 0; display: flex; }
+.ai-drawer-main > .ai-panel { flex: 1; min-width: 0; }
+.ai-evidence { width: 300px; flex: none; background: var(--surface-2); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow-y: auto; animation: ai-fade .25s ease; }
+.ai-evidence h3, .ai-evidence h4 { font: 600 .72rem/1 var(--ai-title); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 1.1rem 0 .5rem; }
 .ai-evidence > header { display: flex; align-items: baseline; justify-content: space-between; padding: .2rem .9rem 0; }
-.ai-evidence > header h3 { margin-left: 0; }
 .ai-evidence-body { padding: .3rem .9rem 1rem; display: flex; flex-direction: column; gap: .6rem; }
 .ai-evidence-body .ai-steps { background: var(--surface); }
 .ai-evidence-body h4 { margin: .6rem 0 .4rem; }
@@ -299,26 +267,8 @@
 .ai-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .ai-sources ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; }
 .ai-sources li { font-size: .78rem; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 6px; padding: .35rem .55rem; }
+@media (max-width: 900px) { .ai-evidence { display: none; } }
 
-.ai-off { text-align: center; padding: 3rem 1rem; display: flex; flex-direction: column; align-items: center; gap: .4rem; }
-.ai-off h1 { font: 600 1.4rem var(--ai-title, var(--font)); margin: .6rem 0 0; color: var(--navy); }
-.ai-off p { color: var(--muted); margin: 0; }
-.ai-page-scrim { display: none; }
-
-@media (max-width: 1180px) {
-  .ai-page { grid-template-columns: 220px minmax(0, 1fr); }
-  .ai-evidence { position: absolute; top: 0; right: 0; bottom: 0; width: min(320px, 88%); z-index: 4; transform: translateX(105%); transition: transform .25s ease; box-shadow: var(--shadow-lg); }
-  .ai-page.show-evidence .ai-evidence { transform: none; }
-  .ai-main-head .ai-only-narrow:last-child { display: grid; }
-  .ai-page.show-evidence .ai-page-scrim { display: block; position: absolute; inset: 0; z-index: 3; background: rgba(11, 20, 40, .2); }
-}
-@media (max-width: 860px) {
-  .ai-page { grid-template-columns: minmax(0, 1fr); height: calc(100dvh - var(--topbar-h) - 3rem); border-radius: 10px; }
-  .ai-threads { position: absolute; top: 0; left: 0; bottom: 0; width: min(280px, 88%); z-index: 4; transform: translateX(-105%); transition: transform .25s ease; box-shadow: var(--shadow-lg); }
-  .ai-page.show-threads .ai-threads { transform: none; }
-  .ai-page.show-threads .ai-page-scrim { display: block; position: absolute; inset: 0; z-index: 3; background: rgba(11, 20, 40, .2); }
-  .ai-only-narrow { display: grid; }
-}
 @media (max-width: 760px) {
   .ai-compose-foot span:first-child, .ai-hint { display: none; }
   .ai-msg-user { max-width: 90%; }
@@ -327,6 +277,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ai-drawer, .ai-scrim, .ai-slash { animation: none; transition: none; }
   .ai-typing span, .ai-step-running .ai-step-dot, .ai-spinner, .ai-dot.on, .ai-caret, .ai-orb-mark { animation: none; }
-  .ai-card, .ai-chip, .ai-send, .ai-ring-fill, .ai-threads, .ai-evidence { transition: none; }
+  .ai-card, .ai-chip, .ai-send, .ai-ring-fill { transition: none; }
+  .ai-evidence { animation: none; }
   .ai-card:hover, .ai-chip:hover { transform: none; }
 }
