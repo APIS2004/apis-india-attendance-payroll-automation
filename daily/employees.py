@@ -417,6 +417,9 @@ def _email_for_hod(session: Session, name: str) -> str | None:
     return mails[0] if mails else None
 
 
+hod_email_for = _email_for_hod
+
+
 def hod_directory(session: Session) -> dict[str, list[str]]:
     """HOD name -> email address(es), the most common value among their active employees."""
     seen: dict[str, Counter] = {}
