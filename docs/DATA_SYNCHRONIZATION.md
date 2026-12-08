@@ -44,6 +44,16 @@ Module 1 days are checked against the API (identity and punches, `daily/reconcil
 master (`sales/pocket_match.py`); local routing masters are compared with Pocket HRMS (`workforce.conflicts()`). All are
 listed in the data-quality report.
 
+## Head Office routing master from Pocket HRMS
+
+Employees come from Pocket HRMS and are mapped into the Head Office routing master (`workforce/ho_automap.py`), once HR
+switches it on in Routing master, Employees (**Employees from Pocket HRMS**: preview, then **Switch on and map now**).
+After every employee sync (scheduled or Sync now): people of the Module 1 categories (API mode's, else Head Office and
+Plant) are added; name, department, date of joining, HOD and reporting manager follow Pocket HRMS when it has a value
+(read-only in the editor); leavers are marked Left and returners restored. Pocket HRMS has no HOD email, Sub split ID or
+"Also send to", so those, and any field it leaves blank, stay HR's and are filled with **Edit**. The Excel import and
+"Add employee" are off while mapping is on. Changes are in each employee's history, by "Pocket HRMS".
+
 ## Measured cost (P7c)
 
 See `docs/quality/PERFORMANCE.md` for 2,500 employees × 31 days.

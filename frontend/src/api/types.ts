@@ -318,6 +318,8 @@ export interface Employee {
   updated_at: string | null;
   updated_by: string | null;
   routing_issue: string;
+  /** Fields Pocket HRMS fills while mapping from it is on (read-only; "status" = Left / active follows Pocket HRMS). */
+  from_api?: string[];
 }
 
 export interface EmployeeSummary {
@@ -334,6 +336,8 @@ export interface EmployeeSummary {
 export interface EmployeeList {
   employees: Employee[];
   summary: EmployeeSummary;
+  /** Employees come from Pocket HRMS (automatic mapping is on). */
+  from_pocket?: boolean;
 }
 
 export interface ImportResult {
