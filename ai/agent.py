@@ -66,6 +66,21 @@ class AgentLog:
             self.evidence.append(result)
 
 
+def provenance(result: str) -> dict:
+    """The "source" and "as_of" lines a module lookup ends with (ai/tools.py), for the answer's evidence panel."""
+    out = {}
+    for line in (result or "").splitlines()[-4:]:
+        key, _, value = line.partition("\t")
+        if key in ("source", "as_of") and value:
+            out[key] = value[:120]
+    return out
+
+
+def _rows(result: str) -> int | None:
+    m = re.match(r"(\d+) row", result or "")
+    return int(m.group(1)) if m else None
+
+
 def _label(path: str) -> str:
     p = path.strip().split("?")[0].removeprefix("/api/v1")
     return f"Read {p}"
@@ -206,7 +221,8 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                     try:
                         result = await asyncio.to_thread(query, sql)
                         log_.queries += 1
-                        yield "activity", {"id": cid, "kind": "query", "label": label, "status": "done"}
+                        yield "activity", {"id": cid, "kind": "query", "label": label, "status": "done",
+                                           "rows": _rows(result)}
                     except QueryError as exc:
                         log_.failed_queries += 1
                         result = f"ERROR: {exc}"
@@ -228,7 +244,8 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                     try:
                         result = await asyncio.to_thread(fixed, name, args)
                         log_.tools.append(name)
-                        yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "done"}
+                        yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "done",
+                                           "tool": name, **provenance(result)}
                     except Exception as exc:          # ToolError, or a database error: the model is told, not the user
                         log_.failed_tools += 1
                         result = f"ERROR: {exc}"

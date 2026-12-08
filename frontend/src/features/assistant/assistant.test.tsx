@@ -149,7 +149,7 @@ test("lookups show as steps, the figure check is shown, and an unexpected action
   expect(screen.getByRole("heading", { name: /Asha$/ })).toBeInTheDocument();
   expect(screen.getByText(/Connected to portal data/)).toBeInTheDocument();
   expect(screen.getByText(/never runs jobs, changes data or sends emails/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Latest Field Sales day" })).toBeInTheDocument();   // module suggestions
+  expect(screen.getByRole("region", { name: "Field Sales" })).toBeInTheDocument();        // a card per module
   await userEvent.type(screen.getByLabelText("Your question"), "How many were absent?{Enter}");
 
   expect(await screen.findByText("1 lookup")).toBeInTheDocument();
