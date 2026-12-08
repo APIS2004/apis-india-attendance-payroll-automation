@@ -1,12 +1,12 @@
-"""The assistant's access to the HR Command Centre: read anything the user can read, propose actions the user confirms.
+"""APISIQ's access to the HR Command Centre pages: read what the user can read. Nothing else: APISIQ never runs a job,
+changes data or sends an email (no action tool exists; read_portal issues GET requests only).
 
 READ  `read_portal(path, params)` calls the application's own GET endpoints in-process, AS THE SIGNED-IN USER (their
       session cookie is forwarded), so the assistant sees exactly what that user may see on screen - permissions are
       enforced by the same routes. Downloads (Excel, PDF, payslips, previews) and the auth / AI routes are refused.
       Answers are trimmed so a reply stays inside the provider's per-minute token limits.
-ACT   `propose_action(action, ...)` never runs anything. It returns a card the browser shows; only when the user clicks
-      Confirm does the browser call the normal endpoint with the user's own session (permission checks, job locks and
-      the audit log exactly as for the button on the Automation / Sync pages).
+ALLOW Only the paths of the catalogues below can be read (an allow-list, checked before the request is made); the
+      same routes still apply the user's own permissions. Downloads, the sign-in and AI routes are never in the list.
 """
 
 from __future__ import annotations
@@ -72,7 +72,6 @@ Payroll (Module 4; only for users allowed to see payroll)
 - /reports/expenses?from_date=&to_date= ; /reports/timesheets?from_date=&to_date= ; /reports/projects
 Administration (administrators only)
 - /admin/audit?action=&username= : audit log ; /admin/usage?days= : page use ; /users : users
-- /db/tables ; /db/tables/{name}?q=&limit= : read-only database viewer
 Dates are YYYY-MM-DD, months YYYY-MM, employee codes upper case (e.g. HO0034)."""
 
 
@@ -110,6 +109,8 @@ def clean_path(path: str, params: dict | None) -> str:
         raise ReadError(f"Fill in the placeholder in {path!r}")
     if _DENY.search(p):
         raise ReadError(f"{p} is a download or a protected route; it cannot be read here")
+    if not allowed(p):
+        raise ReadError(f"{p} is not in the page list; use a path from the catalogue (or query_data)")
     q = {k: v for k, v in (params or {}).items() if v not in (None, "") and k not in _DENY_PARAMS}
     return API_PREFIX + p + (("?" + urlencode({k: str(v) for k, v in q.items()})) if q else "")
 
@@ -136,74 +137,6 @@ class PortalReader:
         return r.status_code, compact(body)
 
 
-# --------------------------------------------------------------------------- actions (the user confirms each one)
-@dataclass(frozen=True)
-class ActionSpec:
-    label: str
-    method: str
-    path: str                     # may contain {month}
-    permission: str
-    effect: str                   # one sentence shown on the card
-
-
-ACTIONS: dict[str, ActionSpec] = {
-    "pocket_sync_all": ActionSpec("Sync Pocket HRMS now (employees and attendance)", "POST", "/staff/sync",
-                                  "MANAGE_EMPLOYEES", "Fetches the employee master and attendance from Pocket HRMS now."),
-    "pocket_sync_employees": ActionSpec("Sync the Pocket HRMS employee master", "POST", "/staff/sync/employees",
-                                        "MANAGE_EMPLOYEES", "Fetches the employee master from Pocket HRMS now."),
-    "pocket_sync_day_status": ActionSpec("Sync Pocket HRMS day status", "POST", "/staff/sync/day-status",
-                                         "MANAGE_EMPLOYEES", "Fetches day status, shifts and applications for the dates."),
-    "pocket_sync_holidays": ActionSpec("Sync Pocket HRMS holidays", "POST", "/staff/sync/holidays",
-                                       "MANAGE_EMPLOYEES", "Fetches the holiday calendar for the year."),
-    "ho_daily_job": ActionSpec("Run the Head Office daily job", "POST", "/jobs/daily", "UPLOAD_AND_SEND",
-                               "Processes the day from the inbox / Pocket HRMS and prepares the daily emails."),
-    "ho_month_end": ActionSpec("Prepare Head Office month-end reports", "POST", "/monthly", "UPLOAD_AND_SEND",
-                               "Builds the month-end summary and archive; the emails wait for approval."),
-    "sales_daily_job": ActionSpec("Run the Field Sales daily job", "POST", "/sales/jobs/daily", "UPLOAD_AND_SEND",
-                                  "Processes the Bizom files in the Field Sales inbox for the day."),
-    "sales_month_end": ActionSpec("Prepare Field Sales month-end reports", "POST", "/sales/monthly/generate",
-                                  "UPLOAD_AND_SEND", "Builds the Field Sales month-end reports; emails wait for approval."),
-}
-
-
-def action_card(action: str, args: dict, permissions: frozenset[str]) -> dict:
-    """The card for the browser. Emails are never sent without approval unless the user explicitly asked for it."""
-    spec = ACTIONS.get(action)
-    if spec is None:
-        raise ReadError(f"Unknown action {action!r}. Known: {', '.join(ACTIONS)}")
-    day, month = args.get("report_date") or args.get("day"), args.get("month")
-    body: dict = {}
-    details: list[str] = []
-    if action in ("pocket_sync_all", "pocket_sync_day_status"):
-        for k in ("from_date", "to_date"):
-            if args.get(k):
-                body[k] = args[k]
-        details.append(f"Dates: {body.get('from_date', 'default')} to {body.get('to_date', 'default')}")
-    elif action == "pocket_sync_holidays":
-        if args.get("year"):
-            body["year"] = int(args["year"])
-        details.append(f"Year: {body.get('year', 'this year')}")
-    elif action == "ho_daily_job":
-        body = {"report_date": day, "send_mode": "auto" if args.get("send_now") else "manual"}
-        details += [f"Day: {day or 'yesterday'}",
-                    "Emails: " + ("sent straight away" if args.get("send_now") else "wait on Approve emails")]
-    elif action == "sales_daily_job":
-        body = {"day": day, "send": bool(args.get("send_now"))}
-        details += [f"Day: {day or 'yesterday'}",
-                    "Emails: " + ("sent straight away" if args.get("send_now") else "wait on Approve emails")]
-    elif action == "ho_month_end":
-        if not month or not re.fullmatch(r"\d{4}-\d{2}", str(month)):
-            raise ReadError("ho_month_end needs month as YYYY-MM")
-        body = {"month": month, "send_mode": "manual"}
-        details.append(f"Month: {month}")
-    elif action == "sales_month_end":
-        body = {"month": month} if month else {}
-        details.append(f"Month: {month or 'previous month'}")
-    return {"action": action, "label": spec.label, "effect": spec.effect, "details": details,
-            "method": spec.method, "path": spec.path, "body": {k: v for k, v in body.items() if v is not None},
-            "allowed": spec.permission in permissions, "permission": spec.permission}
-
-
 TOOLS = [
     {"type": "function", "function": {
         "name": "read_portal",
@@ -213,19 +146,7 @@ TOOLS = [
             "path": {"type": "string", "description": "e.g. /days/2026-11-29 or /staff/dashboard"},
             "params": {"type": "object", "description": "query parameters, e.g. {\"q\": \"HO0034\"}",
                        "additionalProperties": {"type": "string"}}},
-            "required": ["path"]}}},
-    {"type": "function", "function": {
-        "name": "propose_action",
-        "description": "Propose an automation action. It does NOT run: the user sees a card and must click Confirm. "
-                       "Use only when the user asks to run, start, sync, prepare or schedule one of these.",
-        "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": list(ACTIONS)},
-            "report_date": {"type": "string", "description": "YYYY-MM-DD for a daily job (default yesterday)"},
-            "month": {"type": "string", "description": "YYYY-MM for month-end"},
-            "from_date": {"type": "string"}, "to_date": {"type": "string"},
-            "year": {"type": "integer"},
-            "send_now": {"type": "boolean", "description": "true only if the user explicitly asked to send emails now"}},
-            "required": ["action"]}}},
+            "required": ["path"]}}}
 ]
 
 
@@ -241,3 +162,23 @@ CATALOG_SHORT = """\
 - /reports/timesheets?from_date=&to_date= ; /reports/projects ; /reports/expenses?from_date=&to_date= (live Pocket HRMS)
 - /payroll/overview ; /payroll/check?month= ; /payroll/policy (payroll users only)
 - /settings ; /sales/settings : counting rules and email settings ; /holidays : HR's holiday list"""
+
+
+def _catalog_patterns(*catalogs: str) -> list[re.Pattern]:
+    """Every path named in the catalogues, as a pattern: {..} placeholders match one path segment."""
+    paths: set[str] = set()
+    for text in catalogs:
+        for m in re.finditer(r"(?<![\w}])(/[A-Za-z0-9_\-/{}:.]+)", text):
+            paths.add(m.group(1).rstrip(".:"))
+    out = []
+    for p in sorted(paths):
+        rx = re.sub(r"\\{[^/]*?\\}", r"[^/]+", re.escape(p))
+        out.append(re.compile(rf"^{rx}$"))
+    return out
+
+
+ALLOWED = _catalog_patterns(CATALOG, CATALOG_SHORT)
+
+
+def allowed(path: str) -> bool:
+    return any(rx.match(path) for rx in ALLOWED)

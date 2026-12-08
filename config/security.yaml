@@ -7,7 +7,7 @@ permissions:
   MANAGE_EMPLOYEES: Add, edit, mark Left / restore and import employees
   ADMIN_USERS: Manage users (sign-in mode only)
   VIEW_PAYROLL: See salary figures and expense claims from Pocket HRMS (Module 4)
-  USE_AI: Use the HR Assistant (Groq / Gemini drafting help; no portal data is sent)
+  USE_AI: Use APISIQ, the HR Assistant (read-only answers from the data the user may see, and drafting help)
   RUN_PAYROLL: Keep the salary master and prepare, calculate and submit monthly payroll (Module 4)
   APPROVE_PAYROLL: Approve and lock payroll, record APIS approval of the payroll policy, share payslips (Module 4)
 

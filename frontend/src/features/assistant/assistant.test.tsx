@@ -135,41 +135,34 @@ test("the top bar shows APISIQ only when it is switched on and the user may use 
   expect(spy.mock.calls.some(([u]) => String(u).includes("/ai/status"))).toBe(false);
 });
 
-test("portal reads show as steps; an action card runs only on Confirm, through the normal endpoint", async () => {
-  const body = sse("activity", { id: "c1", kind: "read", label: "Read /jobs", status: "running" })
-    + sse("activity", { id: "c1", kind: "read", label: "Read /jobs", status: "done" })
-    + sse("action", { id: "c2", action: "ho_daily_job", label: "Run the Head Office daily job", effect: "Processes the day.",
-      details: ["Day: 2026-11-29", "Emails: wait on Approve emails"], method: "POST", path: "/jobs/daily",
-      body: { report_date: "2026-11-29", send_mode: "manual" }, allowed: true, permission: "UPLOAD_AND_SEND" })
-    + sse("meta", { provider: "groq", label: "Quick Assist", model: "openai/gpt-oss-120b", fallback: null, auto: true, data: true, route: "quick" })
-    + sse("delta", { text: "The daily job for 29-Nov is ready. Click Confirm to run it." })
+test("lookups show as steps, the figure check is shown, and an unexpected action event runs nothing", async () => {
+  const body = sse("activity", { id: "c1", kind: "tool", label: "Read the Head Office day", status: "running" })
+    + sse("activity", { id: "c1", kind: "tool", label: "Read the Head Office day", status: "done" })
+    + sse("action", { id: "c2", action: "ho_daily_job", label: "Run the Head Office daily job", method: "POST",
+      path: "/jobs/daily", body: {}, allowed: true })                     // an old server: ignored, never shown
+    + sse("meta", { provider: "groq", label: "Quick Assist", model: "openai/gpt-oss-120b", fallback: null, auto: true,
+      data: true, route: "quick", grounding: { figures: 2, untraced: 0, examples: [] } })
+    + sse("delta", { text: "27 of 312 were absent on 01-Dec-2026.\n\nSource: HO day, as of 2026-12-01" })
     + sse("done", { provider: "groq", usage: {} });
-  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(((u: RequestInfo | URL) =>
-    Promise.resolve(String(u).includes("/ai/chat") ? streamed([body])
-      : new Response(JSON.stringify({ status: "SUCCESS", note: "Day 29-Nov processed; 31 emails wait for approval." }),
-        { status: 200, headers: { "Content-Type": "application/json" } }))) as typeof fetch);
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation((() => Promise.resolve(streamed([body]))) as typeof fetch);
   render(<AssistantDrawer open onClose={() => {}} status={{ ...STATUS, data_access: true }} onAsked={() => {}} userName="Asha Rao" />);
   expect(screen.getByRole("heading", { name: /Asha$/ })).toBeInTheDocument();
   expect(screen.getByText(/Connected to portal data/)).toBeInTheDocument();
-  await userEvent.type(screen.getByLabelText("Your question"), "Run yesterday's daily job{Enter}");
+  expect(screen.getByText(/never runs jobs, changes data or sends emails/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Latest Field Sales day" })).toBeInTheDocument();   // module suggestions
+  await userEvent.type(screen.getByLabelText("Your question"), "How many were absent?{Enter}");
 
-  expect(await screen.findByText("Read 1 portal page")).toBeInTheDocument();
-  const card = screen.getByRole("group", { name: "Run the Head Office daily job" });
-  expect(within(card).getByText("Emails: wait on Approve emails")).toBeInTheDocument();
-  expect(spy.mock.calls.filter(([u]) => String(u).endsWith("/jobs/daily"))).toHaveLength(0);     // nothing ran yet
-  expect(screen.getByText(/Auto · Quick Assist · from portal data/)).toBeInTheDocument();
-
-  await userEvent.click(within(card).getByRole("button", { name: "Confirm and run" }));
-  expect(await within(card).findByText(/Done\. Day 29-Nov processed/)).toBeInTheDocument();
-  const run = spy.mock.calls.find(([u]) => String(u).endsWith("/api/v1/jobs/daily"))!;
-  expect(run[1]?.method).toBe("POST");
-  expect(JSON.parse(String(run[1]!.body))).toEqual({ report_date: "2026-11-29", send_mode: "manual" });
+  expect(await screen.findByText("1 lookup")).toBeInTheDocument();
+  expect(screen.getByText("All 2 figures traced to live data")).toBeInTheDocument();
+  expect(screen.getByText(/Auto · Quick Assist · from live portal data/)).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Run the Head Office daily job" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Confirm and run" })).not.toBeInTheDocument();
+  expect(spy.mock.calls.filter(([u]) => !String(u).includes("/ai/chat"))).toHaveLength(0);   // nothing else was called
 });
 
-test("Not now leaves the action unrun; answers built from portal data are marked when sent back", async () => {
-  const first = sse("action", { id: "c9", action: "pocket_sync_all", label: "Sync Pocket HRMS now", effect: "Fetches data.", details: [],
-    method: "POST", path: "/staff/sync", body: {}, allowed: true, permission: "MANAGE_EMPLOYEES" })
-    + sse("meta", { provider: "groq", label: "Quick Assist", model: "m", fallback: null, data: true })
+test("untraced figures are flagged; answers built from portal data are marked when sent back", async () => {
+  const first = sse("meta", { provider: "groq", label: "Quick Assist", model: "m", fallback: null, data: true,
+      grounding: { figures: 3, untraced: 1, examples: ["300"] } })
     + sse("delta", { text: "Absent: Ravi Kumar." }) + sse("done", { provider: "groq", usage: {} });
   const second = sse("meta", { provider: "gemini", label: "Deep Analyst", model: "g", fallback: null })
     + sse("delta", { text: "Dear team" }) + sse("done", { provider: "gemini", usage: {} });
@@ -177,12 +170,9 @@ test("Not now leaves the action unrun; answers built from portal data are marked
   const spy = vi.spyOn(globalThis, "fetch").mockImplementation((() => Promise.resolve(streamed([replies.shift()!]))) as typeof fetch);
   render(<AssistantDrawer open onClose={() => {}} status={STATUS} onAsked={() => {}} />);
   await userEvent.type(screen.getByLabelText("Your question"), "Who was absent?{Enter}");
-  const card = await screen.findByRole("group", { name: "Sync Pocket HRMS now" });
-  await userEvent.click(within(card).getByRole("button", { name: "Not now" }));
-  expect(within(card).getByText("Not run.")).toBeInTheDocument();
+  expect(await screen.findByRole("note")).toHaveTextContent("1 of 3 figures could not be traced to a lookup (300)");
   await userEvent.type(screen.getByLabelText("Your question"), "Draft a circular{Enter}");
   await screen.findByText("Dear team");
   const sent = JSON.parse(String(spy.mock.calls[1]![1]!.body));
   expect(sent.messages[1]).toEqual({ role: "assistant", content: "Absent: Ravi Kumar.", data: true });
-  expect(spy.mock.calls.some(([u]) => String(u).endsWith("/staff/sync"))).toBe(false);
 });

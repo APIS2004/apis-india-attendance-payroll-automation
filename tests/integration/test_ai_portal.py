@@ -1,4 +1,4 @@
-"""HR Assistant with portal access: reads as the signed-in user, proposes actions the user confirms, Auto routing."""
+"""APISIQ with portal access: reads as the signed-in user, never acts (no action tool), Auto routing."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def test_reads_the_portal_as_the_user_and_answers_from_it(settings, engine, tmp_
     assert "HO0034" in first["messages"][-1]["content"]                          # codes are not masked on this route
     assert "Database schema for query_data" in first["messages"][0]["content"]  # exact lookups: the schema is given
     from ai import tools as fixed_tools
-    assert [t["function"]["name"] for t in first["tools"]] ==         [t["function"]["name"] for t in fixed_tools.TOOL_SPECS] + ["read_portal", "propose_action", "query_data"]
+    assert [t["function"]["name"] for t in first["tools"]] ==         [t["function"]["name"] for t in fixed_tools.TOOL_SPECS] + ["describe_tables", "read_portal", "query_data"]
     tool_msg = second["messages"][-1]
     assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "c1" and "Ravi Kumar" in tool_msg["content"]
     assert second["messages"][-2]["tool_calls"][0]["id"] == "c1"                 # the assistant turn is echoed back
@@ -87,20 +87,24 @@ def test_the_users_own_permissions_apply_and_downloads_are_refused(settings, eng
     assert "HTTP 403" in tool_results[0] and "download or a protected route" in tool_results[1]
 
 
-def test_actions_are_only_proposed_for_the_user_to_confirm(settings, engine, tmp_path, make_user):
+def test_apisiq_cannot_act_even_when_the_model_tries(settings, engine, tmp_path, make_user):
+    """No action tool is offered; a made-up one is refused and nothing runs (APISIQ is read-only)."""
     make_user("hr.one", ["HR"])
     net = FakeNet()
-    net.groq += [tool_call("propose_action", {"action": "ho_daily_job", "report_date": "2026-11-29"}),
-                 final("I have prepared the daily job for 29-Nov. Click Confirm to run it.")]
+    net.groq += [tool_call("propose_action", {"action": "ho_daily_job", "send_now": True}),
+                 final("I can only read the portal; run the daily job from Automation.")]
     with client_for(settings, engine, tmp_path, net) as c:
         login(c, "hr.one")
-        _, events = chat(c, "Run the daily job for 29 Nov")
+        _, events = chat(c, "Run the daily job for 29 Nov and send the emails now")
         jobs = c.get("/api/v1/jobs").json()
-    card = dict(events)["action"]
-    assert (card["action"], card["method"], card["path"], card["allowed"]) == ("ho_daily_job", "POST", "/jobs/daily", True)
-    assert card["body"] == {"report_date": "2026-11-29", "send_mode": "manual"}            # emails wait for approval
-    assert "Emails: wait on Approve emails" in card["details"]
-    assert not jobs.get("runs") and not jobs.get("history")                                 # nothing ran
+    assert "action" not in [e for e, _ in events]                                   # no confirm card is ever sent
+    offered = [t["function"]["name"] for t in json.loads(net.requests[0].content)["tools"]]
+    assert "propose_action" not in offered
+    tool_result = json.loads(net.requests[1].content)["messages"][-1]["content"]
+    assert tool_result.startswith("ERROR: unknown tool propose_action") and "can only read" in tool_result
+    assert not jobs.get("runs") and not jobs.get("history")                         # nothing ran
+    system = json.loads(net.requests[0].content)["messages"][0]["content"]
+    assert "You only READ" in system and "propose_action" not in system
 
 
 def test_auto_sends_drafting_to_gemini_without_portal_data(settings, engine, tmp_path, make_user):
@@ -144,7 +148,8 @@ def test_portal_paths_and_trimming():
     assert portal.clean_path("/api/v1/days/2026-11-29", None) == "/api/v1/days/2026-11-29"
     assert portal.clean_path("/staff/dashboard", {"q": "Ravi K", "status_filter": ""}) == "/api/v1/staff/dashboard?q=Ravi+K"
     assert portal.clean_path("/payroll/employees/HO1", {"reveal": "bank"}) == "/api/v1/payroll/employees/HO1"
-    for bad in ("../etc", "/days/{date}", "/ai/chat", "/auth/me", "/payroll/runs/3/payslips/HO1.pdf", "days"):
+    for bad in ("../etc", "/days/{date}", "/ai/chat", "/auth/me", "/payroll/runs/3/payslips/HO1.pdf", "days",
+                "/staff/sync", "/db/tables/raw_record", "/jobs/daily", "/monthly/2026-11/send"):     # allow-list only
         try:
             portal.clean_path(bad, None)
             raise AssertionError(bad)
