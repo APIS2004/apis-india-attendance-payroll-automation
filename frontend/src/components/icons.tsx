@@ -46,11 +46,15 @@ const PATHS: Record<string, string> = {
   "payroll-check": "M9 11l3 3 8-8M20 12v7a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1h11",
   chevron: "M9 6l6 6-6 6",
   "panel-left": "M4 4h16v16H4zM9 4v16",
+  "panel-right": "M4 4h16v16H4zM15 4v16",
+  plus: "M12 5v14M5 12h14",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+  expand: "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7",
 };
 
 /** Menu icon of a page: Field Sales pages reuse the matching Module 1 icon. */
 export const PAGE_ICON: Record<string, string> = {
-  employees: "route", "sales-routing": "route", "sales-upload": "upload", "sales-mail": "mail", "sales-cases": "flag",
+  apisiq: "assistant", employees: "route", "sales-routing": "route", "sales-upload": "upload", "sales-mail": "mail", "sales-cases": "flag",
   "sales-calibration": "check", "sales-photos": "camera", "sales-map": "map", "sales-automation": "automation",
   "sales-report": "reports", "sales-employee": "employee-report", "sales-settings": "settings",
 };

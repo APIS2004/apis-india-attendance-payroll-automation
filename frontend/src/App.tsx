@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
 import { Layout, pagePath } from "./components/Layout";
@@ -26,9 +26,16 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { UploadPage } from "./pages/UploadPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 
+// APISIQ full page: loaded on first visit (Markdown, GSAP, Lenis and Three.js stay out of the main bundle)
+const ApisiqLazy = lazy(() => import("./features/assistant/ApisiqPage").then((m) => ({ default: m.ApisiqPage })));
+function ApisiqScreen() {
+  return <Suspense fallback={<Loading />}><ApisiqLazy /></Suspense>;
+}
+
 // Routes exist only for screens the API lists for this user; the API checks permissions on every call.
 const SCREENS: Record<string, ComponentType> = {
   "command-centre": CommandCentrePage,
+  apisiq: ApisiqScreen,
   upload: UploadPage,
   mail: MailPage,
   employees: HoRoutingMasterPage,

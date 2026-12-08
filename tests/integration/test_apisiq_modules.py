@@ -311,3 +311,14 @@ def test_postgres_grants_cover_the_catalogue():
     tables = catalog._tables()
     holders = {n for n in granted if any(c.name in m34.NEWLY_DENIED for c in tables[n].columns)}
     assert holders - set(m34.NEW_ANY_USER) - set(m34.NEW_ADMIN) <= set(m34.REGRANT)
+
+
+def test_lookup_steps_carry_their_source_date_and_row_count():
+    """The answer's evidence panel shows where each lookup came from (activity events, ai/agent.py)."""
+    from ai.agent import _rows, provenance
+
+    assert provenance("a\tb\nsource\tHead Office report\nas_of\t2026-12-01") == {
+        "source": "Head Office report", "as_of": "2026-12-01"}
+    assert provenance("no trailer here") == {}
+    assert provenance("") == {}
+    assert _rows("3 row(s)\nx\ty") == 3 and _rows("0 rows") == 0 and _rows("ERROR: no") is None
