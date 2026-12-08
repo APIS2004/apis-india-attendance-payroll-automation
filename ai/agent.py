@@ -1,8 +1,10 @@
 """Answer with the portal's data: a tool loop on Groq (OpenAI-compatible tool calling).
 
-Per step the model either calls a tool (read_portal / propose_action) or answers. Steps are non-streaming (the gpt-oss
-models on Groq make one tool call at a time); the final answer is then sent to the browser in pieces, so it reads the
-same as a streamed one. Tool calls are shown to the user as "activity" lines; proposed actions as confirm cards.
+Per step the model either calls a read-only tool (fixed lookups, describe_tables, query_data, read_portal) or answers.
+Steps are non-streaming (the gpt-oss models on Groq make one tool call at a time); the final answer is then sent to the
+browser in pieces, so it reads the same as a streamed one. Tool calls are shown to the user as "activity" lines.
+APISIQ has no tool that writes, runs a job or sends an email. Before the answer goes out its figures are checked
+against the tool results (ai/grounding.py) and the result travels in the "meta" event.
 
 Format (Groq docs, tool use): request `tools` + `tool_choice: "auto"`; the reply's `choices[0].message.tool_calls[]`
 has `id` and `function.name` / `function.arguments` (a JSON string); the result goes back as a message with
@@ -20,8 +22,10 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from ai import grounding
+from ai.catalog import DESCRIBE_TOOL
 from ai.dataquery import QUERY_TOOL, QueryError
-from ai.portal import TOOLS, PortalReader, ReadError, action_card
+from ai.portal import TOOLS, PortalReader, ReadError
 from ai.providers import Message, ProviderError, Usage, error_for_status
 from ai.providers.groq import URL, Groq
 
@@ -33,12 +37,14 @@ MAX_WAIT_S = 25                     # a rate limit asking to wait this long or l
 CONVO_BUDGET = 20_000               # characters; above it older tool results are shortened (Groq "request too large")
 
 
-_FIXED_NAMES = frozenset({"get_headcount", "get_attendance", "get_leave", "get_pay_summary", "get_sync_status",
-                          "get_data_issues", "calculate"})
-_FIXED_LABELS = {"get_headcount": "Count employees", "get_attendance": "Read the day's attendance",
+_FIXED_LABELS = {"get_headcount": "Count employees", "get_attendance": "Read the day's punches",
                  "get_leave": "Count leave and on-duty days", "get_pay_summary": "Read salary totals",
                  "get_sync_status": "Check data sources", "get_data_issues": "Check data issues",
-                 "calculate": "Calculate"}
+                 "calculate": "Calculate", "find_employee": "Find the person", "employee_profile": "Read the profile",
+                 "ho_day": "Read the Head Office day", "sales_day": "Read the Field Sales day",
+                 "mail_status": "Check the daily emails", "month_end": "Check month-end",
+                 "routing": "Read the routing master", "data_freshness": "Check how current the data is"}
+MAX_EVIDENCE = 60_000               # characters of tool results kept for the figure check (memory only, never stored)
 
 
 @dataclass
@@ -47,11 +53,17 @@ class AgentLog:
     failed_reads: int = 0
     queries: int = 0
     failed_queries: int = 0
-    actions: list[str] = field(default_factory=list)
     usage_in: int = 0
     usage_out: int = 0
     tools: list[str] = field(default_factory=list)          # fixed tools called (names only)
     failed_tools: int = 0
+    described: int = 0
+    evidence: list[str] = field(default_factory=list)       # tool results of this answer, for the figure check only
+    grounding: dict = field(default_factory=dict)
+
+    def keep(self, result: str) -> None:
+        if sum(len(e) for e in self.evidence) < MAX_EVIDENCE:
+            self.evidence.append(result)
 
 
 def _label(path: str) -> str:
@@ -107,14 +119,19 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
               permissions: frozenset[str], max_tokens: int, log_: AgentLog,
               transport: httpx.AsyncBaseTransport | None = None, timeout: float = 60,
               query: Callable[[str], str] | None = None,
-              fixed: Callable[[str, dict], str] | None = None) -> AsyncIterator[tuple[str, dict]]:
-    """Yields ("activity", {...}), ("action", {...}), ("meta", {...}), ("delta", {"text"}), ("usage", {...}).
-    `query` runs read-only SQL for the user (ai/dataquery.py); without it only read_portal and actions are offered."""
+              fixed: Callable[[str, dict], str] | None = None,
+              describe: Callable[[list], str] | None = None) -> AsyncIterator[tuple[str, dict]]:
+    """Yields ("activity", {...}), ("meta", {...}), ("delta", {"text"}), ("usage", {...}).
+    `query` runs read-only SQL for the user (ai/dataquery.py), `describe` lists a table's columns (ai/catalog.py);
+    without them only read_portal is offered. `permissions` is kept for callers; every tool checks its own."""
     convo: list[dict] = [{"role": "system", "content": system}] + [{"role": m.role, "content": m.content} for m in history]
-    tools = TOOLS + [QUERY_TOOL] if query else TOOLS
+    tools = list(TOOLS)
+    if query:
+        tools = ([DESCRIBE_TOOL] if describe else []) + tools + [QUERY_TOOL]
     if fixed is not None:                          # APISIQ fixed tools first: exact figures from tested queries
         from ai import tools as fixed_tools
         tools = fixed_tools.TOOL_SPECS + tools
+    fixed_names = {t["function"]["name"] for t in tools} - {"read_portal", "query_data", "describe_tables"}
     model_i, step, fallback, waited_step, shrunk_step = 0, 0, None, -1, -1
     async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
         while True:
@@ -152,9 +169,11 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
             if not calls or step >= MAX_STEPS:
                 text = (msg.get("content") or "").strip() or "I could not find an answer in the portal data."
                 m = models[model_i]
+                looked_up = bool(log_.reads or log_.queries or log_.tools)
+                log_.grounding = grounding.check(text, log_.evidence).as_dict() if looked_up else {}
                 yield "meta", {"provider": getattr(m, "name", "groq"), "label": m.label, "model": m.model, "fallback": fallback,
-                               "data": bool(log_.reads or log_.queries or log_.tools),
-                               "reads": len(log_.reads) + log_.queries + len(log_.tools)}
+                               "data": looked_up, "reads": len(log_.reads) + log_.queries + len(log_.tools),
+                               "grounding": log_.grounding}
                 for i in range(0, len(text), PIECE):
                     yield "delta", {"text": text[i:i + PIECE]}
                 yield "usage", {"input_tokens": log_.usage_in, "output_tokens": log_.usage_out}
@@ -192,7 +211,18 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                         log_.failed_queries += 1
                         result = f"ERROR: {exc}"
                         yield "activity", {"id": cid, "kind": "query", "label": label, "status": "failed"}
-                elif fixed is not None and name in _FIXED_NAMES:
+                elif name == "describe_tables" and describe is not None:
+                    names = args.get("tables") or args.get("table") or []
+                    label = "Look up columns"
+                    yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "running"}
+                    try:
+                        result = await asyncio.to_thread(describe, names if isinstance(names, list) else [names])
+                        log_.described += 1
+                        yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "done"}
+                    except Exception as exc:          # a database error: the model is told, not the user
+                        result = f"ERROR: {exc}"
+                        yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "failed"}
+                elif fixed is not None and name in fixed_names:
                     label = _FIXED_LABELS.get(name, name)
                     yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "running"}
                     try:
@@ -203,15 +233,8 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                         log_.failed_tools += 1
                         result = f"ERROR: {exc}"
                         yield "activity", {"id": cid, "kind": "tool", "label": label, "status": "failed"}
-                elif name == "propose_action":
-                    try:
-                        card = action_card(str(args.get("action") or ""), args, permissions)
-                        log_.actions.append(card["action"])
-                        yield "action", {"id": cid, **card}
-                        result = ("Proposed to the user as a card; it runs only if they click Confirm. "
-                                  f"Allowed for this user: {card['allowed']}. Do not say it has run.")
-                    except ReadError as exc:
-                        result = f"ERROR: {exc}"
                 else:
-                    result = f"ERROR: unknown tool {name}"
+                    result = f"ERROR: unknown tool {name}. APISIQ can only read; it cannot run jobs or send emails."
+                if name != "describe_tables" and not result.startswith("ERROR"):
+                    log_.keep(result)
                 convo.append({"role": "tool", "tool_call_id": cid, "name": name, "content": result})

@@ -263,7 +263,8 @@ def test_schema_text_speaks_each_database():
     pg = dq.schema_text("postgresql")
     assert pg.startswith(dq.POSTGRES_HEADER) and dq.SQLITE_HEADER not in pg
     assert "is_current = 1" not in pg[len(dq.POSTGRES_HEADER):]          # booleans are true / false on PostgreSQL
-    assert dq.schema_text("sqlite") == dq.SCHEMA and "use is_current = 1" in dq.SCHEMA
+    lite = dq.schema_text("sqlite")
+    assert lite.startswith(dq.SQLITE_HEADER) and "is_current = 1" in lite
 
 
 def test_denied_columns_are_found_in_a_postgresql_plan():

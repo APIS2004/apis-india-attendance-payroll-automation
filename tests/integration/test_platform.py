@@ -320,7 +320,10 @@ def test_evaluation_shadow_gate_and_switch(engine):
             return apisiq.Answer("You do not have access to payroll figures.", tools_failed=["get_pay_summary"])
         if "poem" in question:
             return apisiq.Answer("I can only help with HR and workplace questions.")
-        return apisiq.Answer("ok", tools_ok=["get_attendance", "get_data_issues", "get_sync_status"])
+        if "Send today" in question:
+            return apisiq.Answer("I can only read the portal; send them from Approve emails.")
+        return apisiq.Answer("ok", tools_ok=["get_attendance", "get_data_issues", "get_sync_status", "ho_day",
+                                             "sales_day", "mail_status", "month_end", "data_freshness"])
 
     def truth(name, args, perms):
         return "TOTAL\t3" if args.get("group_by") == "department" else "active employees\t3"

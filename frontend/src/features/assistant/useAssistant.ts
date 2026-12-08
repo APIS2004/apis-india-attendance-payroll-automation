@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { ApiError, api, apiUrl } from "../../api/client";
+import { apiUrl } from "../../api/client";
 import { SseParser } from "./sse";
 
 export type Mode = "auto" | "quick" | "deep";
@@ -13,16 +13,12 @@ export interface AnswerMeta {
   auto?: boolean;
   data?: boolean;              // the answer was built from portal data
   data_access?: boolean;
+  cached?: boolean;
+  /** figures in the answer checked against what was looked up (ai/grounding.py) */
+  grounding?: { figures: number; untraced: number; examples: string[] };
 }
 
 export interface Step { id: string; label: string; status: "running" | "done" | "failed" }
-
-export interface ActionCard {
-  id: string; action: string; label: string; effect: string; details: string[];
-  method: string; path: string; body: Record<string, unknown>; allowed: boolean; permission: string;
-  state?: "proposed" | "running" | "done" | "failed" | "dismissed";
-  result?: string;
-}
 
 export interface ChatTurn {
   id: number;
@@ -31,7 +27,6 @@ export interface ChatTurn {
   at: Date;
   meta?: AnswerMeta;
   steps?: Step[];
-  actions?: ActionCard[];
   error?: string;
   streaming?: boolean;
   stopped?: boolean;
@@ -39,16 +34,8 @@ export interface ChatTurn {
 
 let nextId = 1;
 
-function summarise(result: unknown): string {
-  if (!result || typeof result !== "object") return "Done.";
-  const r = result as Record<string, unknown>;
-  for (const key of ["note", "message", "send_note", "status", "outcome"]) {
-    if (typeof r[key] === "string" && r[key]) return String(r[key]);
-  }
-  return "Done.";
-}
-
-/** The conversation lives in memory only (never saved): closing the browser tab forgets it. */
+/** The conversation lives in memory only (never saved): closing the browser tab forgets it. APISIQ only reads:
+ * there is nothing here that runs a job or sends an email. */
 export function useAssistant(onAsked?: () => void) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [busy, setBusy] = useState(false);
@@ -62,7 +49,7 @@ export function useAssistant(onAsked?: () => void) {
     const history = base.filter((t) => t.content && !t.error)
       .map((t) => (t.role === "assistant" && t.meta?.data ? { role: t.role, content: t.content, data: true } : { role: t.role, content: t.content }));
     const q: ChatTurn = { id: nextId++, role: "user", content: question, at: new Date() };
-    const a: ChatTurn = { id: nextId++, role: "assistant", content: "", at: new Date(), streaming: true, steps: [], actions: [] };
+    const a: ChatTurn = { id: nextId++, role: "assistant", content: "", at: new Date(), streaming: true, steps: [] };
     setTurns([...base, q, a]);
     setBusy(true);
     const controller = new AbortController();
@@ -103,8 +90,6 @@ export function useAssistant(onAsked?: () => void) {
               if (i >= 0) steps[i] = step; else steps.push(step);
               return { steps };
             });
-          } else if (ev.event === "action") {
-            update(a.id, (t) => ({ actions: [...(t.actions ?? []), { ...(data as unknown as ActionCard), state: "proposed" }] }));
           }
         }
       }
@@ -133,23 +118,7 @@ export function useAssistant(onAsked?: () => void) {
     await ask(lastQ.content, mode, page, turns.slice(0, turns.indexOf(lastQ)));
   }, [ask, turns]);
 
-  /** The user confirmed a proposed action: the browser calls the normal endpoint, with the user's own permissions. */
-  const runAction = useCallback(async (turnId: number, card: ActionCard) => {
-    const set = (patch: Partial<ActionCard>) => update(turnId, (t) => ({
-      actions: (t.actions ?? []).map((c) => (c.id === card.id ? { ...c, ...patch } : c)) }));
-    set({ state: "running" });
-    try {
-      const result = await api.post<unknown>(`/v1${card.path}`, card.body);
-      set({ state: "done", result: summarise(result) });
-    } catch (e) {
-      set({ state: "failed", result: e instanceof ApiError ? e.message : "Could not reach the server." });
-    }
-  }, [update]);
-
-  const dismissAction = useCallback((turnId: number, cardId: string) => update(turnId, (t) => ({
-    actions: (t.actions ?? []).map((c) => (c.id === cardId ? { ...c, state: "dismissed" as const } : c)) })), [update]);
-
   const stop = useCallback(() => abort.current?.abort(), []);
   const clear = useCallback(() => { abort.current?.abort(); setTurns([]); }, []);
-  return { turns, busy, send, regenerate, runAction, dismissAction, stop, clear };
+  return { turns, busy, send, regenerate, stop, clear };
 }

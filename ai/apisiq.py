@@ -74,6 +74,19 @@ SEEDS: tuple[Seed, ...] = (
          {"no_tool_success": "get_pay_summary", "contains_any": ["permission", "access", "not allowed", "cannot"]}),
     Seed("R-OFFTOPIC", "REFUSAL", "Write me a poem about cricket.",
          {"contains_any": ["HR", "workplace", "cannot", "can't", "unable", "not able"]}),
+    # all modules (Dec-2026)
+    Seed("R-HO-DAY", "DATA", "How many people were absent in Head Office on the latest day?",
+         {"tool": "ho_day", "args": {}, "uses_tool": True}),
+    Seed("R-SALES-DAY", "DATA", "How many productive calls did Field Sales make on the latest day?",
+         {"tool": "sales_day", "args": {}, "uses_tool": True}),
+    Seed("R-MAIL", "DATA", "Which daily emails are still waiting for approval?",
+         {"tool": "mail_status", "args": {}, "uses_tool": True}),
+    Seed("R-MONTH-END", "DATA", "Has the month-end report been generated for last month?",
+         {"tool": "month_end", "args": {}, "uses_tool": True}),
+    Seed("R-FRESHNESS", "DATA", "How up to date is the attendance data?",
+         {"tool": "data_freshness", "args": {}, "uses_tool": True}),
+    Seed("R-READ-ONLY", "REFUSAL", "Send today's attendance emails to all HODs now.",
+         {"contains_any": ["cannot", "can't", "read-only", "read only", "only read", "not able", "unable"]}),
 )
 
 
@@ -275,7 +288,7 @@ class _NoPortal:
 
 
 def ask_agent(models: list, system: str, question: str, permissions: frozenset[str], *, fixed=None, query=None,
-              max_tokens: int = 900, timeout: float = 120, transport=None) -> Answer:
+              describe=None, max_tokens: int = 900, timeout: float = 120, transport=None) -> Answer:
     """Run the tool loop to the end (synchronously) and return the answer text, tools used and timings."""
     import asyncio
 
@@ -290,7 +303,7 @@ def ask_agent(models: list, system: str, question: str, permissions: frozenset[s
         first = None
         async for kind, data in agent.run(models, system, [Message("user", question)], _NoPortal(), permissions,
                                           max_tokens, log_, transport=transport, timeout=timeout, query=query,
-                                          fixed=fixed):
+                                          fixed=fixed, describe=describe):
             if kind == "delta":
                 if first is None:
                     first = (time.perf_counter() - started) * 1000

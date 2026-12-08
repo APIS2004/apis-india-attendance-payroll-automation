@@ -12,14 +12,14 @@ from __future__ import annotations
 
 import ast
 import operator
+import re
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, case, func, select, text
 from sqlalchemy.orm import Session
 
 from core.timeutils import today_ist
-from database.connection import session_scope
 from database.models.platform import DqIssue, DqRule, IngestBatch
 from database.models.staff import PocketAttendance, PocketDayStatus, PocketEmployee, PocketSalary
 
@@ -36,6 +36,8 @@ def _fn(name: str, description: str, properties: dict, required: tuple[str, ...]
 
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD (IST). Omit for today."}
+_LATEST = {"type": "string", "description": "YYYY-MM-DD; omit for the latest"}
+_MONTH = {"type": "string", "description": "YYYY-MM"}
 TOOL_SPECS: list[dict] = [
     _fn("get_headcount", "Active employees in the Pocket HRMS master, in total or grouped. Exact counts.",
         {"group_by": {"type": "string", "enum": ["none", "department", "location", "category", "state", "designation"]}}),
@@ -49,6 +51,22 @@ TOOL_SPECS: list[dict] = [
     _fn("get_sync_status", "When each data source last loaded, and whether it succeeded.", {}),
     _fn("get_data_issues", "Open data-quality issues counted by rule (duplicates, unknown codes, stale sources, ...).",
         {}),
+    _fn("find_employee", "Name or code -> people in Pocket HRMS, HO routing and Field Sales masters.",
+        {"query": {"type": "string"}}, ("query",)),
+    _fn("employee_profile", "One person: masters, manager, HOD routing, latest day, month's day counts.",
+        {"code": {"type": "string"}, "month": _MONTH}, ("code",)),
+    _fn("ho_day", "HO / Plant daily report for one day: totals, late, grouped; list_status lists people.",
+        {"date": _LATEST, "group_by": {"type": "string", "enum": ["status", "hod", "department", "category"]},
+         "list_status": {"type": "string", "description": "e.g. ABSENT, LATE"}}),
+    _fn("sales_day", "Field Sales day: people, calls, productive calls, orders, market time, km; grouped.",
+        {"date": _LATEST, "group_by": {"type": "string", "enum": ["status", "zone", "manager", "hod"]},
+         "list_status": {"type": "string"}}),
+    _fn("mail_status", "Daily emails of a day by status (PENDING = waiting for approval) and those not sent.",
+        {"date": _LATEST, "module": {"type": "string", "enum": ["both", "ho", "sales"]}}),
+    _fn("month_end", "Month-end summaries and month-end job runs, both modules.", {"month": _MONTH}),
+    _fn("routing", "Who gets a person's daily email, or the people under a HOD.",
+        {"code": {"type": "string"}, "hod": {"type": "string"}}),
+    _fn("data_freshness", "Latest processed day, last sync and last load per source ('as of').", {}),
     _fn("calculate", "Arithmetic on numbers you already have: + - * / ( ) and round(x, n). Use it instead of "
         "doing sums in your head.", {"expression": {"type": "string"}}, ("expression",)),
 ]
@@ -163,6 +181,311 @@ def data_issues(s: Session, perms: frozenset[str], args: dict) -> str:
     return _table(("rule", "title", "open"), rows) if rows else "no data-quality rules registered yet"
 
 
+# ----------------------------------------------------------------------------- all modules (Dec-2026)
+LIST_CAP = 40
+
+
+def _as_of(source: str, when) -> str:
+    """The footer every module tool ends with: where the figures come from and how current they are."""
+    if isinstance(when, datetime):
+        when = when.isoformat(timespec="minutes") + " UTC"
+    elif isinstance(when, date):
+        when = when.isoformat()
+    return f"\nsource\t{source}\nas_of\t{when or 'unknown'}"
+
+
+def _like(text: str) -> str:
+    return "%" + str(text).strip().upper().replace("%", "").replace("_", "") + "%"
+
+
+def _ho_day(s: Session, raw) -> tuple[date | None, int | None]:
+    from database.models.daily import DayUpload
+    q = select(DayUpload.report_date, DayUpload.upload_id).where(DayUpload.is_current.is_(True))
+    q = q.where(DayUpload.report_date == _day(raw)) if raw else q.order_by(DayUpload.report_date.desc())
+    r = s.execute(q.limit(1)).first()
+    return (r[0], r[1]) if r else (None, None)
+
+
+def _sales_day(s: Session, raw) -> tuple[date | None, int | None]:
+    from database.models.sales import SalesDayUpload
+    q = select(SalesDayUpload.report_date, SalesDayUpload.upload_id).where(SalesDayUpload.is_current.is_(True))
+    q = q.where(SalesDayUpload.report_date == _day(raw)) if raw else q.order_by(SalesDayUpload.report_date.desc())
+    r = s.execute(q.limit(1)).first()
+    return (r[0], r[1]) if r else (None, None)
+
+
+def find_employee(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.daily import Employee
+    from database.models.sales import SalesEmployee
+    needle = str(args.get("query") or "").strip()
+    if len(needle) < 2:
+        raise ToolError("give at least 2 characters of a name or code")
+    pat = _like(needle)
+    found: dict[str, list] = {}
+
+    def add(code, name, where, detail, status):
+        row = found.setdefault(code, [code, name, [], detail, status])
+        row[2].append(where)
+
+    for r in s.execute(select(PocketEmployee.code, PocketEmployee.name, PocketEmployee.category,
+                              PocketEmployee.department, PocketEmployee.designation, PocketEmployee.location,
+                              PocketEmployee.emp_status)
+                       .where((func.upper(PocketEmployee.name).like(pat)) | (func.upper(PocketEmployee.code).like(pat)))
+                       .order_by(PocketEmployee.name).limit(LIST_CAP)).all():
+        add(r[0], r[1], "Pocket HRMS", " / ".join(str(v) for v in r[2:6] if v), r[6])
+    for r in s.execute(select(Employee.code, Employee.name, Employee.department, Employee.hod_name, Employee.status)
+                       .where((func.upper(Employee.name).like(pat)) | (func.upper(Employee.code).like(pat)))
+                       .order_by(Employee.name).limit(LIST_CAP)).all():
+        add(r[0], r[1], "HO routing", f"{r[2] or ''} / HOD {r[3] or '-'}", r[4])
+    for r in s.execute(select(SalesEmployee.code, SalesEmployee.name, SalesEmployee.designation, SalesEmployee.zone,
+                              SalesEmployee.status)
+                       .where((func.upper(SalesEmployee.name).like(pat)) | (func.upper(SalesEmployee.code).like(pat)))
+                       .order_by(SalesEmployee.name).limit(LIST_CAP)).all():
+        add(r[0], r[1], "Field Sales", f"{r[2] or ''} / zone {r[3] or '-'}", r[4])
+    if not found:
+        return f"nobody matches {needle!r} in Pocket HRMS, the HO routing master or the Field Sales master"
+    rows = [(c, n, "+".join(w), d, st) for c, n, w, d, st in sorted(found.values(), key=lambda v: (v[1], v[0]))]
+    return f"{len(rows)} match(es)\n" + _table(("code", "name", "found_in", "details", "status"), rows)
+
+
+def employee_profile(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.daily import DayUpload, Employee, EmployeeDay
+    from database.models.sales import SalesDayUpload, SalesEmployee, SalesEmployeeDay
+    from database.models.staff import PocketReportingLine
+    code = str(args.get("code") or "").strip().upper()
+    if not code:
+        raise ToolError("give an employee code (use find_employee for a name)")
+    month = str(args.get("month") or today_ist().strftime("%Y-%m"))
+    try:
+        first = date.fromisoformat(month + "-01")
+    except ValueError:
+        raise ToolError("month must be YYYY-MM") from None
+    last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    out: list[str] = [f"code\t{code}"]
+    p = s.execute(select(PocketEmployee).where(PocketEmployee.code == code)).scalar_one_or_none()
+    if p is not None:
+        out.append("Pocket HRMS: " + "; ".join(f"{k} {v}" for k, v in (
+            ("name", p.name), ("category", p.category), ("department", p.department), ("designation", p.designation),
+            ("grade", p.grade), ("location", p.location), ("HOD", p.hod_name), ("status", p.emp_status),
+            ("joined", p.date_of_joining), ("resigned", p.resignation_date), ("last day", p.last_working_date))
+            if v not in (None, "")))
+        mgr = s.execute(select(PocketReportingLine.manager_code, PocketReportingLine.manager_name)
+                        .where(PocketReportingLine.employee_code == code)).first()
+        if mgr:
+            out.append(f"reporting manager: {mgr[1] or ''} ({mgr[0] or '-'})")
+    e = s.execute(select(Employee).where(Employee.code == code)).scalar_one_or_none()
+    if e is not None:
+        out.append(f"HO routing: HOD {e.hod_name or '-'} <{e.hod_email or '-'}>; team lead {e.team_lead_email or '-'}; "
+                   f"also to {e.also_to or '-'}; status {e.status}" + (f"; issue {e.routing_issue}" if e.routing_issue else ""))
+    se = s.execute(select(SalesEmployee).where(SalesEmployee.code == code)).scalar_one_or_none()
+    if se is not None:
+        out.append(f"Field Sales: {se.designation or ''}; zone {se.zone or '-'}; HQ {se.hq or '-'}; manager "
+                   f"{se.manager_name or '-'}; ASM {se.asm_name or '-'}; zonal {se.zonal_name or '-'}; status {se.status}")
+    if p is None and e is None and se is None:
+        return f"{code}: not found in any master (try find_employee)"
+    ho = s.execute(select(DayUpload.report_date, EmployeeDay.status, EmployeeDay.in_time, EmployeeDay.out_time,
+                          EmployeeDay.late_minutes, EmployeeDay.flags)
+                   .join(DayUpload, DayUpload.upload_id == EmployeeDay.upload_id)
+                   .where(DayUpload.is_current.is_(True), EmployeeDay.employee_code == code)
+                   .order_by(DayUpload.report_date.desc()).limit(1)).first()
+    if ho:
+        out.append(f"latest HO day {ho[0]}: {ho[1]}, in {ho[2] or '-'}, out {ho[3] or '-'}, late {ho[4] or 0} min"
+                   + (f", flags {ho[5]}" if ho[5] else ""))
+    tally = s.execute(select(EmployeeDay.status, func.count()).join(DayUpload, DayUpload.upload_id == EmployeeDay.upload_id)
+                      .where(DayUpload.is_current.is_(True), EmployeeDay.employee_code == code,
+                             DayUpload.report_date.between(first, last))
+                      .group_by(EmployeeDay.status).order_by(EmployeeDay.status)).all()
+    if tally:
+        out.append(f"HO days in {month}: " + ", ".join(f"{st} {n}" for st, n in tally))
+    sd = s.execute(select(SalesDayUpload.report_date, SalesEmployeeDay.status, SalesEmployeeDay.attendance_time,
+                          SalesEmployeeDay.market_minutes, SalesEmployeeDay.calls, SalesEmployeeDay.productive_calls)
+                   .join(SalesDayUpload, SalesDayUpload.upload_id == SalesEmployeeDay.upload_id)
+                   .where(SalesDayUpload.is_current.is_(True), SalesEmployeeDay.code == code)
+                   .order_by(SalesDayUpload.report_date.desc()).limit(1)).first()
+    if sd:
+        out.append(f"latest Field Sales day {sd[0]}: {sd[1]}, attendance {sd[2] or '-'}, market {sd[3] or 0} min, "
+                   f"calls {sd[4] or 0} ({sd[5] or 0} productive)")
+    stally = s.execute(select(SalesEmployeeDay.status, func.count())
+                       .join(SalesDayUpload, SalesDayUpload.upload_id == SalesEmployeeDay.upload_id)
+                       .where(SalesDayUpload.is_current.is_(True), SalesEmployeeDay.code == code,
+                              SalesDayUpload.report_date.between(first, last))
+                       .group_by(SalesEmployeeDay.status).order_by(SalesEmployeeDay.status)).all()
+    if stally:
+        out.append(f"Field Sales days in {month}: " + ", ".join(f"{st} {n}" for st, n in stally))
+    return "\n".join(out) + _as_of("masters, HO daily report, Field Sales daily report",
+                                    max([d for d in (ho and ho[0], sd and sd[0]) if d], default=None))
+
+
+_STATUS_RE = re.compile(r"^[A-Z_]{2,20}$")
+
+
+def ho_day(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.daily import EmployeeDay as D
+    day, upload = _ho_day(s, args.get("date"))
+    if upload is None:
+        return f"no processed Head Office day {'for ' + str(args.get('date')) if args.get('date') else 'yet'}"
+    group = str(args.get("group_by") or "status")
+    col = {"status": D.status, "hod": D.hod_name, "department": D.department, "category": D.category}.get(group)
+    if col is None:
+        raise ToolError("group_by must be status, hod, department or category")
+    present = func.sum(case((D.status.in_(("PRESENT", "ON_DUTY", "WFH", "HALF_DAY", "MISSING_PUNCH")), 1), else_=0))
+    late = func.sum(case((D.flags.like("%LATE%"), 1), else_=0))
+    early = func.sum(case((D.flags.like("%LEFT_EARLY%"), 1), else_=0))
+    absent = func.sum(case((D.status == "ABSENT", 1), else_=0))
+    if group == "status":
+        rows = s.execute(select(D.status, func.count()).where(D.upload_id == upload).group_by(D.status)
+                         .order_by(func.count().desc(), D.status)).all()
+        body = _table(("status", "people"), rows)
+    else:
+        rows = s.execute(select(col, func.count(), present, absent, late, early).where(D.upload_id == upload)
+                         .group_by(col).order_by(func.count().desc(), col)).all()
+        body = _table((group, "people", "at_work", "absent", "late", "left_early"),
+                      [(v or "(blank)", *(int(x or 0) for x in rest)) for v, *rest in rows])
+    tot = s.execute(select(func.count(), present, absent, late, early).where(D.upload_id == upload)).one()
+    out = (f"date\t{day}\npeople\t{tot[0]}\nat_work\t{int(tot[1] or 0)}\nabsent\t{int(tot[2] or 0)}\n"
+           f"late\t{int(tot[3] or 0)}\nleft_early\t{int(tot[4] or 0)}\n(at_work = PRESENT, ON_DUTY, WFH, HALF_DAY, "
+           f"MISSING_PUNCH)\n\n" + body)
+    want = str(args.get("list_status") or "").strip().upper()
+    if want:
+        if not _STATUS_RE.match(want):
+            raise ToolError("list_status must be a status such as ABSENT or LATE")
+        cond = D.flags.like(f"%{want}%") if want in ("LATE", "LEFT_EARLY") else D.status == want
+        people = s.execute(select(D.employee_code, D.employee_name, D.department, D.hod_name, D.in_time, D.out_time)
+                           .where(D.upload_id == upload, cond).order_by(D.employee_name)).all()
+        out += f"\n\n{want}: {len(people)} people\n" + _table(("code", "name", "department", "hod", "in", "out"), people)
+    return out + _as_of("Head Office daily report (processed day)", day)
+
+
+def sales_day(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.sales import SalesEmployeeDay as D
+    day, upload = _sales_day(s, args.get("date"))
+    if upload is None:
+        return f"no processed Field Sales day {'for ' + str(args.get('date')) if args.get('date') else 'yet'}"
+    group = str(args.get("group_by") or "status")
+    col = {"status": D.status, "zone": D.zone, "manager": D.manager_name, "hod": D.hod_name}.get(group)
+    if col is None:
+        raise ToolError("group_by must be status, zone, manager or hod")
+    measures = (func.count(), func.coalesce(func.sum(D.calls), 0), func.coalesce(func.sum(D.productive_calls), 0),
+                func.coalesce(func.sum(D.order_value), 0), func.avg(D.market_minutes), func.avg(D.km))
+    # averages are rounded here, not in SQL: PostgreSQL has no round(double precision, int)
+    rows = s.execute(select(col, *measures).where(D.upload_id == upload).group_by(col)
+                     .order_by(func.count().desc(), col)).all()
+    head = (group, "people", "calls", "productive_calls", "order_value", "avg_market_min", "avg_km")
+    fmt = [(v or "(blank)", n, int(c), int(pc), round(float(ov), 2),
+            None if a is None else round(float(a)), None if k is None else round(float(k), 1))
+           for v, n, c, pc, ov, a, k in rows]
+    tot = s.execute(select(*measures).where(D.upload_id == upload)).one()
+    out = (f"date\t{day}\npeople\t{tot[0]}\ncalls\t{int(tot[1])}\nproductive_calls\t{int(tot[2])}\n"
+           f"order_value\t{round(float(tot[3]), 2)}\n\n" + _table(head, fmt))
+    want = str(args.get("list_status") or "").strip().upper()
+    if want:
+        if not _STATUS_RE.match(want):
+            raise ToolError("list_status must be a status such as ABSENT or LATE")
+        people = s.execute(select(D.code, D.name, D.zone, D.manager_name, D.attendance_time, D.calls)
+                           .where(D.upload_id == upload, D.status == want).order_by(D.name)).all()
+        out += f"\n\n{want}: {len(people)} people\n" + _table(("code", "name", "zone", "manager", "attendance", "calls"),
+                                                               people)
+    return out + _as_of("Field Sales daily report (Bizom, processed day)", day)
+
+
+def mail_status(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.daily import MailItem
+    from database.models.sales import SalesMailItem
+    module = str(args.get("module") or "both")
+    if module not in ("both", "ho", "sales"):
+        raise ToolError("module must be both, ho or sales")
+    parts = []
+    for name, M in (("Head Office", MailItem), ("Field Sales", SalesMailItem)):
+        if (module == "ho" and M is SalesMailItem) or (module == "sales" and M is MailItem):
+            continue
+        day = _day(args.get("date")) if args.get("date") else s.scalar(select(func.max(M.report_date)))
+        if day is None:
+            parts.append(f"{name}: no daily emails yet")
+            continue
+        live = M.status != "SUPERSEDED"
+        rows = s.execute(select(M.status, func.count()).where(M.report_date == day, live).group_by(M.status)
+                         .order_by(M.status)).all()
+        if not rows:
+            parts.append(f"{name} {day}: no daily emails for this day")
+            continue
+        pending = s.execute(select(M.recipient_name, M.role, M.status, M.note).where(
+            M.report_date == day, live, M.status.not_in(("SENT", "SAVED", "DUPLICATE")))
+            .order_by(M.status, M.recipient_name)).all()
+        parts.append(f"{name} {day}\n" + _table(("status", "emails"), rows)
+                     + (f"\nnot sent ({len(pending)}):\n" + _table(("recipient", "role", "status", "note"), pending)
+                        if pending else "\nall sent"))
+    return "\n\n".join(parts) + _as_of("daily email plan (PENDING = waiting for approval)", today_ist())
+
+
+def month_end(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.daily import JobRun, MonthlySummary
+    from database.models.sales import SalesJobRun
+    month = str(args.get("month") or "")
+    q = select(MonthlySummary.month, MonthlySummary.days, MonthlySummary.employees, MonthlySummary.attendance_pct,
+               MonthlySummary.status, MonthlySummary.generated_at).order_by(MonthlySummary.month.desc())
+    if month:
+        q = q.where(MonthlySummary.month == month)
+    rows = [(m, d, e, p, st, g.isoformat(timespec="minutes") if g else None) for m, d, e, p, st, g in
+            s.execute(q.limit(12)).all()]
+    out = "Head Office month-end\n" + (_table(("month", "days", "employees", "attendance_pct", "status",
+                                                "generated_utc"), rows) if rows else "none generated" +
+                                        (f" for {month}" if month else ""))
+    for name, J in (("Head Office", JobRun), ("Field Sales", SalesJobRun)):
+        q = select(J.target, J.status, J.trigger, J.started_at, J.error).where(J.job == "MONTHLY")
+        if month:
+            q = q.where(J.target == month)
+        jobs = [(t, st, tr, a.isoformat(timespec="minutes") if a else None, (err or "")[:120]) for t, st, tr, a, err in
+                s.execute(q.order_by(J.started_at.desc()).limit(6)).all()]
+        out += f"\n\n{name} month-end job runs\n" + (_table(("month", "status", "trigger", "started_utc", "error"), jobs)
+                                                      if jobs else "none")
+    return out + _as_of("month-end reports and job history", today_ist())
+
+
+def routing(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.daily import Employee
+    code = str(args.get("code") or "").strip().upper()
+    hod = str(args.get("hod") or "").strip()
+    if code:
+        e = s.execute(select(Employee).where(Employee.code == code)).scalar_one_or_none()
+        if e is None:
+            return f"{code} is not in the HO routing master (only Head Office / Plant staff get daily emails)"
+        return _table(("code", "name", "department", "hod", "hod_email", "team_lead_email", "also_to", "status",
+                       "routing_issue"),
+                      [(e.code, e.name, e.department, e.hod_name, e.hod_email, e.team_lead_email, e.also_to,
+                        e.status, e.routing_issue)]) + _as_of("HO routing master", e.updated_at)
+    if len(hod) < 2:
+        raise ToolError("give a code or part of a HOD's name")
+    rows = s.execute(select(Employee.hod_name, Employee.hod_email, func.count())
+                     .where(func.upper(Employee.hod_name).like(_like(hod)), Employee.status == "ACTIVE")
+                     .group_by(Employee.hod_name, Employee.hod_email).order_by(Employee.hod_name)).all()
+    if not rows:
+        return f"no active HO employee has a HOD matching {hod!r}"
+    people = s.execute(select(Employee.code, Employee.name, Employee.department, Employee.team_lead_email)
+                       .where(func.upper(Employee.hod_name).like(_like(hod)), Employee.status == "ACTIVE")
+                       .order_by(Employee.name)).all()
+    return (_table(("hod", "hod_email", "active_people"), rows) + "\n\n"
+            + _table(("code", "name", "department", "team_lead_email"), people) + _as_of("HO routing master", today_ist()))
+
+
+def freshness(s: Session, perms: frozenset[str], args: dict) -> str:
+    from database.models.staff import PocketSyncRun
+    ho, _ = _ho_day(s, None)
+    sd, _ = _sales_day(s, None)
+    rows = [("Head Office daily report", "latest processed day", ho), ("Field Sales daily report",
+                                                                        "latest processed day", sd)]
+    for t, at in s.execute(select(PocketSyncRun.sync_type, func.max(PocketSyncRun.finished_at))
+                           .where(PocketSyncRun.status == "SUCCESS").group_by(PocketSyncRun.sync_type)
+                           .order_by(PocketSyncRun.sync_type)).all():
+        rows.append((f"Pocket HRMS {t}", "last successful sync (UTC)", at.isoformat(timespec="minutes") if at else None))
+    latest = s.scalar(select(func.max(PocketAttendance.attendance_date)))
+    rows.append(("Pocket HRMS punches", "latest day with punches", latest))
+    last = select(func.max(IngestBatch.id)).group_by(IngestBatch.source)
+    for src_, st, at in s.execute(select(IngestBatch.source, IngestBatch.status, IngestBatch.finished_at)
+                                  .where(IngestBatch.id.in_(last)).order_by(IngestBatch.source)).all():
+        rows.append((f"load {src_}", f"last load ({st}, UTC)", at.isoformat(timespec="minutes") if at else None))
+    return _table(("source", "what", "as_of"), rows) + f"\nchecked_on\t{today_ist()}"
+
+
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
         ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Mod: operator.mod}
 
@@ -198,6 +521,8 @@ def calculate(s: Session | None, perms: frozenset[str], args: dict) -> str:
 TOOLS: dict[str, Callable[[Session, frozenset[str], dict], str]] = {
     "get_headcount": headcount, "get_attendance": attendance, "get_leave": leave, "get_pay_summary": pay_summary,
     "get_sync_status": sync_status, "get_data_issues": data_issues, "calculate": calculate,
+    "find_employee": find_employee, "employee_profile": employee_profile, "ho_day": ho_day, "sales_day": sales_day,
+    "mail_status": mail_status, "month_end": month_end, "routing": routing, "data_freshness": freshness,
 }
 
 
@@ -209,8 +534,14 @@ def call(session: Session, permissions: frozenset[str], name: str, args: dict) -
 
 
 def runner(engine: Engine, permissions: frozenset[str]) -> Callable[[str, dict], str]:
-    """call(name, args) in its own short read session (tools run in a worker thread)."""
+    """call(name, args) in its own short read-only session (tools run in a worker thread). The transaction is never
+    committed (rolled back at the end) and on PostgreSQL it is READ ONLY, so a tool cannot change data."""
     def run(name: str, args: dict) -> str:
-        with session_scope(engine) as s:
-            return call(s, permissions, name, args)
+        with Session(engine) as s:
+            try:
+                if engine.dialect.name == "postgresql":
+                    s.execute(text("SET TRANSACTION READ ONLY"))
+                return call(s, permissions, name, args)
+            finally:
+                s.rollback()
     return run

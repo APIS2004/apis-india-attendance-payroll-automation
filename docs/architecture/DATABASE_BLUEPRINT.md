@@ -316,7 +316,8 @@ local model's name in Ollama (`apisiq`, built from a Modelfile that fixes the sy
                                           |-- cache: exact answers for data questions, semantic only for policy
                                           |-- router: data question / policy question / drafting
                                           |-- tools: fixed data tools first (10.8), calculator, portal reader,
-                                          |          read-only SQL as a fallback (apis_readonly + RLS), action cards
+                                          |          read-only SQL as a fallback (apis_readonly + RLS); no action
+                                          |          tools (removed 2026-12-08: APISIQ only reads)
                                           |-- retrieval: pgvector hybrid search (ai.chunk, ai.qa_memory)
                                           '-- model: Ollama on the server (apisiq chat model + embedding model)
                                               [Groq / Gemini only until the switch-over gate in 10.6 is passed]

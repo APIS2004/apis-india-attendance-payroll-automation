@@ -1,37 +1,79 @@
-# APISIQ, the HR Assistant (Groq + Google Gemini; local model ready)
+# APISIQ, the HR Assistant (read-only over every module; Groq + Google Gemini; local model ready)
 
 A drafting and policy helper for the HR team, opened from **APISIQ** (the beehive, bottom-right). Administrators and HR
 Operators have it (permission `USE_AI`); Management / HOD users do not. It is **off** until switched on on the server.
 
-## Portal data and actions (since Dec-2026)
+## Live data from every module, read-only (since 08-Dec-2026)
 
-HR asked for the assistant to read the whole application, read-only, and to start syncs, daily jobs and month-end
-reports on command. How that works:
+APISIQ reads the whole database and the live pages of every module, as the signed-in user, and **only reads**. It has
+no tool that runs a job, starts a sync, changes a record, approves or sends an email; asked to, it says it can only read
+and names the page where the user does it. (The earlier "propose an action" cards were removed on 08-Dec-2026.)
 
-- **Reading.** In Quick Assist (and Auto, for data questions) the assistant calls the portal's own read endpoints
-  in-process **as the signed-in user** (`ai/portal.py`). It sees exactly what that user can see on screen; a page the user
-  cannot open returns "not authorised" to the assistant too. Downloads (Excel, PDF, payslips, previews) and the sign-in and
-  AI routes are refused. Each read is shown in the answer ("Read N portal pages") and audited (page paths only).
-- **Exact answers from the database (`query_data`, Dec-2026).** For counts, totals, lists and person lookups the assistant
-  writes one read-only SQL `SELECT` and the database computes the answer. The connection is opened read-only by SQLite;
-  an authorizer checks every table and column the query touches against the asking user's permissions (payroll tables
-  only with VIEW_PAYROLL, users / audit only for administrators) and never allows password hashes, bank account, PAN,
-  IFSC, UAN, PF / ESI numbers or email bodies. One statement, at most 200 rows and 4 seconds. Each query is shown in the
-  answer ("Query SELECT ...") and counted in the audit (never its text).
-- **Limits.** On Groq's free tier (8,000 tokens per minute) a data question costs about 2,500-5,000 tokens, so only one
-  or two can be answered per minute; a short "try again in N s" is waited out automatically. A paid Groq plan removes
-  this limit.
-- **Actions.** The assistant can only *propose* a Pocket HRMS sync, a Head Office or Field Sales daily job, or month-end
-  reports. The user sees a card and must click **Confirm and run**; the browser then calls the normal endpoint with the
-  user's own permissions (job locks, audit log exactly as for the buttons). Daily jobs keep emails waiting for approval
-  unless the user explicitly asked to send now. Changing the times of the Windows scheduled tasks stays with HR-IT.
-- **Auto mode** (default) sends questions about portal data or actions to Quick Assist (Groq, with the tools above) and
-  drafting / long analysis to Deep Analyst (Gemini). **Gemini never receives portal data**: earlier answers built from
-  portal data are withheld from it. Its tool format for this API could not be confirmed, and Gemini's paid tier is not
-  confirmed for this key.
-- **Switch:** `AI_DATA_ACCESS=false` in the server `.env` turns portal reading and actions off (the assistant then only
-  gives general HR help).
-- **Masking:** on the data route, employee codes and emails are kept (they are what the question is about); PAN, Aadhaar,
+### What APISIQ can answer
+
+| Area | Examples | How it looks it up |
+|---|---|---|
+| Head Office and Plant daily attendance | "How many were absent yesterday, by HOD?", "Who was late on 01-Dec?", "Attendance % by department" | `ho_day`; `query_data` on `employee_day` / `day_upload` |
+| Field Sales (Bizom) | "Productive calls and order value by zone on the latest day", "Who in North was absent?", "Open warning-sign cases" | `sales_day`; `query_data` on the `sales_*` tables |
+| Employees and routing | "Find a person by part of the name", "Everything about a code", "Who receives this person's daily email?", "People under a HOD" | `find_employee`, `employee_profile`, `routing` |
+| Pocket HRMS (synced) | "Headcount by location", "Punches for a code on a day", "Leave applied last month", "Holidays in Delhi" | `get_headcount`, `get_attendance`, `get_leave`; `query_data` on `pocket_*` |
+| Daily emails | "Which emails are waiting for approval?", "Were any held or failed?" | `mail_status` |
+| Month-end | "Was the November report generated?", "Did the month-end job fail?" | `month_end` |
+| Data health | "How current is the data?", "When did attendance last sync?", "Open data-quality issues" | `data_freshness`, `get_sync_status`, `get_data_issues` |
+| Settings | counting rules and email settings | `read_portal /settings`; `app_setting` for MANAGE_SETTINGS |
+| Payroll (VIEW_PAYROLL only) | "Total net pay for the latest month", "Payroll run status" | `get_pay_summary`; `payroll_*`, `pocket_salary` |
+| Administration (ADMIN_USERS only) | "Who signed in today?", "Page use by role" | `user_activity_log`, `page_view_daily`, users |
+| Anything else in those tables | any count, total, list or comparison | `describe_tables` then `query_data` |
+
+### How it reads
+
+- **Tested lookups first** (`ai/tools.py`): find_employee, employee_profile, ho_day, sales_day, mail_status,
+  month_end, routing, data_freshness, get_headcount, get_attendance, get_leave, get_pay_summary, get_sync_status,
+  get_data_issues, and `calculate` for arithmetic. Each module lookup ends with a `source` and `as_of` line. They run in
+  a session that is never committed (READ ONLY on PostgreSQL).
+- **Any other question: `describe_tables`, then one `query_data` SELECT.** The system instruction carries a one-line
+  index of every table the user may read, generated from the models (`ai/catalog.py`), so it never goes stale;
+  `describe_tables` gives a table's columns, links and the live values of its status-like columns. The query is
+  read-only (SQLite `mode=ro` + authorizer; PostgreSQL READ ONLY transaction, plan check, then the `apis_readonly`
+  role with column grants and row-level security, migrations 0033 and 0034), one statement, at most 200 rows and 4 s.
+- **`read_portal`** for computed or live pages (Command Centre, Sync Centre, a day's insights, live punch-in status):
+  an allow-list of the pages in `ai/portal.py`, called in-process with the user's own session, GET only.
+- **Never readable:** password hashes, bank account, PAN, IFSC, UAN, PF / ESI numbers, email bodies, server file paths,
+  file hashes and selfie links (any table), and the raw-payload, before / after change, outbox and APISIQ's own tables.
+
+### Permissions per role
+
+| Role | APISIQ | Data it can read |
+|---|---|---|
+| Administrator | yes | everything readable, including payroll, users and audit, settings |
+| HR Operator | yes | every module except payroll tables, users / audit and saved settings |
+| Payroll Officer, Management / HOD | no (`USE_AI` not granted) | - |
+
+A table is gated by permission in `ai/catalog.py` (payroll: VIEW_PAYROLL; users, audit, department access, API timings:
+ADMIN_USERS; saved settings: MANAGE_SETTINGS). A test fails when a new table is added without a decision there, and
+another when the catalogue and the PostgreSQL grants disagree.
+
+### How answers stay grounded
+
+- The instruction requires every figure to come from a lookup in the same answer, and a closing line
+  "Source: ..., as of ...".
+- After the answer is written, **every figure in it is checked** against the tool results of that answer
+  (`ai/grounding.py`; dates, times, codes, list numbers and 0-10 are not counted). The answer shows "All N figures
+  traced to live data" or "N of M figures could not be traced to a lookup (...). Check before you use them."
+- An answer with an untraced figure is never put in the answer cache; the audit counts figures and untraced figures
+  (never the values).
+- The evaluation set (`python main.py ai-eval`) has one case per module and one that asks APISIQ to send email.
+
+### Limits and switches
+
+- Each step of a data answer sends about 18,900 characters (instruction, table index, tool list; measured for an HR
+  user with 2,500 characters of policy passages), against about 14,400 before this change: roughly 4,700 tokens instead
+  of 3,600 (estimate, 4 characters per token). On Groq's free tier (8,000 tokens per minute) that means about one data
+  question per minute; a short "try again in N s" is waited out automatically. A paid Groq plan removes this limit.
+- **Auto mode** (default) sends data questions to Quick Assist (Groq, with the tools) and drafting / long analysis to
+  Deep Analyst (Gemini). **Gemini never receives portal data**: earlier answers built from portal data are withheld.
+- **Switch:** `AI_DATA_ACCESS=false` in the server `.env` turns data access off (general HR help only).
+- **Masking:** on the data route employee codes and emails are kept (they are what the question is about); PAN, Aadhaar,
   phone, account numbers and IFSC are still masked.
 
 ## What it can and cannot see (general HR help, Deep Analyst)
@@ -93,16 +135,10 @@ Unchanged files are skipped on the next `ai-index`; a removed file stops being u
 Search: PostgreSQL full text (SQLite: keyword ranking in Python). With an embedding model on the local Ollama
 (`OLLAMA_URL`, `AI_OLLAMA_EMBED_MODEL`, then `python main.py ai-embed`) the keyword and meaning rankings are combined.
 
-## Exact figures (fixed tools)
-
-For the common questions the data route calls tested lookups instead of writing SQL: `get_headcount`,
-`get_attendance`, `get_leave`, `get_pay_summary` (needs `VIEW_PAYROLL`), `get_sync_status`, `get_data_issues`, and
-`calculate` for arithmetic. `query_data` stays for everything else.
-
 ## Answer cache
 
-The same single data question from a user with the same permissions, while the data has not changed, is answered
-from `ai.answer_cache` (default 15 minutes, `ai.answer_cache_minutes`; 0 switches it off). Any change to the data
+The same single data question from a user with the same permissions, while the data has not changed, and whose
+figures were all traced, is answered from `ai.answer_cache` (default 15 minutes, `ai.answer_cache_minutes`; 0 switches it off). Any change to the data
 changes the key, so a cached answer is never out of date. The answer shows "cached" in its details.
 
 ## "Wrong answer"
