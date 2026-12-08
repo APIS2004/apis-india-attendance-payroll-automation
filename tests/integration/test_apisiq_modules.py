@@ -199,7 +199,12 @@ def test_lookups_cannot_change_data(engine, monkeypatch):
         return "ok"
 
     monkeypatch.setitem(fixed_tools.TOOLS, "find_employee", sneaky)
-    assert call("find_employee", {}) == "ok"
+    if engine.dialect.name == "postgresql":                 # READ ONLY transaction: the write is refused outright
+        from sqlalchemy.exc import DBAPIError
+        with pytest.raises(DBAPIError, match="read-only transaction"):
+            call("find_employee", {})
+    else:                                                    # SQLite: the write is rolled back afterwards
+        assert call("find_employee", {}) == "ok"
     with session_scope(engine) as s:
         assert s.scalar(select(func.count()).select_from(Company).where(Company.code == "ZZ")) == 0
 
