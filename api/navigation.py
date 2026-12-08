@@ -77,6 +77,7 @@ class PageSpec:
 
 PAGES: tuple[PageSpec, ...] = (
     PageSpec(OVERVIEW, "Command Centre", "command-centre", Perm.VIEW_INSIGHTS),
+    PageSpec(OVERVIEW, "APISIQ", "apisiq", Perm.USE_AI),          # the assistant as a full page (read-only)
     # Attendance Automation: Head Office / Plant (Pocket HRMS) and Field Sales (Bizom 20447 / 4218 / 6472) in one menu
     PageSpec(ATTENDANCE, "Upload", "upload", Perm.UPLOAD_AND_SEND, entry="att-upload", side=HO),
     PageSpec(ATTENDANCE, "Upload centre", "sales-upload", Perm.UPLOAD_AND_SEND, path="/sales/upload", entry="att-upload",

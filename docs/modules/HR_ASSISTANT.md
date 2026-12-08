@@ -76,6 +76,26 @@ another when the catalogue and the PostgreSQL grants disagree.
 - **Masking:** on the data route employee codes and emails are kept (they are what the question is about); PAN, Aadhaar,
   phone, account numbers and IFSC are still masked.
 
+## The APISIQ page and drawer (redesign, 08-Dec-2026)
+
+APISIQ has its own page, **Overview > APISIQ** (`/apisiq`), for Admin and HR (USE_AI). The drawer (the beehive,
+bottom-right) is still there on every other page and has an "Open full page" button; both share the same
+conversations, which live in the browser tab's memory only and are never saved.
+
+- **Conversations** (left): every chat in this tab, newest first; open one to continue it, or delete it.
+- **Chat** (middle): a card per module (Head Office and Plant, Field Sales, Employees, Routing, Daily emails,
+  Pocket HRMS, Month-end, Data health, Payroll for VIEW_PAYROLL, Drafting) with ready questions. Type `/` in the box
+  for the same questions by module (arrow keys, Enter, Escape). Each answer shows its lookups as a timeline with the
+  source and the date of the data, suggests follow-up questions based on those lookups, and any table whose column
+  is numeric can be switched to a bar chart.
+- **Evidence** (right): for the selected answer, the share of figures traced to a lookup (the figure check), the
+  sources and dates, each lookup (SQL lookups with their row count), the model, the time taken and what was masked.
+
+Motion uses GSAP (new messages, cards) and Lenis (smooth scrolling of the conversation); the hive on the welcome
+screen is Three.js. All three load only with APISIQ, and nothing moves for people who ask for reduced motion or where
+WebGL is not available (a flat hive is shown instead). The page and drawer still only read: there is no button that
+runs a job, changes data or sends an email.
+
 ## What it can and cannot see (general HR help, Deep Analyst)
 
 | Sent to the AI provider | Never sent |

@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Link, Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import type { AiStatus } from "../features/assistant/AssistantDrawer";
 import { AssistantLauncher } from "../features/assistant/AssistantLauncher";
+import { AssistantContext, AssistantStore } from "../features/assistant/store";
 import type { NavPage } from "../api/types";
 import { CommandPalette } from "./CommandPalette";
 import { EntryFrame, SIDE_LABEL, entryKey, pagePath, preferredSide, rememberSide, type Side } from "./EntryFrame";
@@ -38,6 +39,9 @@ export function currentPage(pages: NavPage[], pathname: string): NavPage | undef
 export function Layout() {
   const { me, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  // one APISIQ conversation store for the drawer and the full page (memory only)
+  const [aiStore] = useState(() => new AssistantStore());
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => setNavOpen(false), [location.pathname]); // close the phone menu after choosing a page
   useEffect(() => {                                       // Esc closes the phone menu
@@ -78,12 +82,14 @@ export function Layout() {
     if (currentSide) { rememberSide(currentSide); setSide(currentSide); }
   }, [currentSide]);
   if (!me) return null;
+  const onAiPage = location.pathname === "/apisiq";
   const signInMode = me.auth_mode === "local";
   const current = currentPage(me.navigation, location.pathname);
   const currentEntry = current && !current.hidden ? entryKey(current) : undefined;
   const roleText = (me.role_labels?.length ? me.role_labels : me.roles).join(" · ");
 
   return (
+    <AssistantContext.Provider value={aiStore}>
     <div className={`shell${inSales ? " sales-module" : ""}${navOpen ? " nav-open" : ""}${rail ? " shell-rail" : ""}`}>
       <a className="skip-link" href="#main-content">Skip to content</a>
       <Sidebar navigation={me.navigation} currentEntry={currentEntry} currentSection={current && !current.hidden ? current.section : undefined}
@@ -132,18 +138,20 @@ export function Layout() {
             <Outlet />
           </ErrorBoundary>
         </main>
-        {aiStatus.data?.enabled && (
+        {aiStatus.data?.enabled && !onAiPage && (
           <AssistantLauncher hidden={aiOpen} onOpen={() => { setAiUsed(true); setAiOpen(true); }} />
         )}
-        {aiStatus.data?.enabled && aiUsed && (
+        {aiStatus.data?.enabled && aiUsed && !onAiPage && (
           <Suspense fallback={null}>
             <AssistantDrawer open={aiOpen} onClose={() => setAiOpen(false)} status={aiStatus.data} onAsked={aiStatus.reload}
-              page={current?.slug} userName={me.display_name} />
+              page={current?.slug} userName={me.display_name} permissions={me.permissions}
+              onOpenPage={me.navigation.some((p) => p.slug === "apisiq") ? () => { setAiOpen(false); navigate("/apisiq"); } : undefined} />
           </Suspense>
         )}
         <CommandPalette pages={me.navigation} canSearchStaff={me.navigation.some((pg) => pg.slug === "employee-report")}
           open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       </div>
     </div>
+    </AssistantContext.Provider>
   );
 }
