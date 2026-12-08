@@ -686,6 +686,8 @@ def _month_already_done(module: str, month: str) -> bool:
 def cmd_monthly(args: argparse.Namespace) -> int:
     from daily import jobs, monthly
 
+    if not args.manual and not args.month and _api_mode_on():
+        return _month_end_api_mode(monthly.previous_month())
     if not args.manual and not args.month and _month_already_done("M1", monthly.previous_month()):
         print(f"Monthly {monthly.previous_month()}: already generated - skipped (use --manual or --month to run again)")
         return 0
@@ -699,6 +701,31 @@ def cmd_monthly(args: argparse.Namespace) -> int:
     print(f"Monthly {r['month']}: {r['status']} | days {r.get('days')} | employees {r.get('employees')} | "
           f"attendance {r.get('attendance_pct')}% | emails {r.get('emails')}" + (f" | {r['problem']}" if r.get("problem") else ""))
     return {"SUCCESS": 0, "PARTIAL": 1}.get(r["status"], 3)
+
+
+def _api_mode_on() -> bool:
+    from daily import apimode
+    from database.connection import session_scope
+
+    with session_scope(_engine()) as s:
+        return apimode.is_on(s)
+
+
+def _month_end_api_mode(month: str) -> int:
+    """API mode: the month-end waits for the month's Permission Report (uploaded on the 1st at about 1 PM), which starts
+    it straight away; this scheduled run only finishes it if that run did not. Exit 0 = done or waiting."""
+    from daily import jobs, month_end
+
+    try:
+        r = month_end.scheduled(get_settings(), _engine(), month, actor=f"cli:{getpass.getuser()}")
+    except jobs.JobLocked as exc:
+        print(exc)
+        return 4
+    except Exception as exc:
+        print(f"Month-end {month} failed: {type(exc).__name__}: {exc}")
+        return 3
+    print(f"Month-end {month}: {r['status']}" + (f" | {r['note']}" if r.get("note") else f" | {r.get('monthly')}"))
+    return {"WAITING": 0, "DONE": 0, "SUCCESS": 0, "PARTIAL": 1}.get(r["status"], 3)
 
 
 def cmd_payslips(args: argparse.Namespace) -> int:

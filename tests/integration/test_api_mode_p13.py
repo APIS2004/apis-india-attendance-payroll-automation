@@ -122,17 +122,19 @@ def test_permission_report_on_an_api_day_rebuilds_from_pocket_and_keeps_api_sour
         assert m1.recalculate(s, settings, DAY, "t").data_source == "API"
 
 
-def test_daily_job_in_api_mode_builds_without_an_inbox_file_and_never_sends(settings, engine, monkeypatch, tmp_path):
+def test_daily_job_in_api_mode_builds_without_an_inbox_file_and_sends_as_settings_say(settings, engine, monkeypatch, tmp_path):
     from daily import jobs
+    from daily.settings_store import get_email_settings, save_email_settings
 
     monkeypatch.setenv("POCKET_HRMS_AUTH_TOKEN", "unit-test-token")
     with session_scope(engine) as s:
         sync_employees(s, "t", client=_json(EMPLOYEES))
         sync_day_status(s, DAY, DAY, "t", client=_json(DAY_STATUS))
         apimode.save_config(s, {"mode": "on", **MAPPING}, "t")
+        save_email_settings(s, get_email_settings(s, settings).model_copy(update={"approval_required": True}), "t")
     inbox = tmp_path / "inbox"
     inbox.mkdir()
-    out = jobs.run_daily(settings, engine, day=DAY, inbox=inbox, mode="auto")
+    out = jobs.run_daily(settings, engine, day=DAY, inbox=inbox)              # approval on: prepared, never sent
     assert out["status"] in ("SUCCESS", "PARTIAL") and out["built_from_api"]["rows"] == len(CASES) - 1
     assert out["send_mode"] == "manual"
     with session_scope(engine) as s:

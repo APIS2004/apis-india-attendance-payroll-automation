@@ -76,7 +76,8 @@ def run_scheduled(settings: Settings, engine, *, now: datetime | None = None, fo
         if due:
             out["employees"] = _guarded(engine, lambda s: sync_employees(s, actor=actor).status, "employee master")
             out["reporting_lines"] = _guarded(engine, lambda s: sync_reporting_lines(s, actor).status, "reporting lines")
-            out["routing_master"] = _guarded(engine, _map_routing_master, "routing master mapping")                 if out["employees"] == "SUCCESS" else "skipped (employee sync failed)"
+            out["routing_master"] = _guarded(engine, _map_routing_master, "routing master mapping") \
+                if out["employees"] == "SUCCESS" else "skipped (employee sync failed)"
         else:
             out["employees"] = out["reporting_lines"] = out["routing_master"] = "skipped (synced recently)"
         if force_attendance or ATTENDANCE_HOURS_IST[0] <= local.hour < ATTENDANCE_HOURS_IST[1]:

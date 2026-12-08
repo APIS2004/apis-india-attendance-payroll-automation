@@ -7,6 +7,7 @@ import { Card, KpiCard, Notice, PageHeader } from "../components/ui";
 import { Icon } from "../components/icons";
 import { HighlightList } from "../components/HighlightList";
 import { formatDate } from "../format";
+import { MonthEndUpload } from "./MonthEndUpload";
 import { PermissionEntryCard } from "./PermissionEntryCard";
 
 type Slot = "master" | "hrms" | "permission" | "onduty";
@@ -52,10 +53,14 @@ function FileSlot({ slot, file, disabled, onPick, onClear }: {
 }
 
 export function UploadPage() {
-  const options = useApi<UploadOptions>("/v1/upload/options");
   const apiMode = useApi<{ mode: string }>("/v1/api-mode");
-  const [useFiles, setUseFiles] = useState(false);
-  const held = apiMode.data?.mode === "on" && !useFiles;        // P13: Summary and On Duty come from Pocket HRMS
+  // API mode: attendance, on duty and employees come from Pocket HRMS; only the month's Permission Report is uploaded.
+  if (apiMode.data?.mode === "on") return <MonthEndUpload />;
+  return <DailyUpload apiModeLoading={apiMode.loading} />;
+}
+
+function DailyUpload({ apiModeLoading }: { apiModeLoading: boolean }) {
+  const options = useApi<UploadOptions>("/v1/upload/options");
   const [chosen, setChosen] = useState<Record<Slot, File | null>>(EMPTY);
   const [mode, setMode] = useState<Mode>("manual");
   const [busy, setBusy] = useState(false);
@@ -117,18 +122,10 @@ export function UploadPage() {
       {options.data?.test_recipient && (
         <Notice kind="fail"><strong>Testing:</strong> all emails go only to <strong>{options.data.test_recipient}</strong>{options.data.test_cc?.length ? ` (CC ${options.data.test_cc.join(", ")})` : ""} (Settings → Testing).</Notice>
       )}
-      {apiMode.data?.mode === "on" && (
-        <Notice kind="info">
-          <strong>API mode is on:</strong> the Attendance Summary and the On Duty Report come from Pocket HRMS
-          (<a href="/api-mode">API mode</a> › Build the day). Upload only the <strong>Permission Report</strong> here.{" "}
-          <label className="small"><input type="checkbox" checked={useFiles} onChange={(e) => setUseFiles(e.target.checked)} />{" "}
-            Use files for this day instead (fallback)</label>
-        </Notice>
-      )}
       <div className="upload-grid">
-        {SLOTS.filter((slot) => !held || (slot.key !== "hrms" && slot.key !== "onduty")).map((slot) => (
+        {SLOTS.map((slot) => (
           <FileSlot key={slot.key} slot={slot} file={chosen[slot.key]} onPick={(f) => set(slot.key, f)} onClear={() => set(slot.key, null)}
-            disabled={busy || (slot.key === "master" && options.data?.can_import_master === false)} />
+            disabled={busy || apiModeLoading || (slot.key === "master" && options.data?.can_import_master === false)} />
         ))}
       </div>
 

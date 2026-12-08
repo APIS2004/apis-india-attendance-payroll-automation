@@ -181,6 +181,24 @@ def run_daily(settings: Settings, engine, day: date | None = None, inbox: Path |
     return {"run_id": run_id, "status": status, **summary}
 
 
+def _refetch_day(s: Session, settings: Settings, day: date, actor: str) -> str:
+    """Re-fetch the day from Pocket HRMS (punches, day status, approvals) before it is built. BUSY (the 10-minute sync
+    is running) is retried; any other outcome is reported and the day is built from what is stored."""
+    from integrations.pockethrms.refetch import refetch
+
+    status = "BUSY"
+    for _ in range(REFETCH_TRIES):
+        status = refetch(s, settings, day, day, actor)["status"]
+        if status != "BUSY":
+            break
+        SLEEP(REFETCH_WAIT_S)
+    return status
+
+
+REFETCH_TRIES, REFETCH_WAIT_S = 6, 20
+SLEEP = time.sleep                 # patched in tests
+
+
 def _daily(s: Session, settings: Settings, day: date, inbox: Path, mode: str | None, actor: str, summary: dict) -> tuple[str, dict]:
     files, rejected = scan_inbox(settings, inbox)
     if rejected:
@@ -197,18 +215,20 @@ def _daily(s: Session, settings: Settings, day: date, inbox: Path, mode: str | N
     if od and (existing is None or existing.onduty_sha256 != od[-1].sha):
         new.append(od[-1])
     from daily import apimode
-    if apimode.is_on(s) and not att and (existing is None or existing.data_source == apimode.API):
+    api_day = apimode.is_on(s) and not att and (existing is None or existing.data_source == apimode.API)
+    if api_day:
         # P13 API mode: no Attendance Summary in the inbox - build (or rebuild, to pick up late approvals) the day from
-        # Pocket HRMS, unless its emails already went out. A dropped Permission Report is applied below as usual (the
-        # day is rebuilt from the API with it). Emails always wait for HR's approval.
+        # Pocket HRMS, unless its emails already went out. The day is re-fetched first so it is final. A dropped
+        # Permission Report is applied below as usual. Emails are sent as Settings say (approval first unless HR
+        # switched approval off); permissions come with the month-end (daily.month_end), so the job never waits for one.
         if existing is None or not any(i.status == mail.SENT for i in mail.items_for(s, day)):
+            summary["refetch"] = _refetch_day(s, settings, day, actor)
             try:
                 existing, built = apimode.build_day(s, settings, day, actor, plan_emails=False)
             except apimode.NotReady as exc:
                 summary["problem"] = f"API mode: {exc}"
                 return FAILED, summary
             summary["built_from_api"] = {k: v for k, v in built.items() if k != "pending_applications"}
-        mode = service.MANUAL
     if existing is None and not att:
         summary["problem"] = f"No Pocket HRMS Attendance Summary for {day:%d-%b-%Y} in {inbox}."
         return FAILED, summary
@@ -223,7 +243,7 @@ def _daily(s: Session, settings: Settings, day: date, inbox: Path, mode: str | N
     summary["permission_report"] = bool(up.permission_path)
     summary["onduty_report"] = bool(up.onduty_path)
     cfg = get_email_settings(s, settings)
-    if not up.permission_path and (settings.jobs.permission_required or cfg.wait_for_permission):
+    if not up.permission_path and not api_day and (settings.jobs.permission_required or cfg.wait_for_permission):
         why = "jobs.permission_required" if settings.jobs.permission_required else "Settings: wait for the Permission Report"
         summary["problem"] = (f"The Permission Report for {day:%d-%b-%Y} is not in {inbox}; emails not prepared ({why}). "
                               f"Drop it in the inbox and run the daily job again.")
