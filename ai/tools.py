@@ -31,8 +31,12 @@ class ToolError(Exception):
 
 
 def _fn(name: str, description: str, properties: dict, required: tuple[str, ...] = ()) -> dict:
+    """An optional choice also accepts "": models often send every parameter, the unused ones empty, and Groq refuses
+    the whole call (HTTP 400, tool_use_failed) when "" is not one of the choices. The tools read "" as the default."""
+    props = {k: ({**v, "enum": [*v["enum"], ""]} if "enum" in v and k not in required else v)
+             for k, v in properties.items()}
     return {"type": "function", "function": {"name": name, "description": description, "parameters": {
-        "type": "object", "properties": properties, "required": list(required)}}}
+        "type": "object", "properties": props, "required": list(required)}}}
 
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD (IST). Omit for today."}

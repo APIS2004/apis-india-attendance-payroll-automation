@@ -44,3 +44,32 @@ def test_the_accuracy_run_scores_answers_by_their_figures(settings, engine, tmp_
     assert answers[0]["tools"] and answers[0]["first_ms"] is not None and answers[2]["missing"] == ["9421.2"]
     text = e2e.report([], answers, "test")
     assert "Accuracy: 2 of 3 answers correct" in text and "| CALC-WRONG | NO |" in text
+
+
+def test_an_empty_optional_choice_is_allowed_and_means_the_default(engine):
+    """Found by the end-to-end run (09-Dec-2026): the model sent group_by "" and Groq refused the whole call."""
+    from ai import tools as fixed
+
+    for spec in fixed.TOOL_SPECS:
+        params = spec["function"]["parameters"]
+        for name, prop in params["properties"].items():
+            if "enum" in prop and name not in params["required"]:
+                assert "" in prop["enum"], (spec["function"]["name"], name)
+    run = fixed.runner(engine, frozenset({"USE_AI", "VIEW_INSIGHTS"}))
+    for name in ("get_headcount", "ho_day", "sales_day", "mail_status"):
+        empty = {k: "" for k in next(t for t in fixed.TOOL_SPECS
+                                     if t["function"]["name"] == name)["function"]["parameters"]["properties"]}
+        run(name, empty)                                  # no ToolError: "" is read as the default
+
+
+def test_a_malformed_tool_call_is_asked_again_once(settings, engine, tmp_path, make_user):
+    import httpx
+
+    make_user("hr.one", ["HR"])
+    net = FakeNet()
+    refused = httpx.Response(400, json={"error": {"code": "tool_use_failed", "message": "Tool call validation failed"}})
+    net.groq += [refused, final("There were **12** productive calls.")]
+    with make_client(settings, engine, tmp_path, net, data_access=True) as c:
+        login(c, "hr.one")
+        answers = e2e.ask_all(c, [{"code": "S", "q": "Productive calls on the latest day?", "want": ["12"]}], pause=0)
+    assert answers[0]["ok"] and len(net.requests) == 2
