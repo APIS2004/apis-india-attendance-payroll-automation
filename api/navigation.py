@@ -21,11 +21,12 @@ ATTENDANCE = "Attendance Automation"      # Module 1 (Head Office) + Module 2 (F
 M1 = M2 = ATTENDANCE                       # old names, kept for imports
 M3 = ATTENDANCE                            # Staff directory now sits in Attendance Automation
 M4 = "Payroll Management"
+WF360 = "Workforce360"
 SYNC = "Data Synchronization"
 REPORTS = "Reports"
 SETTINGS = "Settings"
 ADMIN = "Administration"
-SECTIONS = (OVERVIEW, ATTENDANCE, M4, REPORTS, SETTINGS)
+SECTIONS = (OVERVIEW, ATTENDANCE, M4, WF360, REPORTS, SETTINGS)
 
 HO, FS = "HO", "FS"
 
@@ -107,6 +108,12 @@ PAGES: tuple[PageSpec, ...] = (
     PageSpec(M4, "Payroll policy", "payroll-policy", Perm.VIEW_PAYROLL, path="/payroll/policy"),
     PageSpec(M4, "Latest salary (Pocket HRMS)", "payroll-salary", Perm.VIEW_PAYROLL, path="/payroll/salary"),
     PageSpec(M4, "Payroll check", "payroll-check", Perm.VIEW_PAYROLL, path="/payroll/check"),
+    # Workforce360: the plant's daily working-hours sheet, the workforce master and its data checks
+    PageSpec(WF360, "Workforce overview", "workforce360", Perm.VIEW_INSIGHTS),
+    PageSpec(WF360, "Hours register", "workforce360-register", Perm.VIEW_INSIGHTS, path="/workforce360/register"),
+    PageSpec(WF360, "Workforce master", "workforce360-workers", Perm.VIEW_INSIGHTS, path="/workforce360/workers"),
+    PageSpec(WF360, "Data checks", "workforce360-checks", Perm.VIEW_INSIGHTS, path="/workforce360/checks"),
+    PageSpec(WF360, "Sheet import", "workforce360-import", Perm.VIEW_INSIGHTS, path="/workforce360/import"),
     PageSpec(REPORTS, "Analytics & forecast", "analytics", Perm.VIEW_INSIGHTS),
     PageSpec(REPORTS, "Attendance report", "reports", Perm.VIEW_INSIGHTS, entry="rep-attendance", side=HO),
     PageSpec(REPORTS, "Sales attendance report", "sales-report", Perm.VIEW_INSIGHTS, path="/sales/report",
