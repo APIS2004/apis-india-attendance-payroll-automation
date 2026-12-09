@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-import pytest
-
 import json
+import re
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from ai import portal, route
+from api.main import create_app
 from database.connection import session_scope
 from database.models.audit import UserActivityLog
 from database.models.staff import PocketEmployee
-from tests.integration.test_ai_assistant import FakeNet, H, gemini_ok, login, make_client, parse
+from tests.integration.test_ai_assistant import (
+    FakeNet,
+    H,
+    gemini_ok,
+    login,
+    make_client,
+    parse,
+)
 
 
 def tool_call(name: str, args: dict, cid: str = "c1") -> httpx.Response:
@@ -149,7 +157,7 @@ def test_portal_paths_and_trimming():
     assert portal.clean_path("/staff/dashboard", {"q": "Ravi K", "status_filter": ""}) == "/api/v1/staff/dashboard?q=Ravi+K"
     assert portal.clean_path("/payroll/employees/HO1", {"reveal": "bank"}) == "/api/v1/payroll/employees/HO1"
     for bad in ("../etc", "/days/{date}", "/ai/chat", "/auth/me", "/payroll/runs/3/payslips/HO1.pdf", "days",
-                "/staff/sync", "/db/tables/raw_record", "/jobs/daily", "/monthly/2026-11/send"):     # allow-list only
+                "/staff/sync", "/jobs/daily", "/monthly/2026-11/send"):     # not GET pages of the app
         try:
             portal.clean_path(bad, None)
             raise AssertionError(bad)
@@ -158,6 +166,31 @@ def test_portal_paths_and_trimming():
     big = {"rows": [{"n": i, "note": "x" * 500} for i in range(100)]}
     text = portal.compact(big)
     assert len(text) <= portal.MAX_RESULT_CHARS + 40 and "more not shown" in text or "[cut" in text
+
+
+def test_every_get_page_of_the_app_is_readable_and_nothing_else(settings, engine, tmp_path):
+    """Complete application access (09-Dec-2026): any GET page under /api/v1, never a download, auth, AI or write."""
+    app = create_app(settings, engine, frontend_dist=tmp_path)
+    paths = app.openapi()["paths"]
+    gets = [p[len("/api/v1"):] for p, ops in paths.items() if "get" in ops and p.startswith("/api/v1/")]
+    readable = [p for p in gets if not portal._DENY.search(p)]
+    assert len(readable) >= 90
+    for p in readable:                                   # every one of them, placeholders filled in
+        filled = re.sub(r"\{[^}]+\}", "X1", p)
+        assert portal.clean_path(filled, None, app).startswith("/api/v1/"), p
+    for p in ("/command-centre/live", "/command-centre/history", "/db/tables/raw_record", "/sales/geo/2026-12-01",
+              "/api-mode/compare", "/ops/latency", "/ingest/batches"):
+        portal.clean_path(p, None, app)
+    # a write-only path is refused unless it is also the shape of a GET page (e.g. /days/upload looks like
+    # /days/{date}); then it is still only ever read with GET, which the reader alone sends
+    for p in ["/jobs/daily", "/monthly/2026-11/send", "/staff/sync", "/ai/chat", "/ai/status", "/auth/me", "/days/2026-12-01/excel", "/employees/export",
+                       "/payroll/runs/3/payslips/HO1.pdf", "/mail/1/preview", "/db/tables/x/csv"]:
+        filled = re.sub(r"\{[^}]+\}", "X1", p)
+        try:
+            portal.clean_path(filled, None, app)
+            raise AssertionError(p)
+        except portal.ReadError:
+            pass
 
 
 # ------------------------------------------------------------------ exact answers from the database (query_data)

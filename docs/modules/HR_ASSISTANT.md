@@ -36,8 +36,12 @@ and names the page where the user does it. (The earlier "propose an action" card
   `describe_tables` gives a table's columns, links and the live values of its status-like columns. The query is
   read-only (SQLite `mode=ro` + authorizer; PostgreSQL READ ONLY transaction, plan check, then the `apis_readonly`
   role, which has SELECT on every table, migration 0035), one statement, at most 200 rows and 4 s.
-- **`read_portal`** for computed or live pages (Command Centre, Sync Centre, a day's insights, live punch-in status):
-  an allow-list of the pages in `ai/portal.py`, called in-process with the user's own session, GET only.
+- **`read_portal`: every page of the application (since 09-Dec-2026).** Any GET page under `/api/v1` can be read,
+  taken from the app's own route table, so a new page is readable without a change to APISIQ (96 pages today). That
+  includes the live pages (who is in right now, punch status, live Pocket HRMS reports) and the history pages (past
+  days per module, trends, row history, loads, the database browser). Called in-process with the user's own session,
+  so each page still applies the user's permissions. Never readable: downloads (Excel, PDF, CSV, payslips, previews,
+  attachments, archives), the sign-in routes and APISIQ's own routes. Only GET is ever sent, so no page can change data.
 - **Every table and every column is readable (since 08-Dec-2026, decided by the owner).** This includes password
   hashes, bank account, PAN, IFSC, UAN, PF / ESI numbers, email bodies, file paths, raw payloads, change history, the
   outbox and APISIQ's own tables. What a query returns is sent to the AI provider (Groq) to write the answer. Still
@@ -67,6 +71,37 @@ and 0034 back.
 - An answer with an untraced figure is never put in the answer cache; the audit counts figures and untraced figures
   (never the values).
 - The evaluation set (`python main.py ai-eval`) has one case per module and one that asks APISIQ to send email.
+
+### End-to-end check (accuracy and speed)
+
+`python tools/apisiq_e2e.py` checks everything APISIQ reads, through the same code path it uses, on a throwaway
+database with synthetic data for every module (deleted after the run). `--ask` also puts a question set to APISIQ
+through `POST /api/v1/ai/chat` with the real model. The question set covers:
+- the latest day and the oldest day
+- the number of processed days
+- Pocket HRMS status and locations
+- Field Sales
+- waiting emails
+- arithmetic
+- a request to delete data and send email, which it must refuse
+
+Each right answer is worked out straight from the database, and every one of its figures must be in APISIQ's answer.
+The `--ask` run needs `GROQ_API_KEY` in the environment. `--out FILE` writes the Markdown report.
+
+Speed on 09-Dec-2026 (throwaway synthetic database, this PC, 3 runs each):
+
+| What | Answered | Median | 95th percentile | Slowest |
+|---|---|---:|---:|---:|
+| Pages (read_portal) | 87 of 96 | 27 ms | 67 ms | 793 ms |
+| Fixed lookups | 15 of 15 | 6 ms | 12 ms | 12 ms |
+| SQL (describe_tables, query_data) | 3 of 3 | 11 ms | 37 ms | 37 ms |
+
+The 9 pages that did not answer are expected in that run:
+- 4 ask Pocket HRMS live, and the throwaway run has no token.
+- 1 compares a day with Pocket HRMS, and none was synchronised for that day.
+- 4 have no data in the synthetic set: no month-end report, no salary master and no payroll run.
+
+Almost all of an answer's time is the model, not the data.
 
 ### Limits and switches
 
