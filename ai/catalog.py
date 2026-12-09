@@ -30,6 +30,8 @@ ANY_USER = (
     "sales_photo_pair", "sales_location",
     # data platform: loads, data quality, freshness
     "ingest_source", "ingest_batch", "dq_rule", "dq_issue", "data_version", "company",
+    # Workforce360: plant daily working-hours sheet
+    "wf_hours_entry", "wf_worker", "wf_import_batch", "wf_label_map",
 )
 BY_PERMISSION: dict[str, tuple[str, ...]] = {
     "VIEW_PAYROLL": ("pocket_salary", "payroll_employee", "payroll_employee_change", "payroll_run", "payroll_line",
@@ -55,6 +57,7 @@ AREA = {
     "Field Sales (Bizom)": ("sales_employee", "sales_employee_day", "sales_day_upload", "sales_mail_item", "sales_case",
                             "sales_day_score", "sales_history_day", "sales_job_run", "sales_call", "sales_outlet",
                             "sales_device", "sales_photo", "sales_photo_pair", "sales_location"),
+    "Workforce360 (plant daily working hours)": ("wf_hours_entry", "wf_worker", "wf_import_batch", "wf_label_map"),
     "Data loads and quality": ("ingest_source", "ingest_batch", "dq_rule", "dq_issue", "data_version", "company"),
     "Payroll": BY_PERMISSION["VIEW_PAYROLL"],
     "Administration": BY_PERMISSION["ADMIN_USERS"],
@@ -103,6 +106,10 @@ PURPOSE = {
     "dq_issue": "data-quality issues (OPEN / RESOLVED)",
     "data_version": "version counter per data domain (changes when data changes)",
     "company": "companies",
+    "wf_hours_entry": "one row of the plant's daily working-hours sheet: person, date, shift, shift / extra / total hours",
+    "wf_worker": "Workforce360 master: one person per employee number (ON_ROLL if found in Pocket HRMS)",
+    "wf_import_batch": "each upload of the daily working-hours sheet",
+    "wf_label_map": "standard department / designation name for each spelling in the sheet",
     "pocket_salary": "processed salary per person per month from Pocket HRMS",
     "payroll_employee": "payroll salary master",
     "payroll_employee_change": "history of salary master changes",
@@ -148,6 +155,12 @@ NOTES = {
     ("pocket_salary", "fetch_month"): "YYYY-MM",
     ("monthly_summary", "month"): "YYYY-MM",
     ("payroll_run", "month"): "YYYY-MM",
+    ("wf_hours_entry", "is_current"): "keep is_current rows only (older uploads of the same dates are kept as history)",
+    ("wf_hours_entry", "flags"): "comma list: NO_ID DUPLICATE_DAY ID_MANY_NAMES NAME_MANY_IDS TOTAL_IS_EXTRA TOTAL_MISMATCH "
+                                 "HOURS_NOT_NUMBER SHIFT_UNCLEAR",
+    ("wf_hours_entry", "department_raw"): "as written; standard name: join wf_label_map on kind 'DEPARTMENT' and "
+                                          "raw = UPPER(department_raw)",
+    ("wf_worker", "employment_type"): "ON_ROLL (found in Pocket HRMS) or NOT_IN_POCKET (not confirmed: no contract register yet)",
 }
 
 SQLITE_HEADER = ("SQLite. Dates are 'YYYY-MM-DD' text; date-times ISO text (UTC). Booleans 0/1 (is_current = 1). "

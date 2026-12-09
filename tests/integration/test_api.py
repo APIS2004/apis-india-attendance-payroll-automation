@@ -16,7 +16,9 @@ H = {CSRF_HEADER: "1"}
 VIEW_PAGES = {"command-centre", "mail", "automation", "employees", "sales-mail",
               "sales-cases", "sales-calibration", "sales-photos", "sales-map", "sales-routing", "sales-automation",
               "reports", "employee-report", "sales-report",
-              "sales-employee", "analytics", "timesheets", "api-mode", "api-mode-settings"}
+              "sales-employee", "analytics", "timesheets", "api-mode", "api-mode-settings",
+              "workforce360", "workforce360-register", "workforce360-workers", "workforce360-checks",
+              "workforce360-import"}
 HR_PAGES = VIEW_PAGES | {"upload", "sales-upload"}
 ADMIN_PAGES = HR_PAGES | {"settings", "sales-settings", "payroll-salary", "payroll-check",
                            "payroll", "payroll-run", "payroll-master", "payroll-payslips", "payroll-policy"}

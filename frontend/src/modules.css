@@ -207,3 +207,7 @@ table.heat30 tr.click:hover td.nm { text-decoration: underline; }
 /* ---------- permissions typed in (PermissionEntryCard) ---------- */
 .perm-table input, .perm-table select { min-height: 32px; }
 .perm-table input:not([type]) { width: 9rem; text-transform: uppercase; }
+
+/* Workforce360 */
+.empty-state { padding: 2rem 1rem; text-align: center; border: 1px dashed var(--line-strong); border-radius: 10px; margin: 1rem 0; }
+.stack-sm { display: grid; gap: .5rem; margin: .5rem 0; }

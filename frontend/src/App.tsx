@@ -25,6 +25,11 @@ import { SalesMailPage, SalesSettingsPage, SalesUpload } from "./sales/pages";
 import { SettingsPage } from "./pages/SettingsPage";
 import { UploadPage } from "./pages/UploadPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
+import { Workforce360ChecksPage } from "./pages/workforce360/ChecksPage";
+import { Workforce360ImportPage } from "./pages/workforce360/ImportPage";
+import { Workforce360OverviewPage } from "./pages/workforce360/OverviewPage";
+import { Workforce360RegisterPage } from "./pages/workforce360/RegisterPage";
+import { Workforce360WorkersPage } from "./pages/workforce360/WorkersPage";
 
 // Routes exist only for screens the API lists for this user; the API checks permissions on every call.
 const SCREENS: Record<string, ComponentType> = {
@@ -47,6 +52,11 @@ const SCREENS: Record<string, ComponentType> = {
   "api-mode-settings": ApiModePage,
   timesheets: TimesheetsPage,
   analytics: AnalyticsPage,
+  workforce360: Workforce360OverviewPage,
+  "workforce360-register": Workforce360RegisterPage,
+  "workforce360-workers": Workforce360WorkersPage,
+  "workforce360-checks": Workforce360ChecksPage,
+  "workforce360-import": Workforce360ImportPage,
   "sales-upload": SalesUpload,
   "sales-mail": SalesMailPage,
   "sales-cases": SalesCasesPage,

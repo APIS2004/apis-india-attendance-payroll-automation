@@ -57,6 +57,8 @@ const PATHS: Record<string, string> = {
 
 /** Menu icon of a page: Field Sales pages reuse the matching Module 1 icon. */
 export const PAGE_ICON: Record<string, string> = {
+  workforce360: "employees", "workforce360-register": "timesheets", "workforce360-workers": "employee-report",
+  "workforce360-checks": "flag", "workforce360-import": "upload",
   employees: "route", "sales-routing": "route", "sales-upload": "upload", "sales-mail": "mail", "sales-cases": "flag",
   "sales-calibration": "check", "sales-photos": "camera", "sales-map": "map", "sales-automation": "automation",
   "sales-report": "reports", "sales-employee": "employee-report", "sales-settings": "settings",

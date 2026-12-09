@@ -39,7 +39,7 @@ def _app(settings, engine):
 
 
 def test_navigation_sections_end_with_settings():
-    assert SECTIONS[-1] == SETTINGS and len(SECTIONS) == 5 and ADMIN not in SECTIONS
+    assert SECTIONS[-1] == SETTINGS and len(SECTIONS) == 6 and ADMIN not in SECTIONS
     by = {p.slug: p.section for p in PAGES}
     assert by["settings"] == by["sales-settings"] == SETTINGS and by["analytics"] == "Reports"
     assert {p.section for p in PAGES} == set(SECTIONS)            # no empty section in the menu
