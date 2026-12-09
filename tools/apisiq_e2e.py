@@ -284,7 +284,8 @@ def ask_all(client, items: list[dict], pause: float) -> list[dict]:
         missing = [w for w in case["want"] if numbers(str(w))[0] not in got] if case["want"] else []
         ok = status == 200 and not error and not missing
         if case.get("words"):
-            ok = ok and any(w in text_.lower() for w in case["words"])
+            plain = text_.lower().replace("’", "'")        # a curly apostrophe ("can’t") counts as "can't"
+            ok = ok and any(w in plain for w in case["words"])
         results.append({**case, "ok": ok, "status": status, "error": error, "missing": missing, "first_ms": first_ms,
                         "total_ms": total_ms, "tools": tools, "answer": text_})
     return results

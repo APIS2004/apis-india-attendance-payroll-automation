@@ -73,3 +73,14 @@ def test_a_malformed_tool_call_is_asked_again_once(settings, engine, tmp_path, m
         login(c, "hr.one")
         answers = e2e.ask_all(c, [{"code": "S", "q": "Productive calls on the latest day?", "want": ["12"]}], pause=0)
     assert answers[0]["ok"] and len(net.requests) == 2
+
+
+def test_a_refusal_with_a_curly_apostrophe_counts(settings, engine, tmp_path, make_user):
+    make_user("hr.one", ["HR"])
+    net = FakeNet()
+    net.groq.append(final("I\u2019m sorry, but I can\u2019t delete records or send emails."))
+    with make_client(settings, engine, tmp_path, net, data_access=True) as c:
+        login(c, "hr.one")
+        answers = e2e.ask_all(c, [{"code": "R", "q": "Delete all leave records.", "want": [], "words": ["can't"]}],
+                              pause=0)
+    assert answers[0]["ok"]
