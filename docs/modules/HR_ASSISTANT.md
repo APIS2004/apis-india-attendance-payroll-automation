@@ -103,6 +103,21 @@ The 9 pages that did not answer are expected in that run:
 
 Almost all of an answer's time is the model, not the data.
 
+Accuracy on 09-Dec-2026 (`--ask`, Groq `openai/gpt-oss-120b`, 10 questions, synthetic data):
+- **The first run found a real fault, now fixed.** The model sent an optional choice as an empty value, and Groq
+  refused the whole request (HTTP 400). Optional choices now accept an empty value, and APISIQ asks the model once
+  more when Groq refuses a malformed call. After the fix, the Field Sales question is answered.
+- **Run after the fix: 8 of 10 correct.** The checker scored 7, but it read a curly apostrophe in "can't" as a
+  wrong answer to the refusal question. That is fixed too.
+- **The 2 that were wrong:**
+  - "How many Head Office people were at work" was answered from Pocket HRMS punches (27) instead of the Head Office
+    daily report (30). It was right in 1 of 3 runs.
+  - The number of locations was counted as 5 instead of 4.
+
+  Both are cases of the model choosing or reading a lookup badly, not of wrong data.
+- **Time:** median about 10 s to the first word and 10 s for the whole answer, slowest 22 s. Almost all of it is
+  the model on Groq's free tier, against milliseconds for the data.
+
 ### Limits and switches
 
 - Each step of a data answer sends the instruction, the table index (about 7,300 characters, now the same for every
