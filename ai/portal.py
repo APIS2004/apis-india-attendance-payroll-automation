@@ -5,8 +5,10 @@ READ  `read_portal(path, params)` calls the application's own GET endpoints in-p
       session cookie is forwarded), so the assistant sees exactly what that user may see on screen - permissions are
       enforced by the same routes. Downloads (Excel, PDF, payslips, previews) and the auth / AI routes are refused.
       Answers are trimmed so a reply stays inside the provider's per-minute token limits.
-ALLOW Only the paths of the catalogues below can be read (an allow-list, checked before the request is made); the
-      same routes still apply the user's own permissions. Downloads, the sign-in and AI routes are never in the list.
+ALLOW Every GET page of the application under /api/v1 can be read (since 09-Dec-2026: complete application access),
+      taken from the app's own route table, so a new page is readable without a change here. The routes still apply
+      the user's own permissions. Downloads, rendered HTML, the sign-in and AI routes are never readable, and nothing
+      but GET is ever sent. The catalogues below tell the model what the main pages hold.
 """
 
 from __future__ import annotations
@@ -70,8 +72,18 @@ Payroll (Module 4; only for users allowed to see payroll)
 - /payroll/runs ; /payroll/runs/{id} ; /payroll/runs/{id}/lines/{CODE}
 - /payroll/salaries?month= : latest processed salary (Pocket HRMS) ; /payroll/check?month= : attendance next to pay
 - /reports/expenses?from_date=&to_date= ; /reports/timesheets?from_date=&to_date= ; /reports/projects
+Live now (Pocket HRMS, today)
+- /command-centre/live : who is in, late, absent right now ; /command-centre/live/people?status= : the people behind it
+- /command-centre/people-events?days= : joiners, leavers and changes ; /staff/employees/{CODE}/punch-status
+History (past days and months)
+- /command-centre/history?days= ; /command-centre/module-history?days= : KPIs per past day, per module
+- /analytics/scopes ; /overview ; /routing/map ; /routing/from-pocket ; /api-mode ; /api-mode/compare?date=
+- /sales/geo/{YYYY-MM-DD} ; /sales/map/{YYYY-MM-DD}/{CODE} ; /sales/monthly/{YYYY-MM} ; /sales/staff/states ; /sales/retention
+- /data-issues ; /ingest/sources ; /ingest/batches : loads from each source ; /ops/latency : response times
+- /db/tables ; /db/tables/{name}?limit= : any database table's rows (the database browser)
 Administration (administrators only)
 - /admin/audit?action=&username= : audit log ; /admin/usage?days= : page use ; /users : users
+Any other GET page of the application can be read the same way (downloads excepted).
 Dates are YYYY-MM-DD, months YYYY-MM, employee codes upper case (e.g. HO0034)."""
 
 
@@ -98,7 +110,7 @@ class ReadError(ValueError):
     """Told to the model (and shown as a failed step), never raised to the browser."""
 
 
-def clean_path(path: str, params: dict | None) -> str:
+def clean_path(path: str, params: dict | None, app=None) -> str:
     p = (path or "").strip()
     if p.startswith(API_PREFIX):
         p = p[len(API_PREFIX):]
@@ -109,8 +121,8 @@ def clean_path(path: str, params: dict | None) -> str:
         raise ReadError(f"Fill in the placeholder in {path!r}")
     if _DENY.search(p):
         raise ReadError(f"{p} is a download or a protected route; it cannot be read here")
-    if not allowed(p):
-        raise ReadError(f"{p} is not in the page list; use a path from the catalogue (or query_data)")
+    if not allowed(p, app):
+        raise ReadError(f"{p} is not a page of the application; use a path from the catalogue (or query_data)")
     q = {k: v for k, v in (params or {}).items() if v not in (None, "") and k not in _DENY_PARAMS}
     return API_PREFIX + p + (("?" + urlencode({k: str(v) for k, v in q.items()})) if q else "")
 
@@ -123,7 +135,7 @@ class PortalReader:
     host: str
 
     async def read(self, path: str, params: dict | None = None) -> tuple[int, str]:
-        url = clean_path(path, params)
+        url = clean_path(path, params, self.app)
         transport = httpx.ASGITransport(app=self.app)
         async with httpx.AsyncClient(transport=transport, base_url=f"http://{self.host}", cookies=self.cookies,
                                      timeout=60) as client:
@@ -161,7 +173,11 @@ CATALOG_SHORT = """\
 - /staff/employees/{CODE}/punch-status : punched in right now (live from Pocket HRMS)
 - /reports/timesheets?from_date=&to_date= ; /reports/projects ; /reports/expenses?from_date=&to_date= (live Pocket HRMS)
 - /payroll/overview ; /payroll/check?month= ; /payroll/policy (payroll users only)
-- /settings ; /sales/settings : counting rules and email settings ; /holidays : HR's holiday list"""
+- /settings ; /sales/settings : counting rules and email settings ; /holidays : HR's holiday list
+- /command-centre/live ; /command-centre/live/people?status= : who is in, late or absent right now (live)
+- /command-centre/history?days= ; /command-centre/module-history?days= : KPIs for past days (history)
+- /api-mode/compare?date= : a day from the upload next to the same day from Pocket HRMS
+Any other GET page of the application can be read too (downloads excepted)."""
 
 
 def _catalog_patterns(*catalogs: str) -> list[re.Pattern]:
@@ -180,5 +196,29 @@ def _catalog_patterns(*catalogs: str) -> list[re.Pattern]:
 ALLOWED = _catalog_patterns(CATALOG, CATALOG_SHORT)
 
 
-def allowed(path: str) -> bool:
+def _template(path: str) -> re.Pattern:
+    return re.compile("^" + re.sub(r"\\{[^/]*?\\}", r"[^/]+", re.escape(path)) + "$")
+
+
+def app_pages(app) -> list[re.Pattern]:
+    """Every GET page of the app under /api/v1 except downloads and protected routes (cached on the app)."""
+    state = getattr(app, "state", None)
+    cached = getattr(state, "apisiq_pages", None) if state is not None else None
+    if cached is not None:
+        return cached
+    pages = []
+    for path, ops in (app.openapi().get("paths") or {}).items():
+        if "get" in ops and path.startswith(API_PREFIX + "/"):
+            rel = path[len(API_PREFIX):]
+            if not _DENY.search(rel):
+                pages.append(_template(rel))
+    if state is not None:
+        state.apisiq_pages = pages
+    return pages
+
+
+def allowed(path: str, app=None) -> bool:
+    """With the app: any of its GET pages. Without (unit checks): the pages the catalogues name."""
+    if app is not None:
+        return any(rx.match(path) for rx in app_pages(app))
     return any(rx.match(path) for rx in ALLOWED)
