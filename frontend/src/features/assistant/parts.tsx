@@ -189,7 +189,7 @@ export function Answer({ turn, question, last, busy, onRegenerate, onFollow, onS
         {turn.stopped && <p className="ai-note">Stopped.</p>}
         {turn.error && <p className="ai-error" role="alert">{turn.error}</p>}
         {m && !turn.streaming && <GroundingNote meta={m} />}
-        {m?.fallback && !turn.streaming && <p className="ai-note">{m.fallback.from} was unavailable, so {m.label} answered</p>}
+        {m?.fallback && !turn.streaming && <p className="ai-note">{m.fallback.from} was unavailable, so {m.label}{m.model && m.fallback.from.startsWith(`${m.label} (`) ? ` (${m.model})` : ""} answered</p>}
         {masked && !turn.streaming && <p className="ai-note">{masked}</p>}
         {!turn.streaming && (turn.content || turn.error) && (
           <div className="ai-actions" title={who}>
