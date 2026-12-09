@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 import httpx
@@ -96,9 +97,23 @@ def _trim(value, depth: int = 0):
         if len(value) > MAX_LIST_ITEMS:
             items.append(f"... {len(value) - MAX_LIST_ITEMS} more not shown (narrow the query to see them)")
         return items
+    if isinstance(value, str) and _UTC_STAMP.match(value):
+        return _to_ist(value)
     if isinstance(value, str) and len(value) > MAX_STRING:
         return value[:MAX_STRING] + "..."
     return value
+
+
+# pages give sync and run times in UTC ("2026-12-09T08:15:38+00:00"); the model read them as IST (08:15 for 13:45)
+_UTC_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(\+00:00|Z)$")
+
+
+def _to_ist(value: str) -> str:
+    try:
+        when = datetime.fromisoformat(value)                 # Python 3.11+ reads the "Z" suffix too
+    except ValueError:
+        return value
+    return (when + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M IST")
 
 
 def compact(body) -> str:

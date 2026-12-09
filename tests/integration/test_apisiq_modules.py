@@ -154,9 +154,11 @@ def test_module_lookups_give_exact_figures_with_source_and_as_of(engine):
     mail = call("mail_status", {})
     assert "Head Office 2026-12-01" in mail and "PENDING\t1" in mail and "SENT\t1" in mail
     assert "not sent (1)" in mail and "Field Sales 2026-12-01" in mail and "HELD\t1" in mail
+    assert "module\twaiting\toldest_day\nHead Office\t1\t2026-12-01\nField Sales\t0\t-\n" in mail   # Command Centre count
 
     month = call("month_end", {"month": "2026-11"})
     assert "2026-11\t25\t2\t92.5\tGENERATED" in month and "2026-11\tSUCCESS\tMANUAL" in month
+
 
     found = call("find_employee", {"query": "person"})
     assert "TST001\tTest Person A\tPocket HRMS+HO routing" in found and "FS001\tField Person C\tPocket HRMS+Field Sales" in found
@@ -177,6 +179,52 @@ def test_module_lookups_give_exact_figures_with_source_and_as_of(engine):
 
     with pytest.raises(fixed_tools.ToolError):
         call("ho_day", {"list_status": "ABSENT' OR 1=1 --"})
+
+
+def test_sales_day_gives_the_apps_own_attendance_figure(engine):
+    """Live test 09-Dec-2026: on a Sunday (most people on week off) the model divided PRESENT by everyone and said
+    4.07% where the app says 96.9%. The lookup now hands over the app's figure with what it leaves out."""
+    from database.models.sales import SalesDayUpload, SalesEmployeeDay
+
+    with session_scope(engine) as s:
+        su = SalesDayUpload(report_date=date(2026, 12, 6), is_current=True, people=3, uploaded_by="test",
+                            summary=json.dumps({"attendance_pct": 96.9, "expected": 32, "marked": 31, "off_day": "Sunday"}))
+        s.add(su)
+        s.flush()
+        for i, st in enumerate(("PRESENT", "WEEK_OFF", "WEEK_OFF")):
+            s.add(SalesEmployeeDay(upload_id=su.upload_id, code=f"FS10{i}", name=f"Field Person {i}", status=st))
+    out = fixed_tools.runner(engine, HR)("sales_day", {})
+    assert "date\t2026-12-06\nattendance_pct\t96.9\t" in out and "expected\t32\nmarked\t31\n" in out
+    assert "off_day\tSunday" in out
+
+
+def test_mail_status_counts_waiting_emails_from_every_day(engine):
+    """Live test 09-Dec-2026: APISIQ said none were waiting (latest day only); the Command Centre said 68."""
+    from database.models.daily import DayUpload, MailItem
+
+    seed(engine)
+    with session_scope(engine) as s:
+        up = DayUpload(report_date=date(2026, 12, 3), is_current=True, employees=1, insights="{}", rules="{}",
+                       uploaded_by="test")
+        s.add(up)
+        s.flush()
+        s.add_all([MailItem(upload_id=up.upload_id, report_date=date(2026, 12, 3), recipient_key="hod.one@example.com",
+                            recipient_name="Test Hod One", role="HOD", subject="s", content="{}", counts="{}", status="SENT"),
+                   MailItem(upload_id=up.upload_id, report_date=date(2026, 12, 3), recipient_key="MONTHLY:2026-11",
+                            recipient_name="HR", role="HR", subject="s", content="{}", counts="{}", status="PENDING")])
+    mail = fixed_tools.runner(engine, HR)("mail_status", {"module": "ho"})
+    assert "Head Office\t1\t2026-12-01" in mail                          # the older day's mail, month-end apart
+    assert "Head Office 2026-12-03" in mail                              # the latest day still listed by status
+
+
+def test_page_times_in_utc_reach_the_model_in_ist():
+    """Live test 09-Dec-2026: a sync at 13:45 IST was given as "08:15 IST" because pages send UTC."""
+    body = {"synced": {"attendance": "2026-12-09T08:15:38.791629+00:00", "z": "2026-12-09T20:00:00Z"},
+            "today": "2026-12-09", "median_in": "09:21", "note": "2026-12-09T08:15:38+05:30"}
+    out = json.loads(portal.compact(body))
+    assert out["synced"] == {"attendance": "2026-12-09 13:45 IST", "z": "2026-12-10 01:30 IST"}
+    assert out["today"] == "2026-12-09" and out["median_in"] == "09:21"
+    assert out["note"] == "2026-12-09T08:15:38+05:30"                    # already local: left as it is
 
 
 def test_lookups_cannot_change_data(engine, monkeypatch):

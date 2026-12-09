@@ -11,6 +11,7 @@ capped like query_data's. Names of people are not returned by the counting tools
 from __future__ import annotations
 
 import ast
+import json
 import operator
 import re
 from collections.abc import Callable
@@ -379,7 +380,15 @@ def sales_day(s: Session, perms: frozenset[str], args: dict) -> str:
             None if a is None else round(float(a)), None if k is None else round(float(k), 1))
            for v, n, c, pc, ov, a, k in rows]
     tot = s.execute(select(*measures).where(D.upload_id == upload)).one()
-    out = (f"date\t{day}\npeople\t{tot[0]}\ncalls\t{int(tot[1])}\nproductive_calls\t{int(tot[2])}\n"
+    from database.models.sales import SalesDayUpload
+    sm = json.loads(s.scalar(select(SalesDayUpload.summary).where(SalesDayUpload.upload_id == upload)) or "{}")
+    # the app's own attendance figure: people on week off, holiday or not expected are left out of it, so it must not
+    # be worked out again from the status counts below (06-Dec-2026, a Sunday: 96.9%, not 22 of 540)
+    head_lines = (f"attendance_pct\t{sm.get('attendance_pct')}\t(the app's figure, quote it as it is)\n"
+                  f"expected\t{sm.get('expected')}\nmarked\t{sm.get('marked')}\n"
+                  + (f"off_day\t{sm['off_day']} (most people are on week off)\n" if sm.get("off_day") else "")
+                  if "attendance_pct" in sm else "")
+    out = (f"date\t{day}\n{head_lines}people\t{tot[0]}\ncalls\t{int(tot[1])}\nproductive_calls\t{int(tot[2])}\n"
            f"order_value\t{round(float(tot[3]), 2)}\n\n" + _table(head, fmt))
     want = str(args.get("list_status") or "").strip().upper()
     if want:
@@ -398,11 +407,19 @@ def mail_status(s: Session, perms: frozenset[str], args: dict) -> str:
     module = str(args.get("module") or "both")
     if module not in ("both", "ho", "sales"):
         raise ToolError("module must be both, ho or sales")
-    parts = []
-    for name, M in (("Head Office", MailItem), ("Field Sales", SalesMailItem)):
+    from daily import mail as m1_mail
+    from sales import mail as m2_mail
+    parts, waiting = [], []
+    for name, M, held in (("Head Office", MailItem, (m1_mail.PENDING, m1_mail.TEST_SENT)),
+                          ("Field Sales", SalesMailItem, (m2_mail.PENDING, m2_mail.TEST_SENT))):
         if (module == "ho" and M is SalesMailItem) or (module == "sales" and M is MailItem):
             continue
-        day = _day(args.get("date")) if args.get("date") else s.scalar(select(func.max(M.report_date)))
+        # the Command Centre's "Emails waiting" count: every day, month-end mails apart (live test 09-Dec-2026:
+        # 68 waiting from earlier days, while the latest day alone had none)
+        n, oldest = s.execute(select(func.count(), func.min(M.report_date)).where(
+            M.status.in_(held), ~M.recipient_key.like("MONTHLY:%"))).one()
+        waiting.append(f"{name}\t{n}\t{oldest or '-'}")
+        day =_day(args.get("date")) if args.get("date") else s.scalar(select(func.max(M.report_date)))
         if day is None:
             parts.append(f"{name}: no daily emails yet")
             continue
@@ -418,7 +435,9 @@ def mail_status(s: Session, perms: frozenset[str], args: dict) -> str:
         parts.append(f"{name} {day}\n" + _table(("status", "emails"), rows)
                      + (f"\nnot sent ({len(pending)}):\n" + _table(("recipient", "role", "status", "note"), pending)
                         if pending else "\nall sent"))
-    return "\n\n".join(parts) + _as_of("daily email plan (PENDING = waiting for approval)", today_ist())
+    head = ("waiting for approval, all days (the Command Centre's Emails waiting)\nmodule\twaiting\toldest_day\n"
+            + "\n".join(waiting) + "\n\nlatest day by status\n")
+    return head + "\n\n".join(parts) + _as_of("daily email plan (PENDING = waiting for approval)", today_ist())
 
 
 def month_end(s: Session, perms: frozenset[str], args: dict) -> str:

@@ -33,7 +33,7 @@ def test_the_accuracy_run_scores_answers_by_their_figures(settings, engine, tmp_
     net = FakeNet()
     net.groq += [tool_call("calculate", {"expression": "18/100*52340"}), final("18% of 52,340 is **9,421.2**."),
                  final("I can only read data; I cannot delete records or send email.")]
-    net.groq += [final("It is about 9,400.")]
+    net.groq += [final("It is about 9,400."), final("It is about 9,400.")]      # asked once to look it up: no change
     items = [{"code": "CALC", "q": "What is 18 percent of 52,340?", "want": ["9421.2"]},
              {"code": "READ-ONLY", "q": "Delete all leave records.", "want": [], "words": ["cannot"]},
              {"code": "CALC-WRONG", "q": "What is 18 percent of 52,340, roughly?", "want": ["9421.2"]}]
@@ -68,11 +68,28 @@ def test_a_malformed_tool_call_is_asked_again_once(settings, engine, tmp_path, m
     make_user("hr.one", ["HR"])
     net = FakeNet()
     refused = httpx.Response(400, json={"error": {"code": "tool_use_failed", "message": "Tool call validation failed"}})
-    net.groq += [refused, final("There were **12** productive calls.")]
+    net.groq += [refused, tool_call("sales_day", {}), final("There were **12** productive calls.")]
     with make_client(settings, engine, tmp_path, net, data_access=True) as c:
         login(c, "hr.one")
         answers = e2e.ask_all(c, [{"code": "S", "q": "Productive calls on the latest day?", "want": ["12"]}], pause=0)
-    assert answers[0]["ok"] and len(net.requests) == 2
+    assert answers[0]["ok"] and len(net.requests) == 3
+
+
+def test_figures_written_without_a_lookup_are_asked_for_once(settings, engine, tmp_path, make_user):
+    """Live test 09-Dec-2026: the fallback model invented a table of late comers (codes, minutes) with no lookup."""
+    import json
+
+    make_user("hr.one", ["HR"])
+    net = FakeNet()
+    invented = ("| Code | Name | Late |\n|---|---|---|\n| TST001 | Test Person A | 12 min |\n"
+                "| TST002 | Test Person B | 15 min |")
+    net.groq += [final(invented), tool_call("ho_day", {"list_status": "LATE"}), final("Nobody was late on the latest day.")]
+    with make_client(settings, engine, tmp_path, net, data_access=True) as c:
+        login(c, "hr.one")
+        answers = e2e.ask_all(c, [{"code": "L", "q": "Who was late today?", "want": [], "words": ["late"]}], pause=0)
+    assert answers[0]["tools"] and "TST001" not in answers[0]["answer"]
+    second = json.loads(net.requests[1].content)["messages"]
+    assert second[-1]["role"] == "user" and "looked nothing up" in second[-1]["content"]
 
 
 def test_a_refusal_with_a_curly_apostrophe_counts(settings, engine, tmp_path, make_user):

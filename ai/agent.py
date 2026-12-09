@@ -32,7 +32,19 @@ from ai.providers.groq import URL, Groq
 log = logging.getLogger("ai")
 
 MAX_STEPS = 6
-PIECE = 120                         # characters per "delta" when the final answer is sent
+NUDGE = ("Your answer states people, codes or figures, but you looked nothing up in this answer. Look them up with a "
+         "tool now and answer from what it returns, or answer without any data you did not look up.")
+_TABLE_ROW = re.compile(r"(?m)^\|.*\d.*\|\s*$")
+
+
+def invents_data(text: str) -> bool:
+    """Data written without a lookup: an employee code, a table row with numbers, or a figure above ten."""
+    if grounding._CODE.search(text) or len(_TABLE_ROW.findall(text)) >= 2:
+        return True
+    return any(not (abs(v) <= 10 and float(v).is_integer()) for _, v in grounding.numbers(text))
+
+
+PIECE = 120                        # characters per "delta" when the final answer is sent
 MAX_WAIT_S = 25                     # a rate limit asking to wait this long or less is waited out, once per step
 CONVO_BUDGET = 20_000               # characters; above it older tool results are shortened (Groq "request too large")
 
@@ -148,6 +160,7 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
         tools = fixed_tools.TOOL_SPECS + tools
     fixed_names = {t["function"]["name"] for t in tools} - {"read_portal", "query_data", "describe_tables"}
     model_i, step, fallback, waited_step, shrunk_step, retried_step = 0, 0, None, -1, -1, -1
+    nudged = fixed is None and query is None             # with no data tools there is nothing to look up
     async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
         while True:
             if _size(convo) > CONVO_BUDGET:
@@ -189,7 +202,14 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                 text = (msg.get("content") or "").strip() or "I could not find an answer in the portal data."
                 m = models[model_i]
                 looked_up = bool(log_.reads or log_.queries or log_.tools)
-                log_.grounding = grounding.check(text, log_.evidence).as_dict() if looked_up else {}
+                if not looked_up and not nudged and step < MAX_STEPS and invents_data(text):
+                    # live test 09-Dec-2026: the fallback model wrote a table of "late comers" with codes and minutes
+                    # without looking anything up. Ask once for the lookup; the figure check below runs either way.
+                    nudged = True
+                    convo.append({"role": "assistant", "content": text})
+                    convo.append({"role": "user", "content": NUDGE})
+                    continue
+                log_.grounding = grounding.check(text, log_.evidence).as_dict() if (looked_up or nudged) else {}
                 yield "meta", {"provider": getattr(m, "name", "groq"), "label": m.label, "model": m.model, "fallback": fallback,
                                "data": looked_up, "reads": len(log_.reads) + log_.queries + len(log_.tools),
                                "grounding": log_.grounding}
