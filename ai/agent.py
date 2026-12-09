@@ -147,7 +147,7 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
         from ai import tools as fixed_tools
         tools = fixed_tools.TOOL_SPECS + tools
     fixed_names = {t["function"]["name"] for t in tools} - {"read_portal", "query_data", "describe_tables"}
-    model_i, step, fallback, waited_step, shrunk_step = 0, 0, None, -1, -1
+    model_i, step, fallback, waited_step, shrunk_step, retried_step = 0, 0, None, -1, -1, -1
     async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
         while True:
             if _size(convo) > CONVO_BUDGET:
@@ -166,6 +166,10 @@ async def run(models: list[Groq], system: str, history: list[Message], reader: P
                     await asyncio.sleep(wait + 0.5)
                     yield "activity", {"id": wid, "kind": "wait", "label": f"Groq is busy - waited {wait:.0f} s",
                                        "status": "done"}
+                    continue
+                if (exc.status == 400 and retried_step != step
+                        and "tool_use_failed" in str((exc.extra or {}).get("body", ""))):
+                    retried_step = step                  # the model wrote a malformed tool call: ask it once more
                     continue
                 if exc.status == 413 and shrunk_step != step and _shrink(convo, keep_last=0, limit=400):
                     shrunk_step = step                   # request too large: shorten what was read and try again

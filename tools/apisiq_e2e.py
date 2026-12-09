@@ -284,7 +284,8 @@ def ask_all(client, items: list[dict], pause: float) -> list[dict]:
         missing = [w for w in case["want"] if numbers(str(w))[0] not in got] if case["want"] else []
         ok = status == 200 and not error and not missing
         if case.get("words"):
-            ok = ok and any(w in text_.lower() for w in case["words"])
+            plain = text_.lower().replace("’", "'")        # a curly apostrophe ("can’t") counts as "can't"
+            ok = ok and any(w in plain for w in case["words"])
         results.append({**case, "ok": ok, "status": status, "error": error, "missing": missing, "first_ms": first_ms,
                         "total_ms": total_ms, "tools": tools, "answer": text_})
     return results
@@ -324,6 +325,10 @@ def report(rows: list[dict], answers: list[dict] | None, where: str) -> str:
             lines.append(f"| {a['code']} | {'yes' if a['ok'] else 'NO'} | {', '.join(a['want']) or '-'} | "
                          f"{', '.join(a['missing']) or (a['error'] or '-')} | {_ms(a['first_ms'])} | "
                          f"{_ms(a['total_ms'])} | {len(a['tools'])} |")
+        lines += ["", "### Answers", ""]
+        for a in answers:
+            said = re.sub(r"\s+", " ", a["answer"] or "").strip()[:400] or f"(no answer: {a['error']})"
+            lines += [f"- **{a['code']}** {a['q']}", f"  {said}"]
         lines.append("")
     return "\n".join(lines)
 
@@ -335,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--pause", type=float, default=20.0, help="seconds between questions (Groq free tier)")
     ap.add_argument("--out", help="also write the Markdown report here")
+    ap.add_argument("--only", help="comma-separated case codes to ask (default: all)")
     args = ap.parse_args(argv)
     if args.ask and not os.environ.get("GROQ_API_KEY"):
         raise SystemExit("--ask needs GROQ_API_KEY in the environment.")
@@ -352,12 +358,16 @@ def main(argv: list[str] | None = None) -> int:
         settings, app, client, _ = make_app()
         with client:
             rows = speed(app, client, settings, args.runs)
-            answers = ask_all(client, cases(app, settings), args.pause) if args.ask else None
+            items = cases(app, settings)
+            if args.only:
+                items = [c for c in items if c["code"] in args.only.split(",")]
+            answers = ask_all(client, items, args.pause) if args.ask else None
         app.state.engine.dispose()
         text_ = report(rows, answers, where)
-        print(text_)
         if args.out:
             Path(args.out).write_text(text_, encoding="utf-8")
+        sys.stdout.reconfigure(errors="replace")       # a Windows console may not hold every character of an answer
+        print(text_)
         failed = [r for r in rows if r["outcome"] != "ok" and not r["outcome"].startswith(("no data", "live"))]
         bad = [a for a in answers or [] if not a["ok"]]
         return 1 if failed or bad else 0
