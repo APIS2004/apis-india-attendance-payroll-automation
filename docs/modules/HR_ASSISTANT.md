@@ -118,6 +118,23 @@ Accuracy on 09-Dec-2026 (`--ask`, Groq `openai/gpt-oss-120b`, 10 questions, synt
 - **Time:** median about 10 s to the first word and 10 s for the whole answer, slowest 22 s. Almost all of it is
   the model on Groq's free tier, against milliseconds for the data.
 
+Live app test on 09-Dec-2026 (production, signed in as an administrator, answers checked against the app's pages):
+- **Right:** in office now and late today matched the Command Centre exactly.
+- **Fixed after the test:**
+  - Field Sales attendance on a Sunday was given as 4.07% instead of the app's 96.9%: the model divided PRESENT
+    by everyone, week off included. The lookup now gives the app's own figure.
+  - Emails waiting for approval were given as none, against 68 on the Command Centre: the lookup looked at the
+    latest day only. It now counts every day, as the Command Centre does.
+  - A sync time of 13:45 IST was given as 08:15 IST: pages send UTC. Page times now reach the model in IST.
+  - When the main model hit its limit, the fallback model (`openai/gpt-oss-20b`) refused to send email, which is
+    right, but invented a table of late comers without looking anything up. An answer that states codes or
+    figures without a lookup is now sent back once with a request to look them up, and its figures are always
+    checked.
+- **Not fixed in code:** most questions after the first few were refused with "rate limit or quota reached", even
+  with 75 s between questions. Data answers use Groq only (the main model, then `openai/gpt-oss-20b`); the Gemini
+  key answers general questions but is never asked to look data up. On the free tier this Groq key is the limit
+  for real use: a paid Groq plan, or Gemini as a third model for data answers, would remove it.
+
 ### Limits and switches
 
 - Each step of a data answer sends the instruction, the table index (about 7,300 characters, now the same for every
