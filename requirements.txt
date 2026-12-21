@@ -36,3 +36,4 @@ Pillow==13.0.0                      # Field Sales selfie checks (reading photos)
 numpy==2.5.4                        # Field Sales selfie checks
 scikit-learn==1.9.1                 # Field Sales location model (usual places, unusual days)
 scipy==1.18.1                       # needed by scikit-learn
+selenium==4.55.0                    # Field Sales: automatic Bizom report download (needs Google Chrome)

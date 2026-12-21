@@ -66,3 +66,19 @@ Not read: `Outlet_Mobile_No`.
   `INACTIVE_IN_POCKET`, `NOT_IN_POCKET`, `NAME_DIFFERS` (information). Nobody is dropped.
 - Warning signs are documented rules with their evidence and are worded "for checking, not proof"; none is labelled fraud.
   Rules and thresholds: Sales settings and `docs/repository-intelligence/MODULE_REFERENCE.md`.
+
+## Automatic download (Selenium)
+
+`main.py sales-fetch-bizom` (and `sales-run-daily --fetch-bizom`, which the scheduled task runs) downloads **yesterday's**
+three reports from reports.bizom.in into the Field Sales inbox, so they no longer need to be downloaded and uploaded by
+hand. Code: `sales/bizom_fetch.py`. Steps per report: sign in → `/reports/view/<id>` → date picker **Yesterday** (the range
+must then read `<T-1> to <T-1>`, else the report is refused) → Update menu → **Download** → the file, from the browser's
+download folder or Bizom's *Recent Downloads* list → `.csv.zip` unzipped in memory → checked to be that report and that
+date → saved as `bizom_<id>_<YYYY-MM-DD>.csv`.
+
+Bizom's own names for the IDs: **20447** Attendance report, **4218** Call Variance Report, **6472** Attendance And EOD
+Report (files are recognised by their columns, so the names do not affect processing).
+
+Needs Google Chrome on the server (Selenium finds the matching driver itself) and `BIZOM_USERNAME` / `BIZOM_PASSWORD` in
+`.env`. If Bizom asks for an OTP, signs in wrongly or does not produce a report, HR gets an alert email naming the
+report(s); the day is then completed by uploading the missing file(s) by hand as before.

@@ -179,6 +179,24 @@ def _daily(s: Session, settings: Settings, day: date, inbox: Path, send: bool | 
     return (PARTIAL if any(i.status == mail.FAILED for i in items) else SUCCESS), summary
 
 
+def fetch_bizom(settings: Settings, engine, headless: bool | None = None) -> dict:
+    """Download yesterday's three Bizom reports into the Field Sales inbox (sales.bizom_fetch). Never raises: problems
+    are returned (and emailed to HR) so the daily run that follows still reports what is in the inbox."""
+    from sales import bizom_fetch
+
+    day = yesterday_ist()
+    try:
+        res = bizom_fetch.fetch_yesterday(inbox_dir(settings), headless=headless).as_dict()
+    except Exception as exc:
+        msg = str(exc) if isinstance(exc, bizom_fetch.FetchError) else f"{type(exc).__name__}: {exc}"
+        res = {"date": day.isoformat(), "saved": {}, "failed": {"all": msg[:500]}, "ok": False}
+    if not res["ok"]:
+        body = "Automatic Bizom download did not get every report:\n" + "\n".join(
+            f"- {k}: {v}" for k, v in res["failed"].items()) + "\n\nDownload the missing report(s) by hand and upload them."
+        res["alert"] = _alert(settings, engine, f"Field Sales {day:%d-%b-%Y}: Bizom download problem", body)
+    return res
+
+
 def _alert(settings: Settings, engine, subject: str, body: str) -> str | None:
     try:
         from daily.jobs import alert
