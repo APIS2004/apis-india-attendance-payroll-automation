@@ -9,6 +9,7 @@
     python main.py restore [--yes]       Put the newest (or --file) backup back as the database
     python main.py upload FILE           Process one day's file and email the reports
     python main.py serve                 Start the app (UI + API)
+    python main.py sales-fetch-bizom     Download yesterday's Bizom reports (20447 / 4218 / 6472) into the Field Sales inbox
     python main.py monitor [--alert]     Operational checks (exit 0 ok / 1 warn / 2 fail)
     python main.py db-profile --sqlite F What in a SQLite file PostgreSQL would reject (read-only)
     python main.py db-copy --sqlite F    Copy a SQLite file into the PostgreSQL profile, then verify (dry run unless --yes)
@@ -757,6 +758,12 @@ def cmd_sales_run_daily(args: argparse.Namespace) -> int:
     Exit 0 = success, 1 = some emails failed, 3 = failed (alert sent), 4 = already running."""
     from sales import jobs
 
+    if args.fetch_bizom:
+        if args.date and _date_arg(args.date) != jobs.yesterday_ist():
+            print("--fetch-bizom only downloads yesterday's reports; drop --date or download that day by hand.")
+            return 3
+        f = jobs.fetch_bizom(get_settings(), _engine())
+        print(f"Bizom download {f['date']}: saved {sorted(f['saved'])}" + (f" | failed {f['failed']}" if f["failed"] else ""))
     try:
         r = jobs.run_daily(get_settings(), _engine(), _date_arg(args.date), True if args.send else None,
                            trigger="CLI" if args.manual else "SCHEDULED", actor=f"cli:{getpass.getuser()}")
@@ -769,6 +776,15 @@ def cmd_sales_run_daily(args: argparse.Namespace) -> int:
     print(f"Field Sales daily {r['date']}: {r['status']} | processed {r.get('processed', [])} | emails {r.get('emails', {})}"
           + (f" | {r['problem']}" if r.get("problem") else ""))
     return {"SUCCESS": 0, "PARTIAL": 1}.get(r["status"], 3)
+
+
+def cmd_sales_fetch_bizom(args: argparse.Namespace) -> int:
+    """Module 2: download yesterday's three Bizom reports into the Field Sales inbox. Exit 0 = all three, 1 = some, 3 = none."""
+    from sales import jobs
+
+    f = jobs.fetch_bizom(get_settings(), _engine(), headless=False if args.show_browser else None)
+    print(f"Bizom download {f['date']}: saved {sorted(f['saved'])}" + (f" | failed {f['failed']}" if f["failed"] else ""))
+    return 0 if f["ok"] else (1 if f["saved"] else 3)
 
 
 def cmd_sales_monthly(args: argparse.Namespace) -> int:
@@ -1244,7 +1260,12 @@ def build_parser() -> argparse.ArgumentParser:
     srd.add_argument("--date", help="report date YYYY-MM-DD (default: yesterday, IST)")
     srd.add_argument("--send", action="store_true", help="send now (default: Settings > auto send)")
     srd.add_argument("--manual", action="store_true")
+    srd.add_argument("--fetch-bizom", action="store_true",
+                     help="first download yesterday's 3 Bizom reports into the inbox (Selenium; needs BIZOM_USERNAME/PASSWORD)")
     srd.set_defaults(func=cmd_sales_run_daily)
+    sfb = sub.add_parser("sales-fetch-bizom", help="Field Sales (Bizom): download yesterday's 20447 / 4218 / 6472 into the inbox")
+    sfb.add_argument("--show-browser", action="store_true", help="show Chrome instead of running it headless")
+    sfb.set_defaults(func=cmd_sales_fetch_bizom)
     smo = sub.add_parser("sales-monthly", help="Field Sales (Bizom) month-end emails (default: previous month)")
     smo.add_argument("--month", help="YYYY-MM (default: previous month)")
     smo.add_argument("--manual", action="store_true")
