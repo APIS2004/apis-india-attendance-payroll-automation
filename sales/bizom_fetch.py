@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 BASE_URL = "https://reports.bizom.in"
 ENV_USER, ENV_PASS, ENV_HEADLESS = "BIZOM_USERNAME", "BIZOM_PASSWORD", "BIZOM_HEADLESS"
+ENV_DRIVER, ENV_ARGS = "BIZOM_CHROMEDRIVER", "BIZOM_CHROME_ARGS"     # optional: driver path / extra Chrome switches
 # Bizom's own names for the report IDs (as listed on reports.bizom.in, checked 2026-12-21)
 REPORTS = {"20447": "Attendance report", "4218": "Call Variance Report", "6472": "Attendance And EOD Report"}
 EXPECTED_KIND = {"20447": bizom.ATTENDANCE, "4218": bizom.CALLS, "6472": bizom.EOD}
@@ -121,10 +122,13 @@ def check_file(report_id: str, name: str, data: bytes, day: date) -> None:
 
 def _driver(download_dir: Path, headless: bool):
     from selenium import webdriver
+    from selenium.webdriver.chrome.service import Service
 
     opts = webdriver.ChromeOptions()
     if headless:
         opts.add_argument("--headless=new")
+    for arg in (os.environ.get(ENV_ARGS) or "").split():
+        opts.add_argument(arg)
     opts.add_argument("--window-size=1400,1000")
     opts.add_argument("--disable-gpu")
     opts.add_experimental_option("prefs", {
@@ -133,7 +137,8 @@ def _driver(download_dir: Path, headless: bool):
         "download.directory_upgrade": True,
         "safebrowsing.enabled": True,
     })
-    drv = webdriver.Chrome(options=opts)          # Selenium Manager finds / fetches the matching chromedriver
+    path = (os.environ.get(ENV_DRIVER) or "").strip()
+    drv = webdriver.Chrome(options=opts, service=Service(path) if path else None)  # else Selenium Manager finds the driver
     try:                                           # headless Chrome needs downloads allowed explicitly
         drv.execute_cdp_cmd("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(download_dir)})
     except Exception:                              # pragma: no cover - older drivers
@@ -142,8 +147,9 @@ def _driver(download_dir: Path, headless: bool):
 
 
 def _wait(drv, timeout: int = WAIT_PAGE):
+    from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
     from selenium.webdriver.support.ui import WebDriverWait
-    return WebDriverWait(drv, timeout)
+    return WebDriverWait(drv, timeout, ignored_exceptions=(NoSuchElementException, StaleElementReferenceException))
 
 
 def login(drv, user: str, password: str) -> None:
@@ -160,10 +166,15 @@ def login(drv, user: str, password: str) -> None:
     drv.find_element(By.ID, "login").click()
     deadline = time.time() + WAIT_PAGE
     while time.time() < deadline:
-        if "/users/login" not in drv.current_url:
-            return
-        otp = drv.find_elements(By.ID, "otp")
-        if otp and otp[0].is_displayed():
+        try:
+            if "/users/login" not in drv.current_url:
+                return
+            otp = drv.find_elements(By.ID, "otp")
+            otp_shown = bool(otp) and otp[0].is_displayed()
+        except Exception:                          # the page is changing under us (sign-in in progress): look again
+            time.sleep(1)
+            continue
+        if otp_shown:
             raise FetchError("Bizom asked for a one-time password (OTP) at sign-in; the automatic download cannot answer it. "
                              "Ask Bizom to turn OTP off for this user, or download the reports by hand today.")
         time.sleep(1)
@@ -206,9 +217,11 @@ def click_download(drv) -> None:
     from selenium.webdriver.common.by import By
 
     def _menu_item(d):
-        for e in d.find_elements(By.XPATH, "//a[normalize-space(.)='Download'] | //li[normalize-space(.)='Download']"):
-            if e.is_displayed():
-                return e
+        for xp in ("//a[normalize-space(.)='Download']", "//button[normalize-space(.)='Download']",
+                   "//li[normalize-space(.)='Download']"):           # the link itself first, its list row last
+            for e in d.find_elements(By.XPATH, xp):
+                if e.is_displayed():
+                    return e
         return None
 
     if _menu_item(drv) is None:
@@ -220,10 +233,27 @@ def click_download(drv) -> None:
     _click(drv, _wait(drv, 15).until(_menu_item))
 
 
+def accept_alerts(drv) -> list[str]:
+    """Accept any pop-up Bizom shows (e.g. 'report is being prepared'); returns their texts."""
+    seen = []
+    for _ in range(5):
+        try:
+            a = drv.switch_to.alert
+        except Exception:
+            break
+        try:
+            seen.append(a.text or "")
+            a.accept()
+        except Exception:
+            break
+    return seen
+
+
 def recent_downloads(drv) -> list[dict]:
     """Rows of Bizom's 'Recent Downloads' page: date, report id, file name, link (newest first)."""
     from selenium.webdriver.common.by import By
 
+    accept_alerts(drv)
     drv.get(f"{BASE_URL}/reportdownloads/reportDownloadList")
     _wait(drv).until(lambda d: d.find_elements(By.CSS_SELECTOR, "table tr"))
     out = []
@@ -261,7 +291,10 @@ def fetch_report(drv, report_id: str, day: date, download_dir: Path, timeout: in
     drv.get(f"{BASE_URL}/reports/view/{report_id}")
     pick_yesterday(drv, day)
     click_download(drv)
-    path = _wait_new_file(download_dir, before, min(timeout, 180))
+    time.sleep(1)
+    for msg in accept_alerts(drv):
+        log.info("bizom report %s: pop-up after Download: %s", report_id, msg[:200])
+    path = _wait_new_file(download_dir, before, min(timeout, 90))
     if path is None:
         # Bizom may prepare the file in the background: it then appears under 'Recent Downloads'
         deadline = time.time() + timeout
